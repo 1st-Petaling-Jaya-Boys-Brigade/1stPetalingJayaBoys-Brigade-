@@ -17,13 +17,11 @@ import android.view.Window;
 import android.webkit.JavascriptInterface;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
-import androidx.core.content.FileProvider;
 import androidx.core.view.WindowCompat;
 import com.getcapacitor.BridgeActivity;
 import com.google.firebase.messaging.FirebaseMessaging;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -34,18 +32,24 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static final int PERMISSION_REQUEST_POST_NOTIFICATIONS = 101;
     private static final String RELEASE_DOWNLOAD_PREFIX = "https://github.com/1st-Petaling-Jaya-Boys-Brigade/1stPetalingJayaBoys-Brigade-/releases/download/";
     private static final String DEFAULT_APK_MANIFEST_URL = RELEASE_DOWNLOAD_PREFIX + "v1.0.0/app-version.json";
-    private static final String UPDATE_APK_FILENAME = "portal-update.apk";
-    private static final long MAX_UPDATE_APK_BYTES = 120L * 1024L * 1024L;
+    private static final String CAP_WEBVIEW_PREFS_NAME = "CapWebViewSettings";
+    private static final String CAP_SERVER_PATH_KEY = "serverBasePath";
+    private static final String OTA_PREFS_NAME = "bb_portal_ota_v1";
+    private static final String OTA_ROOT_DIR = "portal-ota";
+    private static final String OTA_BUNDLE_FILENAME = "portal-web-bundle.zip";
+    private static final long MAX_UPDATE_BUNDLE_BYTES = 48L * 1024L * 1024L;
+    private static final long MAX_EXTRACTED_BUNDLE_BYTES = 64L * 1024L * 1024L;
+    private static final int MAX_EXTRACTED_ENTRIES = 2048;
     private volatile String pendingNotificationRouteJson = null;
     private volatile String pendingAuthCallbackHash = null;
-    private volatile File pendingUpdateApkFile = null;
-    private volatile boolean pendingInstallAfterPermission = false;
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean updateDownloadInProgress = new AtomicBoolean(false);
 
@@ -373,13 +377,75 @@ public class MainActivity extends BridgeActivity {
         return getPackageManager().getPackageInfo(getPackageName(), 0);
     }
 
-    private boolean canInstallUnknownPackages() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true;
+    private String getActiveCapServerPath() {
         try {
-            return getPackageManager().canRequestPackageInstalls();
+            SharedPreferences capPrefs = getSharedPreferences(CAP_WEBVIEW_PREFS_NAME, Context.MODE_PRIVATE);
+            String path = capPrefs.getString(CAP_SERVER_PATH_KEY, "");
+            return path != null ? path.trim() : "";
         } catch (Exception ignored) {
-            return false;
+            return "";
         }
+    }
+
+    private void ensureOtaServerPathHealthy() {
+        try {
+            String serverPath = getActiveCapServerPath();
+            if (serverPath.isEmpty()) return;
+            File dir = new File(serverPath);
+            File indexFile = new File(dir, "index.html");
+            if (!dir.isDirectory() || !indexFile.isFile() || indexFile.length() <= 0L) {
+                SharedPreferences capPrefs = getSharedPreferences(CAP_WEBVIEW_PREFS_NAME, Context.MODE_PRIVATE);
+                capPrefs.edit().putString(CAP_SERVER_PATH_KEY, "").apply();
+                SharedPreferences otaPrefs = getSharedPreferences(OTA_PREFS_NAME, Context.MODE_PRIVATE);
+                otaPrefs.edit().clear().apply();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private JSONObject readEffectiveBundleState(PackageInfo apkInfo) {
+        long apkCode = extractVersionCode(apkInfo);
+        String apkName = apkInfo != null && apkInfo.versionName != null ? apkInfo.versionName : "1.0";
+        long effectiveCode = apkCode;
+        String effectiveName = apkName;
+        String activeSha = "";
+        String activePath = "";
+        boolean otaActive = false;
+
+        try {
+            String serverPath = getActiveCapServerPath();
+            SharedPreferences otaPrefs = getSharedPreferences(OTA_PREFS_NAME, Context.MODE_PRIVATE);
+            long forApkCode = otaPrefs.getLong("applied_for_apk_code", 0L);
+            long bundleCode = otaPrefs.getLong("applied_bundle_code", 0L);
+            String bundleName = otaPrefs.getString("applied_bundle_name", "");
+            String bundleSha = otaPrefs.getString("applied_bundle_sha", "");
+            String bundlePath = otaPrefs.getString("applied_bundle_path", "");
+
+            if (forApkCode == apkCode
+                && bundleCode > apkCode
+                && !bundlePath.isEmpty()
+                && bundlePath.equals(serverPath)
+                && new File(bundlePath, "index.html").isFile()) {
+                effectiveCode = bundleCode;
+                if (bundleName != null && !bundleName.trim().isEmpty()) {
+                    effectiveName = bundleName.trim();
+                }
+                activeSha = bundleSha != null ? bundleSha : "";
+                activePath = bundlePath;
+                otaActive = true;
+            }
+        } catch (Exception ignored) {}
+
+        JSONObject state = new JSONObject();
+        try {
+            state.put("versionCode", effectiveCode);
+            state.put("versionName", effectiveName);
+            state.put("nativeVersionCode", apkCode);
+            state.put("nativeVersionName", apkName);
+            state.put("activeBundleSha", activeSha);
+            state.put("activePath", activePath);
+            state.put("otaActive", otaActive);
+        } catch (Exception ignored) {}
+        return state;
     }
 
     private boolean isAllowedReleaseHost(String host) {
@@ -433,32 +499,6 @@ public class MainActivity extends BridgeActivity {
         throw new java.io.IOException("Too many redirects while fetching update");
     }
 
-    private String computeFileSha256(File file) throws Exception {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        try (InputStream in = new FileInputStream(file)) {
-            byte[] buf = new byte[16384];
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                digest.update(buf, 0, n);
-            }
-        }
-        byte[] hash = digest.digest();
-        StringBuilder sb = new StringBuilder(hash.length * 2);
-        for (byte b : hash) {
-            sb.append(String.format(Locale.ROOT, "%02x", b));
-        }
-        return sb.toString();
-    }
-
-    private boolean verifyDownloadedApkArchive(File apkFile, long minVersionCode) {
-        if (apkFile == null || !apkFile.isFile() || apkFile.length() <= 0) return false;
-        PackageInfo archiveInfo = getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
-        if (archiveInfo == null || !getPackageName().equals(archiveInfo.packageName)) {
-            return false;
-        }
-        return extractVersionCode(archiveInfo) >= minVersionCode;
-    }
-
     private void dispatchUpdateCallback(String fnName, JSONObject payload) {
         final String serialized = payload.toString();
         try {
@@ -481,82 +521,165 @@ public class MainActivity extends BridgeActivity {
             obj.put("percent", percent);
             obj.put("downloadedBytes", downloadedBytes);
             obj.put("totalBytes", totalBytes);
-            obj.put("canInstallPackages", canInstallUnknownPackages());
             if (message != null && !message.isEmpty()) obj.put("message", message);
             dispatchUpdateCallback("handleNativeAppUpdateProgress", obj);
         } catch (Exception ignored) {}
     }
 
-    private void launchPendingApkInstall(File apkFile) {
-        if (apkFile == null || !apkFile.exists()) {
-            emitUpdateProgress("error", 0, 0L, 0L, "Update package missing. Please tap Update App to download again.");
-            return;
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !canInstallUnknownPackages()) {
-            pendingUpdateApkFile = apkFile;
-            pendingInstallAfterPermission = true;
-            emitUpdateProgress(
-                "permission_required",
-                100,
-                apkFile.length(),
-                apkFile.length(),
-                "Enable \"Allow from this source\" on the next screen, then press Back to finish updating."
-            );
-            runOnUiThread(() -> {
-                try {
-                    Intent permIntent = new Intent(
-                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + getPackageName())
-                    );
-                    startActivity(permIntent);
-                } catch (Exception e) {
-                    openAppInstallFallbackSettings();
+    private void deleteDirectoryRecursive(File target) {
+        if (target == null || !target.exists()) return;
+        File[] children = target.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                if (child.isDirectory()) {
+                    deleteDirectoryRecursive(child);
+                } else {
+                    //noinspection ResultOfMethodCallIgnored
+                    child.delete();
                 }
-            });
-            return;
-        }
-
-        try {
-            Uri contentUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", apkFile);
-            Intent installIntent = new Intent(Intent.ACTION_VIEW);
-            installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
-            installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            emitUpdateProgress("installer_launched", 100, apkFile.length(), apkFile.length(), "Installer opened. Tap Update to finish.");
-            runOnUiThread(() -> {
-                try {
-                    startActivity(installIntent);
-                } catch (Exception e) {
-                    emitUpdateProgress("error", 100, apkFile.length(), apkFile.length(), "Could not open Android installer. Use Browser Download below.");
-                }
-            });
-        } catch (Exception e) {
-            emitUpdateProgress("error", 0, 0L, 0L, "Could not prepare update installer. Use Browser Download below.");
-        }
-    }
-
-    private void openAppInstallFallbackSettings() {
-        runOnUiThread(() -> {
-            try {
-                Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                fallback.setData(Uri.parse("package:" + getPackageName()));
-                startActivity(fallback);
-            } catch (Exception ignored) {}
-        });
-    }
-
-    private void cleanupObsoleteCachedApk(long installedCode) {
-        try {
-            File cachedApk = new File(getCacheDir(), UPDATE_APK_FILENAME);
-            if (cachedApk.exists() && !verifyDownloadedApkArchive(cachedApk, installedCode + 1L)) {
-                //noinspection ResultOfMethodCallIgnored
-                cachedApk.delete();
             }
-            File partApk = new File(getCacheDir(), UPDATE_APK_FILENAME + ".part");
-            if (partApk.exists() && !updateDownloadInProgress.get()) {
+        }
+        //noinspection ResultOfMethodCallIgnored
+        target.delete();
+    }
+
+    private void cleanupObsoleteOtaDirectories(String keepPath) {
+        try {
+            File partZip = new File(getCacheDir(), OTA_BUNDLE_FILENAME + ".part");
+            if (partZip.exists() && !updateDownloadInProgress.get()) {
                 //noinspection ResultOfMethodCallIgnored
-                partApk.delete();
+                partZip.delete();
+            }
+            File zipFile = new File(getCacheDir(), OTA_BUNDLE_FILENAME);
+            if (zipFile.exists() && !updateDownloadInProgress.get()) {
+                //noinspection ResultOfMethodCallIgnored
+                zipFile.delete();
+            }
+            File otaRoot = new File(getFilesDir(), OTA_ROOT_DIR);
+            File[] dirs = otaRoot.listFiles();
+            if (dirs != null) {
+                String canonicalKeep = (keepPath != null && !keepPath.isEmpty()) ? new File(keepPath).getCanonicalPath() : "";
+                for (File dir : dirs) {
+                    String canonicalDir = dir.getCanonicalPath();
+                    if (!canonicalDir.equals(canonicalKeep)) {
+                        deleteDirectoryRecursive(dir);
+                    }
+                }
             }
         } catch (Exception ignored) {}
+    }
+
+    private boolean isForbiddenBundleEntryName(String rawName) {
+        if (rawName == null) return true;
+        String normalized = rawName.replace('\\', '/').trim();
+        if (normalized.isEmpty() || normalized.startsWith("/") || normalized.contains("..")) {
+            return true;
+        }
+        String lower = normalized.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".apk")
+            || lower.endsWith(".dex")
+            || lower.endsWith(".jar")
+            || lower.endsWith(".so")
+            || lower.endsWith(".exe")
+            || lower.endsWith(".dll")
+            || lower.endsWith(".bat")
+            || lower.endsWith(".sh");
+    }
+
+    private void extractVerifiedWebBundle(File zipFile, File destDir) throws Exception {
+        deleteDirectoryRecursive(destDir);
+        if (!destDir.mkdirs() && !destDir.isDirectory()) {
+            throw new java.io.IOException("Failed to create OTA target directory");
+        }
+        String destCanonical = destDir.getCanonicalPath();
+        String canonicalRoot = destCanonical + File.separator;
+        int entryCount = 0;
+        long totalExtractedBytes = 0L;
+
+        try (ZipInputStream zis = new ZipInputStream(new java.io.BufferedInputStream(new java.io.FileInputStream(zipFile)))) {
+            ZipEntry entry;
+            byte[] buf = new byte[16384];
+            while ((entry = zis.getNextEntry()) != null) {
+                String name = entry.getName();
+                String trimmedName = name != null ? name.replace('\\', '/').trim() : "";
+                if (".".equals(trimmedName) || "./".equals(trimmedName)) {
+                    zis.closeEntry();
+                    continue;
+                }
+                if (trimmedName.startsWith("./")) {
+                    trimmedName = trimmedName.substring(2);
+                }
+                if (isForbiddenBundleEntryName(trimmedName)) {
+                    throw new SecurityException("Blocked unsafe bundle entry");
+                }
+                entryCount++;
+                if (entryCount > MAX_EXTRACTED_ENTRIES) {
+                    throw new java.io.IOException("Bundle contains too many entries");
+                }
+
+                File outFile = new File(destDir, trimmedName);
+                String canonicalOut = outFile.getCanonicalPath();
+                if (!canonicalOut.equals(destCanonical) && !canonicalOut.startsWith(canonicalRoot)) {
+                    throw new SecurityException("Zip path traversal detected");
+                }
+
+                if (entry.isDirectory()) {
+                    if (!outFile.mkdirs() && !outFile.isDirectory()) {
+                        throw new java.io.IOException("Failed creating bundle directory");
+                    }
+                } else {
+                    File parent = outFile.getParentFile();
+                    if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                        throw new java.io.IOException("Failed creating bundle parent directory");
+                    }
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        int n;
+                        while ((n = zis.read(buf)) > 0) {
+                            totalExtractedBytes += n;
+                            if (totalExtractedBytes > MAX_EXTRACTED_BUNDLE_BYTES) {
+                                throw new java.io.IOException("Bundle exceeded extracted size limit");
+                            }
+                            fos.write(buf, 0, n);
+                        }
+                    }
+                }
+                zis.closeEntry();
+            }
+        }
+
+        File indexFile = new File(destDir, "index.html");
+        if (!indexFile.isFile() || indexFile.length() <= 0L) {
+            deleteDirectoryRecursive(destDir);
+            throw new java.io.IOException("Update bundle missing index.html");
+        }
+    }
+
+    private void applyExtractedWebBundle(File bundleDir, long apkCode, long versionCode, String versionName, String bundleSha) {
+        final String path = bundleDir.getAbsolutePath();
+        SharedPreferences capPrefs = getSharedPreferences(CAP_WEBVIEW_PREFS_NAME, Context.MODE_PRIVATE);
+        capPrefs.edit().putString(CAP_SERVER_PATH_KEY, path).apply();
+
+        SharedPreferences otaPrefs = getSharedPreferences(OTA_PREFS_NAME, Context.MODE_PRIVATE);
+        otaPrefs.edit()
+            .putLong("applied_for_apk_code", apkCode)
+            .putLong("applied_bundle_code", versionCode)
+            .putString("applied_bundle_name", versionName)
+            .putString("applied_bundle_sha", bundleSha)
+            .putString("applied_bundle_path", path)
+            .apply();
+
+        emitUpdateProgress("applied", 100, 1L, 1L, "Update applied! Opening latest version...");
+        cleanupObsoleteOtaDirectories(path);
+
+        runOnUiThread(() -> {
+            try {
+                if (getBridge() != null) {
+                    getBridge().setServerBasePath(path);
+                }
+            } catch (Exception e) {
+                emitUpdateProgress("error", 0, 0L, 0L, "Could not reload into the updated bundle. Restart the app.");
+            }
+        });
     }
 
     public final class PortalUpdateBridge {
@@ -564,15 +687,11 @@ public class MainActivity extends BridgeActivity {
         public String getInstalledAppInfo() {
             try {
                 PackageInfo info = getInstalledPackageInfo();
-                long code = extractVersionCode(info);
-                JSONObject obj = new JSONObject();
-                obj.put("versionCode", code);
-                obj.put("versionName", info.versionName != null ? info.versionName : "1.0");
+                JSONObject obj = readEffectiveBundleState(info);
                 obj.put("packageName", getPackageName());
-                obj.put("canInstallPackages", canInstallUnknownPackages());
                 return obj.toString();
             } catch (Exception e) {
-                return "{\"versionCode\":1,\"versionName\":\"1.0\",\"packageName\":\"org.firstpjbb.portal\",\"canInstallPackages\":false}";
+                return "{\"versionCode\":1,\"versionName\":\"1.0\",\"nativeVersionCode\":1,\"nativeVersionName\":\"1.0\",\"otaActive\":false,\"packageName\":\"org.firstpjbb.portal\"}";
             }
         }
 
@@ -585,11 +704,15 @@ public class MainActivity extends BridgeActivity {
                 JSONObject resObj = new JSONObject();
                 try {
                     PackageInfo info = getInstalledPackageInfo();
-                    long installedCode = extractVersionCode(info);
-                    String installedName = info.versionName != null ? info.versionName : "1.0";
-                    resObj.put("installedVersionCode", installedCode);
-                    resObj.put("installedVersionName", installedName);
-                    resObj.put("canInstallPackages", canInstallUnknownPackages());
+                    JSONObject installedState = readEffectiveBundleState(info);
+                    long effectiveCode = installedState.optLong("versionCode", 1L);
+                    String effectiveName = installedState.optString("versionName", "1.0");
+                    long nativeCode = installedState.optLong("nativeVersionCode", 1L);
+                    String activePath = installedState.optString("activePath", "");
+                    resObj.put("installedVersionCode", effectiveCode);
+                    resObj.put("installedVersionName", effectiveName);
+                    resObj.put("nativeVersionCode", nativeCode);
+                    resObj.put("otaActive", installedState.optBoolean("otaActive", false));
 
                     HttpURLConnection conn = openReleaseConnection(appendCacheBuster(targetUrl), 10000, 12000);
                     try {
@@ -622,27 +745,33 @@ public class MainActivity extends BridgeActivity {
                         }
                         JSONObject manifest = new JSONObject(baos.toString(StandardCharsets.UTF_8.name()));
                         long remoteCode = manifest.optLong("versionCode", 0L);
-                        long minSupported = manifest.optLong("minSupportedVersionCode", remoteCode);
+                        long minNative = manifest.optLong("minNativeVersionCode", manifest.optLong("minSupportedVersionCode", 1106L));
                         String remoteName = manifest.optString("versionName", "");
                         String apkUrl = manifest.optString("apkUrl", RELEASE_DOWNLOAD_PREFIX + "v1.0.0/app-release.apk");
-                        String sha256 = manifest.optString("sha256", "");
-                        long sizeBytes = manifest.optLong("sizeBytes", 0L);
-                        boolean updateAvailable = remoteCode > installedCode;
+                        String bundleUrl = manifest.optString("bundleUrl", "");
+                        String bundleSha256 = manifest.optString("bundleSha256", "");
+                        long bundleSizeBytes = manifest.optLong("bundleSizeBytes", 0L);
+                        boolean needsNativeUpgrade = nativeCode < minNative || bundleUrl.isEmpty();
+                        boolean updateAvailable = remoteCode > effectiveCode || nativeCode < minNative;
 
                         if (!updateAvailable) {
-                            cleanupObsoleteCachedApk(installedCode);
+                            cleanupObsoleteOtaDirectories(activePath);
                         }
 
                         resObj.put("ok", true);
                         resObj.put("available", updateAvailable);
-                        resObj.put("mandatory", updateAvailable && (manifest.optBoolean("mandatory", true) || installedCode < minSupported));
+                        resObj.put("mandatory", updateAvailable && manifest.optBoolean("mandatory", true));
+                        resObj.put("updateKind", needsNativeUpgrade ? "native-store" : "ota-bundle");
                         resObj.put("remoteVersionCode", remoteCode);
                         resObj.put("remoteVersionName", remoteName);
+                        resObj.put("minNativeVersionCode", minNative);
                         resObj.put("portalVersion", manifest.optString("portalVersion", ""));
                         resObj.put("commitSha", manifest.optString("commitSha", ""));
                         resObj.put("apkUrl", apkUrl);
-                        resObj.put("sha256", sha256);
-                        resObj.put("sizeBytes", sizeBytes);
+                        resObj.put("bundleUrl", bundleUrl);
+                        resObj.put("bundleSha256", bundleSha256);
+                        resObj.put("bundleSizeBytes", bundleSizeBytes);
+                        resObj.put("sizeBytes", bundleSizeBytes > 0L ? bundleSizeBytes : manifest.optLong("sizeBytes", 0L));
                         resObj.put("publishedAt", manifest.optString("publishedAt", ""));
                     } finally {
                         conn.disconnect();
@@ -659,15 +788,23 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
-        public boolean downloadAndInstallUpdate(String apkUrl, String expectedSha256) {
-            final String cleanUrl = apkUrl != null ? apkUrl.trim() : "";
+        public boolean downloadAndApplyBundleUpdate(String bundleUrl, String expectedSha256, long targetVersionCode, String targetVersionName) {
+            final String cleanUrl = bundleUrl != null ? bundleUrl.trim() : "";
             final String cleanSha = expectedSha256 != null ? expectedSha256.trim().toLowerCase(Locale.ROOT) : "";
+            final String cleanVerName = (targetVersionName != null && !targetVersionName.trim().isEmpty())
+                ? targetVersionName.trim()
+                : ("1.0." + targetVersionCode);
+
             if (!cleanUrl.startsWith(RELEASE_DOWNLOAD_PREFIX)) {
-                emitUpdateProgress("error", 0, 0L, 0L, "Invalid update download URL.");
+                emitUpdateProgress("error", 0, 0L, 0L, "Invalid update bundle URL.");
                 return false;
             }
-            if (!cleanSha.isEmpty() && !cleanSha.matches("^[a-f0-9]{64}$")) {
-                emitUpdateProgress("error", 0, 0L, 0L, "Invalid update checksum.");
+            if (!cleanSha.matches("^[a-f0-9]{64}$")) {
+                emitUpdateProgress("error", 0, 0L, 0L, "Missing or invalid update checksum.");
+                return false;
+            }
+            if (targetVersionCode < 1L) {
+                emitUpdateProgress("error", 0, 0L, 0L, "Invalid update target version.");
                 return false;
             }
             if (!updateDownloadInProgress.compareAndSet(false, true)) {
@@ -675,18 +812,20 @@ public class MainActivity extends BridgeActivity {
             }
 
             updateExecutor.execute(() -> {
-                File finalApk = new File(getCacheDir(), UPDATE_APK_FILENAME);
-                File partApk = new File(getCacheDir(), UPDATE_APK_FILENAME + ".part");
+                File partZip = new File(getCacheDir(), OTA_BUNDLE_FILENAME + ".part");
+                File stagingDir = new File(getFilesDir(), OTA_ROOT_DIR + File.separator + "staging-" + targetVersionCode);
+                String folderTag = "v" + targetVersionCode + "-" + cleanSha.substring(0, 8);
+                File finalDir = new File(getFilesDir(), OTA_ROOT_DIR + File.separator + folderTag);
+
                 try {
-                    long installedCode = extractVersionCode(getInstalledPackageInfo());
-                    if (finalApk.exists() && (cleanSha.isEmpty() || cleanSha.equals(computeFileSha256(finalApk)))
-                        && verifyDownloadedApkArchive(finalApk, installedCode + 1L)) {
-                        emitUpdateProgress("verified", 100, finalApk.length(), finalApk.length(), "Update verified. Opening installer...");
-                        launchPendingApkInstall(finalApk);
+                    long apkCode = extractVersionCode(getInstalledPackageInfo());
+                    if (new File(finalDir, "index.html").isFile()) {
+                        emitUpdateProgress("applying", 100, 1L, 1L, "Installing verified update...");
+                        applyExtractedWebBundle(finalDir, apkCode, targetVersionCode, cleanVerName, cleanSha);
                         return;
                     }
 
-                    emitUpdateProgress("downloading", 0, 0L, 0L, "Connecting to update server...");
+                    emitUpdateProgress("downloading", 0, 0L, 0L, "Downloading update...");
                     HttpURLConnection conn = openReleaseConnection(appendCacheBuster(cleanUrl), 15000, 30000);
                     try {
                         int status = conn.getResponseCode();
@@ -695,34 +834,34 @@ public class MainActivity extends BridgeActivity {
                             return;
                         }
                         long totalBytes = conn.getContentLengthLong();
-                        if (totalBytes > MAX_UPDATE_APK_BYTES) {
-                            emitUpdateProgress("error", 0, 0L, totalBytes, "Update package exceeded size limit.");
+                        if (totalBytes > MAX_UPDATE_BUNDLE_BYTES) {
+                            emitUpdateProgress("error", 0, 0L, totalBytes, "Update bundle exceeded size limit.");
                             return;
                         }
-                        if (partApk.exists()) {
+                        if (partZip.exists()) {
                             //noinspection ResultOfMethodCallIgnored
-                            partApk.delete();
+                            partZip.delete();
                         }
 
                         MessageDigest digest = MessageDigest.getInstance("SHA-256");
                         long downloaded = 0L;
                         long lastEmitMs = 0L;
                         try (InputStream in = conn.getInputStream();
-                             FileOutputStream out = new FileOutputStream(partApk)) {
+                             FileOutputStream out = new FileOutputStream(partZip)) {
                             byte[] buf = new byte[16384];
                             int n;
                             while ((n = in.read(buf)) > 0) {
                                 downloaded += n;
-                                if (downloaded > MAX_UPDATE_APK_BYTES) {
-                                    throw new java.io.IOException("Update exceeded size limit");
+                                if (downloaded > MAX_UPDATE_BUNDLE_BYTES) {
+                                    throw new java.io.IOException("Update bundle exceeded size limit");
                                 }
                                 out.write(buf, 0, n);
                                 digest.update(buf, 0, n);
 
                                 long now = System.currentTimeMillis();
-                                if (now - lastEmitMs >= 160L) {
+                                if (now - lastEmitMs >= 140L) {
                                     lastEmitMs = now;
-                                    int pct = totalBytes > 0 ? (int) Math.min(99L, (downloaded * 100L) / totalBytes) : -1;
+                                    int pct = totalBytes > 0 ? (int) Math.min(95L, (downloaded * 95L) / totalBytes) : -1;
                                     emitUpdateProgress("downloading", pct, downloaded, totalBytes, "Downloading update...");
                                 }
                             }
@@ -736,66 +875,40 @@ public class MainActivity extends BridgeActivity {
                         }
                         String actualSha = hexHash.toString();
 
-                        if (!cleanSha.isEmpty() && !cleanSha.equals(actualSha)) {
+                        if (!cleanSha.equals(actualSha)) {
                             //noinspection ResultOfMethodCallIgnored
-                            partApk.delete();
-                            emitUpdateProgress("error", 0, downloaded, totalBytes, "Update verification failed (checksum mismatch). Please retry.");
+                            partZip.delete();
+                            emitUpdateProgress("error", 0, downloaded, totalBytes, "Update checksum verification failed. Please retry.");
                             return;
                         }
 
-                        if (!verifyDownloadedApkArchive(partApk, installedCode + 1L)) {
-                            //noinspection ResultOfMethodCallIgnored
-                            partApk.delete();
-                            emitUpdateProgress("error", 0, downloaded, totalBytes, "Downloaded file could not be verified for 1st PJ BB Portal.");
+                        emitUpdateProgress("applying", 96, downloaded, totalBytes, "Installing update...");
+                        extractVerifiedWebBundle(partZip, stagingDir);
+                        //noinspection ResultOfMethodCallIgnored
+                        partZip.delete();
+
+                        deleteDirectoryRecursive(finalDir);
+                        if (!stagingDir.renameTo(finalDir)) {
+                            deleteDirectoryRecursive(stagingDir);
+                            emitUpdateProgress("error", 0, downloaded, totalBytes, "Could not finalize update files on device.");
                             return;
                         }
 
-                        if (finalApk.exists()) {
-                            //noinspection ResultOfMethodCallIgnored
-                            finalApk.delete();
-                        }
-                        if (!partApk.renameTo(finalApk)) {
-                            emitUpdateProgress("error", 0, downloaded, totalBytes, "Could not finalize update package on device.");
-                            return;
-                        }
-
-                        pendingUpdateApkFile = finalApk;
-                        emitUpdateProgress("verified", 100, finalApk.length(), finalApk.length(), "Update verified. Opening installer...");
-                        launchPendingApkInstall(finalApk);
+                        applyExtractedWebBundle(finalDir, apkCode, targetVersionCode, cleanVerName, cleanSha);
                     } finally {
                         conn.disconnect();
                     }
                 } catch (Exception e) {
-                    if (partApk.exists()) {
+                    if (partZip.exists()) {
                         //noinspection ResultOfMethodCallIgnored
-                        partApk.delete();
+                        partZip.delete();
                     }
-                    emitUpdateProgress("error", 0, 0L, 0L, "Update download failed. Check your connection and retry.");
+                    deleteDirectoryRecursive(stagingDir);
+                    emitUpdateProgress("error", 0, 0L, 0L, "Update failed. Check your connection and retry.");
                 } finally {
                     updateDownloadInProgress.set(false);
                 }
             });
-            return true;
-        }
-
-        @JavascriptInterface
-        public boolean openUnknownSourcesSettings() {
-            pendingInstallAfterPermission = true;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                runOnUiThread(() -> {
-                    try {
-                        Intent intent = new Intent(
-                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            Uri.parse("package:" + getPackageName())
-                        );
-                        startActivity(intent);
-                    } catch (Exception e) {
-                        openAppInstallFallbackSettings();
-                    }
-                });
-                return true;
-            }
-            openAppInstallFallbackSettings();
             return true;
         }
 
@@ -825,6 +938,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        ensureOtaServerPathHealthy();
         super.onCreate(savedInstanceState);
         captureNotificationIntent(getIntent());
         captureAuthCallbackIntent(getIntent());
@@ -854,7 +968,7 @@ public class MainActivity extends BridgeActivity {
 
         updateExecutor.execute(() -> {
             try {
-                cleanupObsoleteCachedApk(extractVersionCode(getInstalledPackageInfo()));
+                cleanupObsoleteOtaDirectories(getActiveCapServerPath());
             } catch (Exception ignored) {}
         });
 
@@ -896,27 +1010,15 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         } catch (Exception ignored) {}
-        boolean resumedIntoPendingInstall = false;
-        if (pendingInstallAfterPermission && canInstallUnknownPackages()) {
-            File apkToInstall = pendingUpdateApkFile != null
-                ? pendingUpdateApkFile
-                : new File(getCacheDir(), UPDATE_APK_FILENAME);
-            if (apkToInstall.exists()) {
-                resumedIntoPendingInstall = true;
-                pendingInstallAfterPermission = false;
-                launchPendingApkInstall(apkToInstall);
-            }
-        }
         try {
             if (getBridge() != null && getBridge().getWebView() != null) {
                 getBridge().getWebView().addJavascriptInterface(new AndroidFcmBridge(), "AndroidFCM");
                 getBridge().getWebView().addJavascriptInterface(new PortalAuthBridge(), "PortalAuth");
                 getBridge().getWebView().addJavascriptInterface(new PortalUpdateBridge(), "PortalUpdate");
-                final boolean skipUpdateRecheck = resumedIntoPendingInstall;
                 getBridge().getWebView().post(() -> {
                     try {
                         String cmd = "if (typeof syncMobileDeviceSubscriptions === 'function') { syncMobileDeviceSubscriptions(); }"
-                            + (skipUpdateRecheck ? "" : "if (typeof checkForPortalUpdates === 'function') { checkForPortalUpdates(); }");
+                            + "if (typeof checkForPortalUpdates === 'function') { checkForPortalUpdates(); }";
                         getBridge().getWebView().evaluateJavascript(cmd, null);
                     } catch (Exception ignored) {}
                 });

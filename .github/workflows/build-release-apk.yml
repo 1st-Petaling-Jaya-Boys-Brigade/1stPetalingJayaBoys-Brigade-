@@ -103,9 +103,11 @@ jobs:
         run: |
           $ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs mobile/android/app/build/outputs/apk/release/app-release.apk
 
-      - name: Calculate APK SHA-256 and version manifest
+      - name: Calculate APK, OTA bundle, and version manifest
         run: |
-          bash -c 'cd mobile/android/app/build/outputs/apk/release && sha256sum app-release.apk > app-release.apk.sha256 && cat app-release.apk.sha256'
+          mkdir -p mobile/android/app/build/outputs/apk/release
+          (cd dist && zip -qr ../mobile/android/app/build/outputs/apk/release/portal-web-bundle.zip *)
+          bash -c 'cd mobile/android/app/build/outputs/apk/release && sha256sum app-release.apk > app-release.apk.sha256 && sha256sum portal-web-bundle.zip > portal-web-bundle.zip.sha256 && cat app-release.apk.sha256 && cat portal-web-bundle.zip.sha256'
           node scripts/write-apk-version-manifest.js mobile/android/app/build/outputs/apk/release
 
       - name: Upload APK Artifact
@@ -115,6 +117,8 @@ jobs:
           path: |
             mobile/android/app/build/outputs/apk/release/app-release.apk
             mobile/android/app/build/outputs/apk/release/app-release.apk.sha256
+            mobile/android/app/build/outputs/apk/release/portal-web-bundle.zip
+            mobile/android/app/build/outputs/apk/release/portal-web-bundle.zip.sha256
             mobile/android/app/build/outputs/apk/release/app-version.json
           if-no-files-found: error
           overwrite: true
@@ -136,21 +140,23 @@ jobs:
           name: app-release
           path: release
 
-      - name: Verify downloaded APK checksum and manifest
+      - name: Verify downloaded APK, OTA bundle, and manifest checksums
         working-directory: release
         run: |
           sha256sum --check app-release.apk.sha256
+          sha256sum --check portal-web-bundle.zip.sha256
           node -e "
             const fs = require('fs');
             const m = JSON.parse(fs.readFileSync('app-version.json', 'utf8'));
             const sha = fs.readFileSync('app-release.apk.sha256', 'utf8').trim().split(/\s+/)[0];
-            if (m.sha256 !== sha || !Number.isInteger(m.versionCode) || m.versionCode < 2) {
+            const bsha = fs.readFileSync('portal-web-bundle.zip.sha256', 'utf8').trim().split(/\s+/)[0];
+            if (m.sha256 !== sha || m.bundleSha256 !== bsha || !Number.isInteger(m.versionCode) || m.versionCode < 2) {
               throw new Error('Release manifest verification failed');
             }
             console.log('Verified release manifest v' + m.versionName + ' (code ' + m.versionCode + ')');
           "
 
-      - name: Attach APK to GitHub Release
+      - name: Attach APK and OTA bundle to GitHub Release
         id: publish
         continue-on-error: true
         uses: softprops/action-gh-release@v3
@@ -160,6 +166,8 @@ jobs:
           files: |
             release/app-release.apk
             release/app-release.apk.sha256
+            release/portal-web-bundle.zip
+            release/portal-web-bundle.zip.sha256
 
       - name: Wait before retrying release upload
         if: steps.publish.outcome == 'failure'
