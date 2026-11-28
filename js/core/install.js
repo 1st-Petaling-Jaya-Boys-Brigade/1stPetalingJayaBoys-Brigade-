@@ -143,12 +143,15 @@
       localStorage.setItem(
         REQUIRED_NATIVE_UPDATE_KEY,
         JSON.stringify({
+          updateKind: String(state.updateKind || 'ota-bundle'),
           remoteVersionCode: Number(state.remoteVersionCode),
           remoteVersionName: String(state.remoteVersionName || ''),
           portalVersion: String(state.portalVersion || ''),
           commitSha: String(state.commitSha || ''),
           apkUrl: String(state.apkUrl || ''),
-          sha256: String(state.sha256 || ''),
+          bundleUrl: String(state.bundleUrl || ''),
+          bundleSha256: String(state.bundleSha256 || ''),
+          bundleSizeBytes: Number(state.bundleSizeBytes) || 0,
           sizeBytes: Number(state.sizeBytes) || 0,
           mandatory: state.mandatory !== false,
           publishedAt: String(state.publishedAt || '')
@@ -286,14 +289,6 @@
     primaryBtn.setAttribute('autofocus', '');
     primaryBtn.textContent = 'Update Now';
 
-    var permBtn = document.createElement('button');
-    permBtn.type = 'button';
-    permBtn.className = 'portal-btn portal-update-secondary-btn';
-    permBtn.setAttribute('data-update-permission', '');
-    permBtn.setAttribute('data-no-debounce', '');
-    permBtn.textContent = 'Allow App Installs in Settings';
-    permBtn.hidden = true;
-
     var browserBtn = document.createElement('button');
     browserBtn.type = 'button';
     browserBtn.className = 'portal-btn portal-update-secondary-btn';
@@ -310,7 +305,6 @@
     retryBtn.textContent = 'Re-check Version';
 
     actions.appendChild(primaryBtn);
-    actions.appendChild(permBtn);
     actions.appendChild(browserBtn);
     actions.appendChild(retryBtn);
 
@@ -346,16 +340,6 @@
       triggerActivePortalUpdate();
     });
 
-    permBtn.addEventListener('click', function() {
-      if (
-        typeof window !== 'undefined' &&
-        window.PortalUpdate &&
-        typeof window.PortalUpdate.openUnknownSourcesSettings === 'function'
-      ) {
-        window.PortalUpdate.openUnknownSourcesSettings();
-      }
-    });
-
     browserBtn.addEventListener('click', function() {
       var apkUrl = (_activeUpdateState && _activeUpdateState.apkUrl) || (window.ANDROID_APK_URL || '');
       if (!isTrustedApkDownloadUrl(apkUrl)) return;
@@ -384,18 +368,25 @@
     var instEl = dlg.querySelector('[data-update-installed]');
     var latestEl = dlg.querySelector('[data-update-latest]');
     var primaryBtn = dlg.querySelector('[data-update-primary]');
-    var permBtn = dlg.querySelector('[data-update-permission]');
     var browserBtn = dlg.querySelector('[data-update-browser-fallback]');
     var progressWrap = dlg.querySelector('[data-update-progress-wrap]');
     var statusEl = dlg.querySelector('[data-update-status]');
 
     var isNative = state.mode === 'native';
+    var isNativeStoreFallback = isNative && state.updateKind === 'native-store';
     dlg.setAttribute('closedby', state.mandatory !== false ? 'none' : 'closerequest');
 
     if (descEl) {
-      descEl.textContent = isNative
-        ? 'A newer version of the Android app is required to continue. Update directly here without scanning a QR code.'
-        : 'A newer version of the 1st PJ Boys\' Brigade Portal is live. Tap below to update to the latest version and continue.';
+      if (isNativeStoreFallback) {
+        descEl.textContent =
+          'A newer Android app build is required to continue. Tap below to open the download page.';
+      } else if (isNative) {
+        descEl.textContent =
+          'A newer version of the 1st PJ Boys\' Brigade Portal is required to continue. Tap below to update directly inside the app.';
+      } else {
+        descEl.textContent =
+          'A newer version of the 1st PJ Boys\' Brigade Portal is live. Tap below to update to the latest version and continue.';
+      }
     }
 
     if (instEl) {
@@ -409,7 +400,7 @@
 
     if (latestEl) {
       if (isNative) {
-        var sizeStr = formatBytes(state.sizeBytes);
+        var sizeStr = formatBytes(state.bundleSizeBytes || state.sizeBytes);
         latestEl.textContent =
           'v' +
           (state.remoteVersionName || '1.0') +
@@ -424,10 +415,13 @@
 
     if (primaryBtn) {
       primaryBtn.disabled = false;
-      primaryBtn.textContent = isNative ? 'Download & Install Update' : 'Update & Reload Now';
+      primaryBtn.textContent = isNativeStoreFallback
+        ? 'Download Latest App'
+        : isNative
+          ? 'Update App Now'
+          : 'Update & Reload Now';
     }
-    if (permBtn) permBtn.hidden = true;
-    if (browserBtn) browserBtn.hidden = !isNative;
+    if (browserBtn) browserBtn.hidden = true;
     if (progressWrap && !_isReloadingWebUpdate) {
       if (isNative && state.reloadedNotice) {
         progressWrap.hidden = false;
@@ -554,10 +548,28 @@
             ? window.ANDROID_APK_URL
             : RELEASE_DOWNLOAD_PREFIX + 'v1.0.0/app-release.apk';
 
+      if (_activeUpdateState.updateKind === 'native-store') {
+        if (
+          typeof window !== 'undefined' &&
+          window.PortalUpdate &&
+          typeof window.PortalUpdate.openExternalDownloadUrl === 'function'
+        ) {
+          window.PortalUpdate.openExternalDownloadUrl(apkUrl);
+        } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
+          window.open(apkUrl, '_blank', 'noopener,noreferrer');
+        }
+        return;
+      }
+
+      var bundleUrl =
+        isTrustedApkDownloadUrl(_activeUpdateState.bundleUrl)
+          ? _activeUpdateState.bundleUrl
+          : RELEASE_DOWNLOAD_PREFIX + 'v1.0.0/portal-web-bundle.zip';
+
       if (
         typeof window !== 'undefined' &&
         window.PortalUpdate &&
-        typeof window.PortalUpdate.downloadAndInstallUpdate === 'function'
+        typeof window.PortalUpdate.downloadAndApplyBundleUpdate === 'function'
       ) {
         var dlg = document.querySelector('.portal-update-dialog');
         var primaryBtn = dlg ? dlg.querySelector('[data-update-primary]') : null;
@@ -567,13 +579,18 @@
 
         if (primaryBtn) {
           primaryBtn.disabled = true;
-          primaryBtn.textContent = 'Downloading Update...';
+          primaryBtn.textContent = 'Updating App...';
         }
         if (progressWrap) progressWrap.hidden = false;
         if (progressBar) progressBar.value = 0;
         if (statusEl) statusEl.textContent = 'Starting download...';
 
-        window.PortalUpdate.downloadAndInstallUpdate(apkUrl, String(_activeUpdateState.sha256 || ''));
+        window.PortalUpdate.downloadAndApplyBundleUpdate(
+          bundleUrl,
+          String(_activeUpdateState.bundleSha256 || ''),
+          Number(_activeUpdateState.remoteVersionCode) || 0,
+          String(_activeUpdateState.remoteVersionName || '')
+        );
       } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
         window.open(apkUrl, '_blank', 'noopener,noreferrer');
       }
@@ -605,6 +622,13 @@
 
   function handleNativeAppUpdateProgress(progress) {
     if (!progress || typeof progress !== 'object') return;
+    var st = String(progress.status || '');
+    if (st === 'applied') {
+      writeCachedNativeRequirement(null);
+      refreshSettingsVersionCardStatus({ available: false });
+      closePortalUpdateModal();
+      return;
+    }
     if (typeof document === 'undefined') return;
     var dlg = document.querySelector('.portal-update-dialog');
     if (!dlg) return;
@@ -613,12 +637,10 @@
     var progressBar = dlg.querySelector('[data-update-progress-bar]');
     var statusEl = dlg.querySelector('[data-update-status]');
     var primaryBtn = dlg.querySelector('[data-update-primary]');
-    var permBtn = dlg.querySelector('[data-update-permission]');
     var browserBtn = dlg.querySelector('[data-update-browser-fallback]');
 
     if (progressWrap) progressWrap.hidden = false;
 
-    var st = String(progress.status || '');
     var pct = Number(progress.percent);
     if (progressBar) {
       if (pct >= 0 && pct <= 100) progressBar.value = pct;
@@ -639,30 +661,15 @@
       }
     }
 
-    if (st === 'downloading' || st === 'verified') {
+    if (st === 'downloading' || st === 'applying') {
       if (primaryBtn) {
         primaryBtn.disabled = true;
-        primaryBtn.textContent = st === 'verified' ? 'Opening Installer...' : 'Downloading Update...';
+        primaryBtn.textContent = st === 'applying' ? 'Applying Update...' : 'Downloading Update...';
       }
-      if (permBtn) permBtn.hidden = true;
-    } else if (st === 'permission_required') {
-      if (primaryBtn) {
-        primaryBtn.disabled = false;
-        primaryBtn.textContent = 'Install Downloaded Update';
-      }
-      if (permBtn) permBtn.hidden = false;
-      if (browserBtn) browserBtn.hidden = false;
-    } else if (st === 'installer_launched') {
-      if (primaryBtn) {
-        primaryBtn.disabled = false;
-        primaryBtn.textContent = 'Open Installer Again';
-      }
-      if (permBtn) permBtn.hidden = true;
-      if (browserBtn) browserBtn.hidden = false;
     } else if (st === 'error') {
       if (primaryBtn) {
         primaryBtn.disabled = false;
-        primaryBtn.textContent = 'Retry Download & Update';
+        primaryBtn.textContent = 'Retry Update';
       }
       if (browserBtn) browserBtn.hidden = false;
     }
@@ -678,6 +685,7 @@
     if (res && res.ok && res.available && Number(res.remoteVersionCode) > installedCode) {
       var updateState = {
         mode: 'native',
+        updateKind: String(res.updateKind || 'ota-bundle'),
         available: true,
         mandatory: res.mandatory !== false,
         installedVersionCode: installedCode,
@@ -689,7 +697,11 @@
         apkUrl: isTrustedApkDownloadUrl(res.apkUrl)
           ? res.apkUrl
           : RELEASE_DOWNLOAD_PREFIX + 'v1.0.0/app-release.apk',
-        sha256: String(res.sha256 || ''),
+        bundleUrl: isTrustedApkDownloadUrl(res.bundleUrl)
+          ? res.bundleUrl
+          : RELEASE_DOWNLOAD_PREFIX + 'v1.0.0/portal-web-bundle.zip',
+        bundleSha256: String(res.bundleSha256 || ''),
+        bundleSizeBytes: Number(res.bundleSizeBytes) || 0,
         sizeBytes: Number(res.sizeBytes) || 0,
         publishedAt: String(res.publishedAt || '')
       };

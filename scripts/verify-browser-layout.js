@@ -789,14 +789,14 @@ async function getJson(url) {
         const verInfo = typeof getInstalledPortalVersionInfo === 'function' ? getInstalledPortalVersionInfo() : null;
         openSettingsModal();
         const settingsVersionEl = document.getElementById('settings-app-version-status');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261128b'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261128c'));
         closeSettingsModal();
         const dlg = showPortalUpdateModal({
           mode: 'pwa',
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261128b'
+          remotePortalVersion: '20261128c'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -825,7 +825,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261128b',
+      portalVersion: '20261128c',
       hasSettingsCard: true,
       blockingOpen: true,
       closedCleanly: true
