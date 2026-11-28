@@ -1938,14 +1938,7 @@ async function loginMember() {
         var target = (typeof AuthGuard !== 'undefined' && typeof AuthGuard.getRedirectTarget === 'function')
           ? AuthGuard.getRedirectTarget()
           : null;
-        if (target && target !== 'member') {
-          AuthGuard.clearRedirectTarget();
-          if (target !== 'admin' || adminSignIn) window.location.hash = '#' + target;
-          else if (typeof showToast === 'function') {
-            showToast('Your member sign-in succeeded. Admin access could not be verified.', 'warning');
-            return;
-          }
-        }
+        if (!applyPostLoginRedirectHash(target, adminSignIn)) return;
         window.location.reload();
       }
     }
@@ -2536,13 +2529,8 @@ async function handleGoogleAuthResult(result, rememberMe, options) {
     var target = (typeof AuthGuard !== 'undefined' && typeof AuthGuard.getRedirectTarget === 'function')
       ? AuthGuard.getRedirectTarget()
       : null;
-    if (target && target !== 'member') {
-      AuthGuard.clearRedirectTarget();
-      if (target !== 'admin' || adminSignIn) window.location.hash = '#' + target;
-      else if (typeof showToast === 'function') {
-        showToast('Your member sign-in succeeded. Admin access could not be verified.', 'warning');
-        return { ok: true, multiAccount: false, account: accounts[0] };
-      }
+    if (!applyPostLoginRedirectHash(target, adminSignIn)) {
+      return { ok: true, multiAccount: false, account: accounts[0] };
     }
     window.location.reload();
   }
@@ -2893,6 +2881,33 @@ async function checkAndNotifyNewDeviceLogin(m) {
 }
 
 /**
+ * Resolves the destination URL hash after login, defaulting all users to the Home dashboard.
+ * @param {string|null} target
+ * @param {string|boolean|null} adminSignIn
+ * @returns {boolean} False when an unverified admin deep link aborts reload
+ */
+function applyPostLoginRedirectHash(target, adminSignIn) {
+  if (typeof window === 'undefined' || !window.location) return true;
+  if (target && target !== 'member') {
+    if (typeof AuthGuard !== 'undefined' && typeof AuthGuard.clearRedirectTarget === 'function') {
+      AuthGuard.clearRedirectTarget();
+    }
+    if (target !== 'admin' || adminSignIn) {
+      window.location.hash = '#' + target;
+      return true;
+    }
+    if (typeof showToast === 'function') {
+      showToast('Your member sign-in succeeded. Admin access could not be verified.', 'warning');
+    }
+    return false;
+  }
+  if (!window.location.hash || window.location.hash === '#member' || window.location.hash === '#login') {
+    window.location.hash = '#home';
+  }
+  return true;
+}
+
+/**
  * Completes sign-in for a selected account, saving all session keys.
  * @param {Object} m Member account object
  * @param {boolean} rememberMe
@@ -3097,14 +3112,9 @@ function showAccountPickerModal(accounts, rememberMe, adminSignIn, options) {
           var pickerTarget = (typeof AuthGuard !== 'undefined' && typeof AuthGuard.getRedirectTarget === 'function')
             ? AuthGuard.getRedirectTarget()
             : null;
-          if (pickerTarget && pickerTarget !== 'member') {
-            AuthGuard.clearRedirectTarget();
-            if (pickerTarget !== 'admin' || adminSignIn) window.location.hash = '#' + pickerTarget;
-            else if (typeof showToast === 'function') {
-              showToast('Your member sign-in succeeded. Admin access could not be verified.', 'warning');
-              resolve(acc);
-              return;
-            }
+          if (!applyPostLoginRedirectHash(pickerTarget, adminSignIn)) {
+            resolve(acc);
+            return;
           }
           if (typeof window.location.reload === 'function') {
             window.location.reload();
@@ -7011,22 +7021,6 @@ function handleSettingsNotificationToggle(type) {
   } catch (_) {}
 }
 
-function handleSettingsDefaultTabChange(tab) {
-  try {
-    localStorage.setItem('bb_default_tab', tab);
-    var labelMap = {
-      home: 'Home Dashboard',
-      parade: 'Company Calendar',
-      tasks: 'Project & Tasks',
-      arcade: '1stPJ Arcade',
-      member: 'Member Hub'
-    };
-    if (typeof showToast === 'function') {
-      showToast('Default landing tab set to ' + (labelMap[tab] || tab) + '.', 'success');
-    }
-  } catch (_) {}
-}
-
 async function handleSettingsPasswordUpdate() {
   if (_isUpdatingSettingsPassword) return;
   var pCurEl = document.getElementById('settings-pwd-current');
@@ -7161,7 +7155,6 @@ function openSettingsModal() {
   var tzString = 'GMT+8 (Asia/Kuala_Lumpur • Malaysia Time)';
   var soundEnabled = true;
   var sysNotifEnabled = true;
-  var defaultTab = 'home';
   try {
     soundEnabled = localStorage.getItem('bb_notif_sound_enabled') !== 'false';
     var systemPreference = localStorage.getItem('bb_notif_system_enabled');
@@ -7169,7 +7162,7 @@ function openSettingsModal() {
       ? systemPreference === 'true'
       : systemPreference !== 'false';
     if (typeof window !== 'undefined' && window.PortalWebPush?.isIOS()) sysNotifEnabled = window.PortalWebPush.isEnabled();
-    defaultTab = localStorage.getItem('bb_default_tab') || 'home';
+    localStorage.removeItem('bb_default_tab');
   } catch (_) {}
 
   var userPhoto = (typeof sessionGet === 'function' ? sessionGet('photo_url') : '') || '';
@@ -7387,19 +7380,6 @@ function openSettingsModal() {
             + '<button type="button" class="portal-btn" onclick="if(typeof window!==\'undefined\'&&typeof window.playNotificationSound===\'function\')window.playNotificationSound();" style="font-size:11.5px;padding:5px 10px;display:inline-flex;align-items:center;">' + bellSvg + '<span>Preview</span></button>'
             + '<input type="checkbox" id="settings-toggle-sound" onchange="handleSettingsNotificationToggle(\'sound\')" ' + (soundEnabled ? 'checked' : '') + ' style="width:18px;height:18px;accent-color:var(--accent);cursor:pointer;" />'
           + '</div>'
-        + '</div>'
-        + '<div class="settings-row">'
-          + '<div>'
-            + '<div class="settings-row-label">Default Starting Tab</div>'
-            + '<div class="settings-row-desc">Choose which screen opens on portal launch</div>'
-          + '</div>'
-          + '<select id="settings-select-default-tab" class="form-select" onchange="handleSettingsDefaultTabChange(this.value)" style="font-size:12px;padding:5px 10px;height:auto;min-width:130px;">'
-            + '<option value="home"' + (defaultTab === 'home' ? ' selected' : '') + '>Home Dashboard</option>'
-            + '<option value="parade"' + (defaultTab === 'parade' ? ' selected' : '') + '>Company Calendar</option>'
-            + '<option value="tasks"' + (defaultTab === 'tasks' ? ' selected' : '') + '>Project &amp; Tasks</option>'
-            + '<option value="arcade"' + (defaultTab === 'arcade' ? ' selected' : '') + '>1stPJ Arcade</option>'
-            + '<option value="member"' + (defaultTab === 'member' ? ' selected' : '') + '>Member Hub</option>'
-          + '</select>'
         + '</div>'
         + '<div class="settings-row">'
           + '<div style="flex:1;">'
@@ -8379,8 +8359,8 @@ if (typeof window !== 'undefined') {
   window.handleSettingsParticlesToggle  = handleSettingsParticlesToggle;
   window.handleSettingsParticlesModeChange = handleSettingsParticlesModeChange;
   window.handleSettingsNotificationToggle = handleSettingsNotificationToggle;
-  window.handleSettingsDefaultTabChange = handleSettingsDefaultTabChange;
-    window.handleSettingsPasswordUpdate   = handleSettingsPasswordUpdate;
+  window.applyPostLoginRedirectHash     = applyPostLoginRedirectHash;
+  window.handleSettingsPasswordUpdate   = handleSettingsPasswordUpdate;
   window.launchOnboardingWizard         = launchOnboardingWizard;
   window.closeOnboardingWizard          = closeOnboardingWizard;
   window.setOnboardingStep              = setOnboardingStep;
@@ -8512,8 +8492,8 @@ if (typeof module !== 'undefined' && module.exports) {
     handleSettingsParticlesToggle,
     handleSettingsParticlesModeChange,
     handleSettingsNotificationToggle,
-    handleSettingsDefaultTabChange,
-        handleSettingsPasswordUpdate,
+    applyPostLoginRedirectHash,
+    handleSettingsPasswordUpdate,
     launchOnboardingWizard,
     closeOnboardingWizard,
     setOnboardingStep,
