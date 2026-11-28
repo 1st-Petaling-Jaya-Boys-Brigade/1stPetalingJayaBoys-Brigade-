@@ -52,6 +52,21 @@ jobs:
           npm ci
           npm ci --prefix mobile
 
+      - name: Compute monotonic release version metadata
+        run: |
+          WEB_VER=$(node -e "const s=require('fs').readFileSync('sw.js','utf8');const m=s.match(/CACHE_VERSION\s*=\s*['\"]([^'\"]+)['\"]/);console.log(m?m[1]:'')")
+          APK_CODE=$((1000 + ${{ github.run_number }}))
+          APK_NAME="1.0.${{ github.run_number }}"
+          TAG_NAME="${{ github.event.release.tag_name || inputs.target_release_tag || (github.ref == 'refs/heads/main' && 'v1.0.0') || github.ref_name }}"
+          echo "PORTAL_APK_VERSION_CODE=$APK_CODE" >> $GITHUB_ENV
+          echo "PORTAL_APK_VERSION_NAME=$APK_NAME" >> $GITHUB_ENV
+          echo "PORTAL_WEB_VERSION=$WEB_VER" >> $GITHUB_ENV
+          echo "PORTAL_RELEASE_TAG=$TAG_NAME" >> $GITHUB_ENV
+          echo "VITE_PORTAL_APK_VERSION_CODE=$APK_CODE" >> $GITHUB_ENV
+          echo "VITE_PORTAL_APK_VERSION_NAME=$APK_NAME" >> $GITHUB_ENV
+          echo "VITE_PORTAL_APP_VERSION=$WEB_VER" >> $GITHUB_ENV
+          echo "APK build versionCode=$APK_CODE versionName=$APK_NAME webVersion=$WEB_VER tag=$TAG_NAME"
+
       - name: Build portal web assets
         run: npm run build
 
@@ -88,11 +103,10 @@ jobs:
         run: |
           $ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs mobile/android/app/build/outputs/apk/release/app-release.apk
 
-      - name: Calculate APK SHA-256
-        working-directory: mobile/android/app/build/outputs/apk/release
+      - name: Calculate APK SHA-256 and version manifest
         run: |
-          sha256sum app-release.apk > app-release.apk.sha256
-          cat app-release.apk.sha256
+          bash -c 'cd mobile/android/app/build/outputs/apk/release && sha256sum app-release.apk > app-release.apk.sha256 && cat app-release.apk.sha256'
+          node scripts/write-apk-version-manifest.js mobile/android/app/build/outputs/apk/release
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v6
@@ -101,6 +115,7 @@ jobs:
           path: |
             mobile/android/app/build/outputs/apk/release/app-release.apk
             mobile/android/app/build/outputs/apk/release/app-release.apk.sha256
+            mobile/android/app/build/outputs/apk/release/app-version.json
           if-no-files-found: error
           overwrite: true
 
@@ -121,9 +136,19 @@ jobs:
           name: app-release
           path: release
 
-      - name: Verify downloaded APK checksum
+      - name: Verify downloaded APK checksum and manifest
         working-directory: release
-        run: sha256sum --check app-release.apk.sha256
+        run: |
+          sha256sum --check app-release.apk.sha256
+          node -e "
+            const fs = require('fs');
+            const m = JSON.parse(fs.readFileSync('app-version.json', 'utf8'));
+            const sha = fs.readFileSync('app-release.apk.sha256', 'utf8').trim().split(/\s+/)[0];
+            if (m.sha256 !== sha || !Number.isInteger(m.versionCode) || m.versionCode < 2) {
+              throw new Error('Release manifest verification failed');
+            }
+            console.log('Verified release manifest v' + m.versionName + ' (code ' + m.versionCode + ')');
+          "
 
       - name: Attach APK to GitHub Release
         id: publish
@@ -144,3 +169,23 @@ jobs:
         if: steps.publish.outcome == 'failure'
         uses: softprops/action-gh-release@v3
         with: *release_inputs
+
+      # Publish app-version.json strictly after app-release.apk is live to avoid update loops
+      - name: Publish APK version manifest
+        id: publish_manifest
+        continue-on-error: true
+        uses: softprops/action-gh-release@v3
+        with: &manifest_release_inputs
+          tag_name: ${{ github.event.release.tag_name || inputs.target_release_tag || (github.ref == 'refs/heads/main' && 'v1.0.0') || github.ref_name }}
+          fail_on_unmatched_files: true
+          files: |
+            release/app-version.json
+
+      - name: Wait before retrying manifest upload
+        if: steps.publish_manifest.outcome == 'failure'
+        run: sleep 20
+
+      - name: Retry publishing APK version manifest
+        if: steps.publish_manifest.outcome == 'failure'
+        uses: softprops/action-gh-release@v3
+        with: *manifest_release_inputs

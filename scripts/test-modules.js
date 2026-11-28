@@ -73,7 +73,7 @@ function createMockElement(tag) {
       delete this._attrs[k];
     },
     getAttribute: function (k) {
-      return this._attrs[k] || null;
+      return Object.hasOwn(this._attrs, k) ? this._attrs[k] : null;
     },
     hasAttribute: function (k) {
       return Object.hasOwn(this._attrs, k);
@@ -98,11 +98,11 @@ function createMockElement(tag) {
         const attrMatch = sel.match(/\[([a-zA-Z0-9_-]+)(?:=["']?([^"']*)["']?)?\]/);
         const prefix = sel.split('[')[0];
         const attrName = attrMatch ? attrMatch[1] : '';
-        const attrVal = attrMatch ? attrMatch[2] : null;
+        const attrVal = attrMatch && attrMatch[2] !== undefined ? attrMatch[2] : null;
         let prefixMatch = true;
         if (prefix.startsWith('.')) prefixMatch = this.className && this.className.includes(prefix.slice(1));
         else if (prefix.startsWith('#')) prefixMatch = this.id === prefix.slice(1);
-        if (prefixMatch && (!attrMatch || (attrVal !== null ? this.getAttribute(attrName) === attrVal : this.getAttribute(attrName) !== null))) {
+        if (prefixMatch && (!attrMatch || (attrVal !== null ? this.getAttribute(attrName) === attrVal : this.hasAttribute(attrName)))) {
           return this;
         }
         for (const c of this.children) {
@@ -4611,8 +4611,8 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
   );
   assert.strictEqual(
     swMod.CACHE_VERSION,
-    '20261128a',
-    'sw.js CACHE_VERSION must be 20261128a'
+    '20261128b',
+    'sw.js CACHE_VERSION must be 20261128b'
   );
 
   // 4g. Network-First navigation caching for HTML document app shell (fixes stale reload issue)
@@ -4640,7 +4640,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
   // 4i. Explicit browser reload requests (request.cache === 'reload' / 'no-cache') fetch fresh from network
   const reloadScriptReq = {
     method: 'GET',
-    url: 'https://localhost:3000/js/modules/arcade.js?v=20261128a',
+    url: 'https://localhost:3000/js/modules/arcade.js?v=20261128b',
     cache: 'reload'
   };
   let reloadFetchCalled = false;
@@ -7571,7 +7571,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
 
     // 6. index.html Navigation & Exact 385 Unique DOM IDs Invariant
     assert.ok(idxHtml.includes('data-nav="forum"'), 'index.html must include sidebar navigation button for Support Forum');
-    assert.ok(idxHtml.includes('js/modules/forum.js?v=20261128a'), 'index.html must load forum.js with cache bust version');
+    assert.ok(idxHtml.includes('js/modules/forum.js?v=20261128b'), 'index.html must load forum.js with cache bust version');
 
     const idMatches = idxHtml.match(/\bid=["']([^"']+)["']/g) || [];
     const extractedIds = idMatches.map(m => m.replace(/^id=["']/, '').slice(0, -1));
@@ -9058,12 +9058,12 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
 
     // 3. Service Worker Precaching of Sound Asset
     const swMod = require('../sw.js');
-    assert.strictEqual(swMod.CACHE_VERSION, '20261128a', 'Service Worker cache version must be 20261128a');
+    assert.strictEqual(swMod.CACHE_VERSION, '20261128b', 'Service Worker cache version must be 20261128b');
     assert.ok(
       swMod.PRECACHE_ASSETS.some(a => a.includes('Notification%20Sound_PopSound')),
       'PRECACHE_ASSETS in sw.js must precache notification sound effect'
     );
-    console.log('  ✔ Service Worker cache version 20261128a and sound effect precaching verified');
+    console.log('  ✔ Service Worker cache version 20261128b and sound effect precaching verified');
 
     // 4. Strict 385 Unique DOM IDs Invariant
     const idxHtmlCheck = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
@@ -10359,25 +10359,25 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     console.log('  ✔ clearPortalCache purges CacheStorage, cleans local state, and reports status');
 
     // 2. Service Worker Cache Version & Precache Alignment
-    assert.strictEqual(swMod.CACHE_VERSION, '20261128a', 'sw.js CACHE_VERSION must be 20261128a');
-    assert.strictEqual(swMod.STATIC_CACHE_NAME, 'bb-portal-static-20261128a', 'Static cache name must match version');
-    assert.strictEqual(swMod.DATA_CACHE_NAME, 'bb-portal-data-20261128a', 'Data cache name must match version');
+    assert.strictEqual(swMod.CACHE_VERSION, '20261128b', 'sw.js CACHE_VERSION must be 20261128b');
+    assert.strictEqual(swMod.STATIC_CACHE_NAME, 'bb-portal-static-20261128b', 'Static cache name must match version');
+    assert.strictEqual(swMod.DATA_CACHE_NAME, 'bb-portal-data-20261128b', 'Data cache name must match version');
 
     const swRaw = fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8');
     assert.ok(swRaw.includes("addEventListener('message'"), 'sw.js must implement message event listener');
     assert.ok(swRaw.includes('CLEAR_CACHES'), 'sw.js message listener must handle CLEAR_CACHES');
     assert.ok(swRaw.includes('SKIP_WAITING'), 'sw.js message listener must handle SKIP_WAITING');
-    console.log('  ✔ Service Worker 20261128a cache version and postMessage CLEAR_CACHES support verified');
+    console.log('  ✔ Service Worker 20261128b cache version and postMessage CLEAR_CACHES support verified');
 
     // 3. index.html Cache Query Strings Uniformity
     const indexRaw = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
     assert.ok(!indexRaw.includes('v=20261106a'), 'index.html must not contain obsolete v=20261106a parameters');
     assert.ok(!indexRaw.includes('v=20261106b'), 'index.html must not contain obsolete v=20261106b parameters');
-    assert.ok(indexRaw.includes('js/config.js?v=20261128a'), 'config.js must use v=20261128a');
-    assert.ok(indexRaw.includes('js/modules/forum.js?v=20261128a'), 'forum.js must use v=20261128a');
-    assert.ok(indexRaw.includes('css/variables.css?v=20261128a'), 'variables.css must use v=20261128a');
-    assert.ok(indexRaw.includes('css/base.css?v=20261128a'), 'base.css must use v=20261128a');
-    console.log('  ✔ index.html scripts and stylesheets strictly synchronized to ?v=20261128a');
+    assert.ok(indexRaw.includes('js/config.js?v=20261128b'), 'config.js must use v=20261128b');
+    assert.ok(indexRaw.includes('js/modules/forum.js?v=20261128b'), 'forum.js must use v=20261128b');
+    assert.ok(indexRaw.includes('css/variables.css?v=20261128b'), 'variables.css must use v=20261128b');
+    assert.ok(indexRaw.includes('css/base.css?v=20261128b'), 'base.css must use v=20261128b');
+    console.log('  ✔ index.html scripts and stylesheets strictly synchronized to ?v=20261128b');
   }
 
   // ── 44. Arcade Multi-Device Sync, Default Light Mode, Mobile Mentions & Bug Forum Screenshots ──
@@ -19051,11 +19051,11 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(compCss102.includes('#page-parade.page,\n  #page-parade.page.active {\n    padding-top: 12px !important;'), 'Calendar tab must align top padding (12px) with all other mobile tabs');
 
     // 3. Cache version bumped consistently and strict 385 DOM IDs preserved
-    assert.ok(swSrc102.includes("const CACHE_VERSION = '20261128a';"), 'sw.js must bump CACHE_VERSION to 20261128a');
-    assert.ok(indexHtml102.includes('css/base.css?v=20261128a') && indexHtml102.includes('css/components.css?v=20261128a'), 'index.html must reference cache-busted 20261128a CSS assets');
+    assert.ok(swSrc102.includes("const CACHE_VERSION = '20261128b';"), 'sw.js must bump CACHE_VERSION to 20261128b');
+    assert.ok(indexHtml102.includes('css/base.css?v=20261128b') && indexHtml102.includes('css/components.css?v=20261128b'), 'index.html must reference cache-busted 20261128b CSS assets');
     const ids102 = (indexHtml102.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids102).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
-    console.log('  ✔ Unified mobile tab fitting rules across all portal tabs, cache version 20261128a, and 385 DOM IDs verified');
+    console.log('  ✔ Unified mobile tab fitting rules across all portal tabs, cache version 20261128b, and 385 DOM IDs verified');
   }
 
   // --- Suite 103: Mobile Uniform Store 2-Column Grid & Full Product Detail Dialog ---
@@ -19140,11 +19140,11 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     const mobileHeaderBlock104 = navCss104.slice(navCss104.indexOf('@media (max-width: 1023px)'));
     assert.ok(mobileHeaderBlock104.includes('background: var(--bg-card) !important;'), 'Mobile .nav header must use solid opaque var(--bg-card) background');
     assert.ok(mobileHeaderBlock104.includes('backdrop-filter: none !important;'), 'Mobile .nav header must disable translucent backdrop-filter');
-    assert.ok(swSrc104.includes("const CACHE_VERSION = '20261128a';"), 'sw.js must bump CACHE_VERSION to 20261128a');
-    assert.ok(indexHtml104.includes('css/nav.css?v=20261128a'), 'index.html must reference cache-busted 20261128a nav.css');
+    assert.ok(swSrc104.includes("const CACHE_VERSION = '20261128b';"), 'sw.js must bump CACHE_VERSION to 20261128b');
+    assert.ok(indexHtml104.includes('css/nav.css?v=20261128b'), 'index.html must reference cache-busted 20261128b nav.css');
     const ids104 = (indexHtml104.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids104).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
-    console.log('  ✔ Mobile opaque top header bar rules, cache version 20261128a, and 385 DOM IDs verified');
+    console.log('  ✔ Mobile opaque top header bar rules, cache version 20261128b, and 385 DOM IDs verified');
   }
 
   // --- Suite 105: Login with Google (Server-Verified OAuth, Family Account Picker & "Couldn't find your Google Account" Dialog) ---
@@ -19302,7 +19302,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(compCss106.includes('body.tasks-board-viewport-lock .tasks-board-columns .task-col-body > * {\n  flex-shrink: 0;\n}'), 'Cards inside each scrolling column body must set flex-shrink: 0 so they never compress vertically');
     assert.ok(compCss106.includes('@supports not (scrollbar-color: auto) {') && compCss106.includes('scrollbar-color: var(--board-scrollbar-thumb) var(--board-scrollbar-track);'), 'Bottom horizontal board scrollbar must use standard scrollbar-color with @supports fallback');
     assert.ok(indexHtml106.includes('syncTasksBoardViewportLock()'), 'index.html switchTab must sync tasks board viewport lock on tab transitions');
-    assert.ok(swSrc106.includes("const CACHE_VERSION = '20261128a';"), 'sw.js must bump CACHE_VERSION to 20261128a');
+    assert.ok(swSrc106.includes("const CACHE_VERSION = '20261128b';"), 'sw.js must bump CACHE_VERSION to 20261128b');
     const ids106 = (indexHtml106.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids106).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
 
@@ -19423,7 +19423,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(!idx107.includes('PDPA 2010') && !idx107.includes('COPPA guidelines'), 'Privacy modal must not contain COPPA or PDPA copy');
     assert.ok(!forum107.includes('Under COPPA') && !forum107.includes('PDPA 2010'), 'Stedfast Helper FAQ must not reference removed COPPA/PDPA registration flow');
     assert.ok(!att107.includes('(PDPA / COPPA)'), 'Attendance integration summary must not reference PDPA / COPPA');
-    assert.ok(sw107.includes("const CACHE_VERSION = '20261128a';"), 'sw.js must bump CACHE_VERSION to 20261128a');
+    assert.ok(sw107.includes("const CACHE_VERSION = '20261128b';"), 'sw.js must bump CACHE_VERSION to 20261128b');
     const ids107 = (idx107.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids107).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Registration COPPA/PDPA box removed, onboarding T&C preserved, and 385 DOM IDs verified');
@@ -19479,7 +19479,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.strictEqual(restored108.consent, undefined, 'Legacy stored consent filter must be stripped on restore');
     await adminModule.clearAllAdminMemberFilters();
 
-    assert.ok(sw108.includes("const CACHE_VERSION = '20261128a';"), 'sw.js must bump CACHE_VERSION to 20261128a');
+    assert.ok(sw108.includes("const CACHE_VERSION = '20261128b';"), 'sw.js must bump CACHE_VERSION to 20261128b');
     const ids108 = (idx108.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids108).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Admin Members Management COPPA/PDPA controls, table column & filters removed with 385 DOM IDs preserved');
@@ -19584,10 +19584,161 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     if (origGoogle109 === undefined) delete global.window.google; else global.window.google = origGoogle109;
     if (origGoogleCfg109 === undefined) delete global.window.__GOOGLE_AUTH_CONFIG__; else global.window.__GOOGLE_AUTH_CONFIG__ = origGoogleCfg109;
 
-    assert.ok(sw109.includes("const CACHE_VERSION = '20261128a';"), 'sw.js must bump CACHE_VERSION to 20261128a');
+    assert.ok(sw109.includes("const CACHE_VERSION = '20261128b';"), 'sw.js must bump CACHE_VERSION to 20261128b');
     const ids109 = (idx109.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids109).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Google Sign-In Android APK deep-link bridge, PWA redirect_uri normalization, Referrer-Policy & 385 DOM IDs verified');
+  }
+
+  // --- Suite 110: Mandatory In-App Self-Updater & Atomic Release Manifest ---
+  console.log('\n--- Suite 110: Mandatory In-App Self-Updater & Atomic Release Manifest ---');
+  {
+    const wf110 = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'build-release-apk.yml'), 'utf8');
+    const gradle110 = fs.readFileSync(path.join(__dirname, '..', 'mobile', 'android', 'app', 'build.gradle'), 'utf8');
+    const manifest110 = fs.readFileSync(path.join(__dirname, '..', 'mobile', 'android', 'app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
+    const mainAct110 = fs.readFileSync(path.join(__dirname, '..', 'mobile', 'android', 'app', 'src', 'main', 'java', 'org', 'firstpjbb', 'portal', 'MainActivity.java'), 'utf8');
+    const vite110 = fs.readFileSync(path.join(__dirname, '..', 'vite.config.mjs'), 'utf8');
+    const compCss110 = fs.readFileSync(path.join(__dirname, '..', 'css', 'components.css'), 'utf8').replace(/\r\n/g, '\n');
+    const idx110 = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+    const sw110 = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
+    const cfg110 = require('../js/config.js');
+    const { buildApkVersionManifest } = require('./write-apk-version-manifest.js');
+
+    // 1. CI monotonic versionCode & atomic two-step GitHub release publishing
+    assert.ok(wf110.includes('APK_CODE=$((1000 + ${{ github.run_number }}))') && wf110.includes('PORTAL_APK_VERSION_CODE=$APK_CODE'), 'CI workflow must assign monotonic versionCode 1000 + run_number');
+    assert.ok(wf110.includes('write-apk-version-manifest.js'), 'CI workflow must generate app-version.json');
+    const apkUploadPos110 = wf110.indexOf('name: Attach APK to GitHub Release');
+    const manifestUploadPos110 = wf110.indexOf('name: Publish APK version manifest');
+    assert.ok(apkUploadPos110 !== -1 && manifestUploadPos110 > apkUploadPos110, 'CI workflow must upload APK before publishing app-version.json');
+    assert.ok(gradle110.includes('PORTAL_APK_VERSION_CODE') && gradle110.includes('PORTAL_APK_VERSION_NAME'), 'build.gradle must wire dynamic CI versionCode & versionName');
+    assert.ok(vite110.includes('VITE_PORTAL_APK_VERSION_CODE') && vite110.includes('VITE_PORTAL_APP_VERSION'), 'vite.config.mjs must inject portal & APK version env vars');
+
+    // 2. Android native update installer bridge & permissions
+    assert.ok(manifest110.includes('android.permission.REQUEST_INSTALL_PACKAGES'), 'AndroidManifest.xml must request REQUEST_INSTALL_PACKAGES');
+    assert.ok(mainAct110.includes('PortalUpdateBridge') && mainAct110.includes('addJavascriptInterface(new PortalUpdateBridge(), "PortalUpdate")'), 'MainActivity.java must expose PortalUpdate bridge');
+    assert.ok(mainAct110.includes('isAllowedReleaseHost') && mainAct110.includes('FileProvider.getUriForFile') && mainAct110.includes('canRequestPackageInstalls'), 'MainActivity.java must validate release hosts, verify permission, and install via FileProvider');
+
+    // 3. Manifest generator validation
+    const generated110 = buildApkVersionManifest({
+      versionCode: 1105,
+      versionName: '1.0.105',
+      portalVersion: '20261128b',
+      commitSha: '1234567890ab',
+      sha256: 'a'.repeat(64),
+      sizeBytes: 12345678
+    });
+    assert.strictEqual(generated110.versionCode, 1105);
+    assert.strictEqual(generated110.mandatory, true);
+    assert.ok(generated110.apkUrl.endsWith('/releases/download/v1.0.0/app-release.apk'));
+    assert.throws(() => buildApkVersionManifest({ versionCode: 1105, sha256: 'short', sizeBytes: 100 }), /SHA-256/);
+
+    // 4. Synchronized portal version & CSS dialog safeguards
+    assert.strictEqual(cfg110.PORTAL_APP_VERSION, '20261128b', 'js/config.js PORTAL_APP_VERSION must match sw.js CACHE_VERSION');
+    assert.ok(cfg110.PORTAL_APK_MANIFEST_URL.endsWith('/releases/download/v1.0.0/app-version.json'));
+    assert.ok(sw110.includes("const CACHE_VERSION = '20261128b';"), 'sw.js must match 20261128b');
+    assert.ok(idx110.includes('window.checkForPortalUpdates({ force: true })'), 'index.html SW updatefound listener must trigger immediate mandatory update check');
+    assert.ok(compCss110.includes('dialog.portal-update-dialog[open] {\n  display: block;'), 'Mandatory update dialog display rule must be scoped to [open]');
+    assert.ok(compCss110.includes('dialog.portal-update-dialog:modal {\n  overscroll-behavior: contain;') && compCss110.includes('dialog.portal-update-dialog::backdrop {'), 'Mandatory update dialog must prevent page scroll behind modal');
+    const ids110 = (idx110.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
+    assert.strictEqual(new Set(ids110).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
+
+    // 5. Runtime native Android & Web/PWA mandatory updater checks
+    const origPortalUpdate110 = global.window.PortalUpdate;
+    const origCap110 = global.window.Capacitor;
+    const origPortalVer110 = global.window.PORTAL_APP_VERSION;
+    global.window.PORTAL_APP_VERSION = '20261128b';
+
+    const installMod110 = require('../js/core/install.js');
+    global.window.getInstalledPortalVersionInfo = installMod110.getInstalledPortalVersionInfo;
+    global.window.checkForPortalUpdates = installMod110.checkForPortalUpdates;
+
+    let checkedUrl110 = '';
+    let downloadedArgs110 = null;
+    global.window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android' };
+    global.window.PortalUpdate = {
+      getInstalledAppInfo: () => JSON.stringify({ versionCode: 1099, versionName: '1.0.99', canInstallPackages: false }),
+      checkForUpdate: url => { checkedUrl110 = url; },
+      downloadAndInstallUpdate: (url, sha) => { downloadedArgs110 = { url, sha }; },
+      openUnknownSourcesSettings: () => {},
+      openExternalDownloadUrl: () => {}
+    };
+
+    const nativeKick110 = await installMod110.checkForPortalUpdates({ force: true });
+    assert.strictEqual(nativeKick110.mode, 'native');
+    assert.ok(checkedUrl110.endsWith('/app-version.json'), 'Native updater must check app-version.json');
+
+    const trustedApk110 = 'https://github.com/1st-Petaling-Jaya-Boys-Brigade/1stPetalingJayaBoys-Brigade-/releases/download/v1.0.0/app-release.apk';
+    installMod110.handleNativeAppUpdateCheckResult({
+      ok: true,
+      available: true,
+      mandatory: true,
+      installedVersionCode: 1099,
+      installedVersionName: '1.0.99',
+      remoteVersionCode: 1105,
+      remoteVersionName: '1.0.105',
+      apkUrl: trustedApk110,
+      sha256: 'b'.repeat(64),
+      sizeBytes: 10485760
+    });
+    assert.strictEqual(installMod110.isMandatoryUpdateBlocking(), true, 'Outdated APK must activate mandatory blocking gate');
+    const cachedReq110 = JSON.parse(global.localStorage.getItem('bb_required_app_update_v1') || '{}');
+    assert.strictEqual(cachedReq110.remoteVersionCode, 1105, 'Mandatory update requirement must persist across offline launches');
+    const nativeDlg110 = document.querySelector('.portal-update-dialog');
+    assert.ok(nativeDlg110 && nativeDlg110.getAttribute('closedby') === 'none', 'Mandatory dialog must set closedby="none"');
+
+    installMod110.triggerActivePortalUpdate();
+    assert.deepStrictEqual(downloadedArgs110, { url: trustedApk110, sha: 'b'.repeat(64) }, 'Clicking Update Now on Android must download trusted APK with expected SHA-256');
+    installMod110.handleNativeAppUpdateProgress({ status: 'downloading', percent: 50, downloadedBytes: 5242880, totalBytes: 10485760 });
+    installMod110.handleNativeAppUpdateProgress({ status: 'permission_required', message: 'Allow unknown sources' });
+    assert.strictEqual(nativeDlg110.querySelector('[data-update-permission]').hidden, false, 'Permission prompt button must unhide when unknown-app-sources permission is needed');
+
+    // Clear on up-to-date check
+    installMod110.handleNativeAppUpdateCheckResult({
+      ok: true,
+      available: false,
+      installedVersionCode: 1105,
+      installedVersionName: '1.0.105'
+    });
+    assert.strictEqual(installMod110.isMandatoryUpdateBlocking(), false, 'Up-to-date APK must lift blocking gate');
+    assert.strictEqual(global.localStorage.getItem('bb_required_app_update_v1'), null, 'Up-to-date APK must clear persisted update requirement');
+
+    // Web / iOS PWA check against newer sw.js CACHE_VERSION
+    delete global.window.PortalUpdate;
+    delete global.window.Capacitor;
+    const webUpdateRes110 = await installMod110.checkForPortalUpdates({
+      force: true,
+      fetchFn: async () => ({
+        ok: true,
+        status: 200,
+        text: async () => "const CACHE_VERSION = '20261199z';"
+      })
+    });
+    assert.strictEqual(webUpdateRes110.available, true);
+    assert.strictEqual(webUpdateRes110.mandatory, true);
+    assert.strictEqual(webUpdateRes110.remotePortalVersion, '20261199z');
+    assert.strictEqual(installMod110.isMandatoryUpdateBlocking(), true, 'Newer deployed sw.js version must trigger mandatory Web/PWA update dialog');
+    installMod110.closePortalUpdateModal();
+    assert.strictEqual(installMod110.isMandatoryUpdateBlocking(), false);
+
+    // 6. Settings modal renders App Version & Updates card cleanly
+    const memberMod110 = require('../js/modules/member.js');
+    const origDocEl110 = global.document.documentElement;
+    if (!origDocEl110) global.document.documentElement = { getAttribute: () => 'light' };
+    try {
+      memberMod110.openSettingsModal();
+      const settingsModal110 = document.getElementById('settings-modal');
+      assert.ok(settingsModal110 && settingsModal110.innerHTML.includes('id="settings-app-version-status"') && settingsModal110.innerHTML.includes('Check for Updates'), 'Settings modal must render App Version & Updates card');
+      memberMod110.closeSettingsModal();
+    } finally {
+      if (origDocEl110 === undefined) delete global.document.documentElement;
+      else global.document.documentElement = origDocEl110;
+    }
+
+    if (origCap110 === undefined) delete global.window.Capacitor; else global.window.Capacitor = origCap110;
+    if (origPortalUpdate110 === undefined) delete global.window.PortalUpdate; else global.window.PortalUpdate = origPortalUpdate110;
+    if (origPortalVer110 === undefined) delete global.window.PORTAL_APP_VERSION; else global.window.PORTAL_APP_VERSION = origPortalVer110;
+
+    console.log('  ✔ Mandatory in-app Android & PWA/Web self-updater, CI release manifest & 385 DOM IDs verified');
   }
 
   console.log('\n🎉 ALL MODULE UNIT & INTEGRATION TESTS PASSED 100%!\n');

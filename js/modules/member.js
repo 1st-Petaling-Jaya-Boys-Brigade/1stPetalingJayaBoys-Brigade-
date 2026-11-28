@@ -6914,7 +6914,7 @@ function handleSettingsThemeToggle() {
     window.toggleTheme();
   }
   var isDark = false;
-  if (typeof document !== 'undefined') {
+  if (typeof document !== 'undefined' && document.documentElement && typeof document.documentElement.getAttribute === 'function') {
     isDark = document.documentElement.getAttribute('data-theme') === 'dark';
   }
   var statusEl = document.getElementById('settings-theme-status');
@@ -7154,7 +7154,7 @@ function openSettingsModal() {
   if (!email) email = 'guest@1stpj.org.my';
 
   var isDark = false;
-  if (typeof document !== 'undefined') {
+  if (typeof document !== 'undefined' && document.documentElement && typeof document.documentElement.getAttribute === 'function') {
     isDark = document.documentElement.getAttribute('data-theme') === 'dark';
   }
 
@@ -7215,6 +7215,12 @@ function openSettingsModal() {
   var particlesMode = particlesState.mode || 'both';
   var isNativeAndroid = (typeof window !== 'undefined' && Boolean(window.AndroidFCM || (window.Capacitor?.isNativePlatform?.() && window.Capacitor?.getPlatform?.() === 'android')));
   var isXiaomi = (typeof window !== 'undefined' && Boolean(window.AndroidFCM?.isXiaomiDevice?.()));
+  var versionInfo = (typeof window !== 'undefined' && typeof window.getInstalledPortalVersionInfo === 'function')
+    ? window.getInstalledPortalVersionInfo()
+    : { platform: 'web', versionName: (typeof PORTAL_APP_VERSION !== 'undefined' ? PORTAL_APP_VERSION : 'latest'), portalVersion: (typeof PORTAL_APP_VERSION !== 'undefined' ? PORTAL_APP_VERSION : 'latest') };
+  var currentVerDisplay = versionInfo.platform === 'android-apk'
+    ? ('Android App v' + (versionInfo.versionName || '1.0') + ' (Build ' + (versionInfo.versionCode || 1) + ')')
+    : ('Portal v' + (versionInfo.portalVersion || versionInfo.versionName || 'latest'));
 
   var modalHtml = ''
     + '<div class="portal-modal-card settings-modal-card" style="background:var(--bg-card);border:1.5px solid var(--border-card);border-radius:var(--radius-xl);max-width:560px;width:100%;max-height:90vh;overflow-y:auto;padding:24px;box-shadow:var(--shadow-elevated);">'
@@ -7404,6 +7410,21 @@ function openSettingsModal() {
             + '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>'
             + '<span>Relaunch Wizard</span>'
           + '</button>'
+        + '</div>'
+      + '</div>'
+
+      // Section 5b: App Version & Updates
+      + '<div class="settings-section-card" style="margin-top:14px;">'
+        + '<div class="settings-section-title">'
+          + '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>'
+          + '<span>App Version &amp; Updates</span>'
+        + '</div>'
+        + '<div class="settings-row">'
+          + '<div style="flex:1;">'
+            + '<div class="settings-row-label" id="settings-app-version-status">' + (typeof escapeHtml === 'function' ? escapeHtml(currentVerDisplay) : currentVerDisplay) + '</div>'
+            + '<div class="settings-row-desc">Updates install directly inside the app whenever a new release ships</div>'
+          + '</div>'
+          + '<button type="button" class="portal-btn portal-btn-primary" onclick="if(typeof window!==\'undefined\'&&typeof window.checkForPortalUpdates===\'function\')window.checkForPortalUpdates({manual:true,force:true});" style="font-size:12px;padding:7px 14px;font-weight:700;">Check for Updates</button>'
         + '</div>'
       + '</div>'
 

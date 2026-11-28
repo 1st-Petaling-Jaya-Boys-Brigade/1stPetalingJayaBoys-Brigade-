@@ -2,6 +2,8 @@ apply plugin: 'com.android.application'
 
 def releaseStore = providers.environmentVariable('PORTAL_RELEASE_KEYSTORE')
 def releasePassword = providers.environmentVariable('PORTAL_RELEASE_PASSWORD')
+def portalApkVersionCode = (providers.environmentVariable('PORTAL_APK_VERSION_CODE').orNull ?: '1').toInteger()
+def portalApkVersionName = (providers.environmentVariable('PORTAL_APK_VERSION_NAME').orNull ?: '1.0').toString()
 
 android {
     namespace = "org.firstpjbb.portal"
@@ -10,8 +12,8 @@ android {
         applicationId "org.firstpjbb.portal"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode portalApkVersionCode
+        versionName portalApkVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

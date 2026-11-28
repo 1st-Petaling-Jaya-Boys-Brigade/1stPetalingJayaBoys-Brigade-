@@ -69,6 +69,9 @@ function envInjectionPlugin(mode) {
         VITE_ANDROID_APK_URL: env.VITE_ANDROID_APK_URL || process.env.VITE_ANDROID_APK_URL || '',
         VITE_GEMINI_API_KEY: env.VITE_GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || '',
         VITE_GOOGLE_OAUTH_CLIENT_ID: env.VITE_GOOGLE_OAUTH_CLIENT_ID || process.env.VITE_GOOGLE_OAUTH_CLIENT_ID || '',
+        VITE_PORTAL_APK_VERSION_CODE: env.VITE_PORTAL_APK_VERSION_CODE || process.env.VITE_PORTAL_APK_VERSION_CODE || '',
+        VITE_PORTAL_APK_VERSION_NAME: env.VITE_PORTAL_APK_VERSION_NAME || process.env.VITE_PORTAL_APK_VERSION_NAME || '',
+        VITE_PORTAL_APP_VERSION: env.VITE_PORTAL_APP_VERSION || process.env.VITE_PORTAL_APP_VERSION || '',
       };
       const nonNullEnv = Object.fromEntries(
         Object.entries(clientEnv).filter(([_, v]) => typeof v === 'string' && v.trim().length > 0)
