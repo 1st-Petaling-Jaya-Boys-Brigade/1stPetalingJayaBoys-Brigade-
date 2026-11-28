@@ -9,6 +9,13 @@ if (typeof window !== 'undefined') {
     || 'https://github.com/1st-Petaling-Jaya-Boys-Brigade/1stPetalingJayaBoys-Brigade-/releases/download/v1.0.0/app-release.apk';
 }
 
+var PORTAL_APP_VERSION = (typeof window !== 'undefined' && window.__ENV__ && window.__ENV__.VITE_PORTAL_APP_VERSION)
+  || (typeof process !== 'undefined' && process.env && process.env.VITE_PORTAL_APP_VERSION)
+  || '20261128b';
+
+var PORTAL_APK_MANIFEST_URL =
+  'https://github.com/1st-Petaling-Jaya-Boys-Brigade/1stPetalingJayaBoys-Brigade-/releases/download/v1.0.0/app-version.json';
+
 var PORTAL_SUPABASE_URL = 'https://mjfclxcklkbgsivvvlfe.supabase.co';
 
 var SUPA_URL = (typeof window !== 'undefined' && window.__ENV__ && window.__ENV__.VITE_SUPABASE_URL)
@@ -79,6 +86,8 @@ var FILE_LIMITS = {
 
 var usesHostedPortalSchema = SUPA_URL.replace(/\/$/, '') === PORTAL_SUPABASE_URL;
 var APP_CONFIG = Object.freeze({
+  PORTAL_APP_VERSION: PORTAL_APP_VERSION,
+  PORTAL_APK_MANIFEST_URL: PORTAL_APK_MANIFEST_URL,
   // The hosted portal uses direct member verification and stores Story Highlights in bb_config.
   LEGACY_MEMBER_AUTH_RPCS: !usesHostedPortalSchema,
   LEGACY_STORIES_TABLE: !usesHostedPortalSchema,
@@ -110,6 +119,8 @@ function isNcoRank(rank) {
 
 // Attach to global window for browser compatibility
 if (typeof window !== 'undefined') {
+  window.PORTAL_APP_VERSION = PORTAL_APP_VERSION;
+  window.PORTAL_APK_MANIFEST_URL = PORTAL_APK_MANIFEST_URL;
   window.SUPA_URL = SUPA_URL;
   window.SUPA_KEY = SUPA_KEY;
   window.TURNSTILE_SITE_KEY = TURNSTILE_SITE_KEY;
@@ -128,6 +139,8 @@ if (typeof window !== 'undefined') {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     APP_CONFIG,
+    PORTAL_APP_VERSION,
+    PORTAL_APK_MANIFEST_URL,
     SUPA_URL,
     SUPA_KEY,
     TURNSTILE_SITE_KEY,

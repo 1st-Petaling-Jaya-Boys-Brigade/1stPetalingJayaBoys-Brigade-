@@ -783,6 +783,55 @@ async function getJson(url) {
     }, 'Install App dialog must use safe links and show QR codes for both member install options');
     console.log('  ✔ Member Install App dialog, safe download links, and both QR codes verified');
 
+    const updaterReview = await sendCmd('Runtime.evaluate', {
+      expression: `(() => {
+        const cleanStart = typeof isMandatoryUpdateBlocking === 'function' && !isMandatoryUpdateBlocking();
+        const verInfo = typeof getInstalledPortalVersionInfo === 'function' ? getInstalledPortalVersionInfo() : null;
+        openSettingsModal();
+        const settingsVersionEl = document.getElementById('settings-app-version-status');
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261128b'));
+        closeSettingsModal();
+        const dlg = showPortalUpdateModal({
+          mode: 'pwa',
+          available: true,
+          mandatory: true,
+          currentPortalVersion: '20261128a',
+          remotePortalVersion: '20261128b'
+        });
+        const card = dlg ? dlg.querySelector('.portal-update-card') : null;
+        const rect = card ? card.getBoundingClientRect() : null;
+        const blockingOpen = Boolean(
+          dlg &&
+          dlg.open &&
+          dlg.getAttribute('closedby') === 'none' &&
+          typeof isMandatoryUpdateBlocking === 'function' &&
+          isMandatoryUpdateBlocking() &&
+          rect &&
+          rect.width > 200 &&
+          rect.right <= window.innerWidth + 1 &&
+          rect.bottom <= window.innerHeight + 1
+        );
+        closePortalUpdateModal();
+        const closedCleanly = Boolean(dlg && !dlg.open && !isMandatoryUpdateBlocking());
+        return {
+          cleanStart,
+          portalVersion: verInfo ? verInfo.portalVersion : '',
+          hasSettingsCard,
+          blockingOpen,
+          closedCleanly
+        };
+      })()`,
+      returnByValue: true
+    });
+    assert.deepStrictEqual(updaterReview.result.value, {
+      cleanStart: true,
+      portalVersion: '20261128b',
+      hasSettingsCard: true,
+      blockingOpen: true,
+      closedCleanly: true
+    }, 'In-app mandatory update dialog and Settings App Version card must render cleanly inside viewport');
+    console.log('  ✔ Mandatory in-app update dialog & Settings App Version card verified in Edge');
+
     assert.notStrictEqual(
       pnInfo.trackWillChange,
       'transform',
