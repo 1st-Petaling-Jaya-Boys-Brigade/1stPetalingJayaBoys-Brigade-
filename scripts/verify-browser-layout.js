@@ -789,14 +789,21 @@ async function getJson(url) {
         const verInfo = typeof getInstalledPortalVersionInfo === 'function' ? getInstalledPortalVersionInfo() : null;
         openSettingsModal();
         const settingsVersionEl = document.getElementById('settings-app-version-status');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261128c'));
+        const settingsModalEl = document.getElementById('settings-modal');
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261128d'));
+        const settingsHasDefaultTab = Boolean(
+          document.getElementById('settings-select-default-tab') ||
+          (settingsModalEl && /Default Starting Tab/i.test(settingsModalEl.textContent || ''))
+        );
+        const onboardingHasDefaultTab = typeof getOnboardingStepContentHtml === 'function' &&
+          [1, 2, 3, 4].some(s => /Default Starting Tab/i.test(getOnboardingStepContentHtml(s)));
         closeSettingsModal();
         const dlg = showPortalUpdateModal({
           mode: 'pwa',
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261128c'
+          remotePortalVersion: '20261128d'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -817,6 +824,8 @@ async function getJson(url) {
           cleanStart,
           portalVersion: verInfo ? verInfo.portalVersion : '',
           hasSettingsCard,
+          settingsHasDefaultTab,
+          onboardingHasDefaultTab,
           blockingOpen,
           closedCleanly
         };
@@ -825,11 +834,13 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261128c',
+      portalVersion: '20261128d',
       hasSettingsCard: true,
+      settingsHasDefaultTab: false,
+      onboardingHasDefaultTab: false,
       blockingOpen: true,
       closedCleanly: true
-    }, 'In-app mandatory update dialog and Settings App Version card must render cleanly inside viewport');
+    }, 'In-app mandatory update dialog, Settings Version card, and removed Default Starting Tab must verify cleanly');
     console.log('  ✔ Mandatory in-app update dialog & Settings App Version card verified in Edge');
 
     assert.notStrictEqual(
