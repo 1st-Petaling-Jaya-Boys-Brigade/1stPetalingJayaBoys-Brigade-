@@ -11,7 +11,7 @@ if (typeof window !== 'undefined') {
 
 var PORTAL_APP_VERSION = (typeof window !== 'undefined' && window.__ENV__ && window.__ENV__.VITE_PORTAL_APP_VERSION)
   || (typeof process !== 'undefined' && process.env && process.env.VITE_PORTAL_APP_VERSION)
-  || '20261129a';
+  || '20261130a';
 
 var PORTAL_APK_MANIFEST_URL =
   'https://github.com/1st-Petaling-Jaya-Boys-Brigade/1stPetalingJayaBoys-Brigade-/releases/download/v1.0.0/app-version.json';

@@ -24,6 +24,13 @@ var _gfActiveItemId = null;
 var _gfResponsesViewMode = 'table'; // 'table' or 'individual'
 var _gfIndividualIndex = 0;
 var _gfResponsesList = [];
+var _gfResponsesPage = 1;
+var _gfResponsesPageSize = 50;
+var _gfResponsesFormId = '';
+var _legacyFormResponsesPage = 1;
+var _legacyFormResponsesPageSize = 50;
+var _legacyFormResponsesFilterKey = '';
+var FORM_RESPONSES_FETCH_PAGE_SIZE = 1000;
 
 /**
  * Resolves Supabase client instance across environments
@@ -1796,25 +1803,201 @@ function editForm(id) {
   openFormEditor(id);
 }
 
+function extractFormStorageTargets(value, seenKeys, out) {
+  seenKeys = seenKeys || Object.create(null);
+  out = out || [];
+  if (!value) return out;
+  if (typeof value === 'string') {
+    if (value.startsWith('data:')) return out;
+    var urlRe = /\/storage\/v1\/object\/(?:(?:public|sign|authenticated)\/)?(gallery|resources)\/([^?#\s"'<>]+)/gi;
+    var m;
+    while ((m = urlRe.exec(value)) !== null) {
+      var bucket = m[1];
+      var relPath = '';
+      try { relPath = decodeURIComponent(m[2]); } catch (_) { relPath = m[2]; }
+      relPath = relPath.replace(/^\/+/, '');
+      if (relPath) {
+        var key = bucket + ':' + relPath;
+        if (!seenKeys[key]) {
+          seenKeys[key] = true;
+          out.push({ bucket: bucket, path: relPath, key: key });
+        }
+      }
+    }
+    var directRe = /(?:^|["'(\s])(catalog\/forms\/[^?#\s"'<>)]+)/gi;
+    while ((m = directRe.exec(value)) !== null) {
+      var directPath = m[1].replace(/^\/+/, '');
+      var directKey = 'gallery:' + directPath;
+      if (directPath && !seenKeys[directKey]) {
+        seenKeys[directKey] = true;
+        out.push({ bucket: 'gallery', path: directPath, key: directKey });
+      }
+    }
+    return out;
+  }
+  if (Array.isArray(value)) {
+    for (var i = 0; i < value.length; i++) extractFormStorageTargets(value[i], seenKeys, out);
+    return out;
+  }
+  if (typeof value === 'object') {
+    var keys = Object.keys(value);
+    for (var k = 0; k < keys.length; k++) extractFormStorageTargets(value[keys[k]], seenKeys, out);
+  }
+  return out;
+}
+
+function collectOtherFormStorageKeys(excludeFormId) {
+  var otherKeys = Object.create(null);
+  var forms = Array.isArray(_customForms) ? _customForms : [];
+  for (var i = 0; i < forms.length; i++) {
+    var form = forms[i];
+    if (!form || String(form.id) === String(excludeFormId)) continue;
+    var targets = extractFormStorageTargets(form);
+    for (var j = 0; j < targets.length; j++) otherKeys[targets[j].key] = true;
+  }
+  return otherKeys;
+}
+
+async function deleteFormStorageTargets(client, targets) {
+  if (!client || typeof client.deleteFile !== 'function' || !Array.isArray(targets) || !targets.length) return 0;
+  var deletedCount = 0;
+  var chunkSize = 10;
+  for (var i = 0; i < targets.length; i += chunkSize) {
+    var chunk = targets.slice(i, i + chunkSize);
+    var results = await Promise.allSettled(chunk.map(function (t) {
+      return client.deleteFile(t.bucket, t.path);
+    }));
+    results.forEach(function (res) {
+      if (res.status === 'fulfilled' && res.value !== false) deletedCount++;
+    });
+  }
+  return deletedCount;
+}
+
+function matchesCustomFormResponse(row, formId, formName) {
+  try {
+    var items = readFormResponseItems(row);
+    var responseId = items.form_id || (row && row.notes);
+    return responseId ? String(responseId) === String(formId) : Boolean(formName && items.form_name === formName);
+  } catch (_) {
+    return false;
+  }
+}
+
+async function fetchFormResponsesPaged(client, selectCols, formId) {
+  if (!client || typeof client.get !== 'function') return [];
+  var useNotesFilter = Boolean(formId && /^[a-zA-Z0-9_-]+$/.test(String(formId)));
+  async function runPagedLoop(withNotesFilter) {
+    var all = [];
+    var offset = 0;
+    var prevSig = '';
+    var notesClause = withNotesFilter ? '&or=(notes.eq.' + String(formId) + ',notes.is.null)' : '';
+    while (true) {
+      var page = await client.get(
+        'bb_orders?select=' + selectCols +
+        '&order_number=like.FORM-*' + notesClause +
+        '&order=created_at.desc&limit=' + FORM_RESPONSES_FETCH_PAGE_SIZE +
+        '&offset=' + offset
+      );
+      if (!Array.isArray(page) || !page.length) break;
+      var sig = page.map(function (r) { return r && (r.order_number || r.id || ''); }).join(',');
+      if (offset > 0 && sig && sig === prevSig) break;
+      prevSig = sig;
+      all = all.concat(page);
+      if (page.length < FORM_RESPONSES_FETCH_PAGE_SIZE) break;
+      offset += FORM_RESPONSES_FETCH_PAGE_SIZE;
+    }
+    return all;
+  }
+  try {
+    return await runPagedLoop(useNotesFilter);
+  } catch (err) {
+    if (useNotesFilter) return await runPagedLoop(false);
+    throw err;
+  }
+}
+
 /**
- * Deletes a form definition from Supabase
+ * Deletes a form definition, its submitted responses, and its uploaded images from Supabase
  * @param {string} id
  */
 async function deleteForm(id) {
   var f = _customForms.find(function (x) {
     return x.id === id;
   });
-  if (!f) return;
+  if (!f) return false;
 
+  var client = getSupa();
+  var matchingResponses = [];
+  if (client && typeof client.get === 'function') {
+    try {
+      var candidateRows = await fetchFormResponsesPaged(client, 'order_number,notes,items', f.id);
+      matchingResponses = candidateRows.filter(function (row) {
+        return matchesCustomFormResponse(row, f.id, f.name);
+      });
+    } catch (lookupErr) {
+      console.warn('Form response pre-delete scan warning:', lookupErr && lookupErr.message ? lookupErr.message : lookupErr);
+    }
+  }
+
+  var respSummary = matchingResponses.length
+    ? 'its ' + matchingResponses.length + ' stored response(s)'
+    : 'all stored responses';
   var ok =
     typeof showConfirmModal === 'function'
-      ? await showConfirmModal('Delete form "' + f.name + '"?', 'Delete Form')
+      ? await showConfirmModal(
+          'Delete form "' + f.name + '", ' + respSummary + ', and all uploaded images? Please export CSV first if you want a backup.',
+          'Delete Form & Responses',
+          { isDestructive: true, confirmText: 'Delete All' }
+        )
       : true;
-  if (!ok) return;
+  if (!ok) return false;
+
+  var seenTargetKeys = Object.create(null);
+  var candidateTargets = extractFormStorageTargets(f, seenTargetKeys, []);
+  matchingResponses.forEach(function (resp) {
+    extractFormStorageTargets(resp.items, seenTargetKeys, candidateTargets);
+  });
+  var sharedElsewhere = collectOtherFormStorageKeys(id);
+  var storageTargets = candidateTargets.filter(function (t) { return !sharedElsewhere[t.key]; });
+
+  // Delete responses in URL-safe batches before removing the form definition
+  if (client && typeof client.delete === 'function') {
+    try {
+      var orderNumbers = matchingResponses
+        .map(function (r) { return r && r.order_number; })
+        .filter(Boolean);
+      for (var bi = 0; bi < orderNumbers.length; bi += 40) {
+        var batch = orderNumbers.slice(bi, bi + 40).map(encodeURIComponent).join(',');
+        await client.delete('bb_orders?order_number=in.(' + batch + ')');
+      }
+      // Sweep any newly submitted FORM-* row tagged with notes=form.id during modal confirmation
+      try {
+        await client.delete('bb_orders?order_number=like.FORM-*&notes=eq.' + encodeURIComponent(f.id));
+      } catch (sweepErr) {
+        var sweepMsg = String((sweepErr && (sweepErr.message || sweepErr.code)) || '');
+        if (!sweepMsg.includes('42703') && !sweepMsg.includes('PGRST204') && !sweepMsg.includes('notes')) {
+          throw sweepErr;
+        }
+      }
+    } catch (respDelErr) {
+      if (typeof showToast === 'function') {
+        showToast('Failed to delete form responses: ' + (respDelErr.message || 'Network error'), 'error');
+      }
+      return false;
+    }
+  }
 
   if (!await saveCustomForms(_customForms.filter(function (x) {
     return x.id !== id;
   }))) return false;
+
+  var deletedFilesCount = await deleteFormStorageTargets(client, storageTargets);
+
+  if (_gfCurrentForm && String(_gfCurrentForm.id) === String(id)) {
+    _gfCurrentForm = null;
+    _gfResponsesList = [];
+  }
   renderAdminForms();
   renderFormsHub();
 
@@ -1824,11 +2007,17 @@ async function deleteForm(id) {
       targetType: 'form',
       targetId: id,
       actorRole: 'officer_admin',
-      details: { name: f.name }
+      details: {
+        name: f.name,
+        responsesDeleted: matchingResponses.length,
+        filesDeleted: deletedFilesCount
+      }
     });
   }
 
-  if (typeof showToast === 'function') showToast('Form deleted.', 'info');
+  if (typeof showToast === 'function') {
+    showToast('Form, responses, and uploaded images deleted.', 'info');
+  }
   return true;
 }
 
@@ -2927,18 +3116,15 @@ async function loadGfResponses() {
   var client = getSupa();
   if (!client || !client.get || !_gfCurrentForm) return [];
   try {
-    var orders = await client.get('bb_orders?select=order_number,created_at,member_name,ic,rank,squad,items,notes&order=created_at.desc');
     var formId = String(_gfCurrentForm.id);
     var formName = String(_gfCurrentForm.name || '');
-
+    var orders = await fetchFormResponsesPaged(
+      client,
+      'order_number,created_at,member_name,ic,rank,squad,items,notes',
+      formId
+    );
     return orders.filter(function (o) {
-      try {
-        var items = readFormResponseItems(o);
-        var responseId = items.form_id || o.notes;
-        return responseId ? String(responseId) === formId : items.form_name === formName;
-      } catch (e) {
-        return false;
-      }
+      return matchesCustomFormResponse(o, formId, formName);
     });
   } catch (err) {
     return [];
@@ -3035,6 +3221,10 @@ async function renderGfResponsesTab() {
 
   var activeForm = _gfCurrentForm;
   var activeTab = _gfActiveTab;
+  if (_gfResponsesFormId !== String(_gfCurrentForm.id || '')) {
+    _gfResponsesFormId = String(_gfCurrentForm.id || '');
+    _gfResponsesPage = 1;
+  }
   var responses = await loadGfResponses();
   if (_gfCurrentForm !== activeForm || _gfActiveTab !== activeTab) return;
   _gfResponsesList = responses;
@@ -3090,7 +3280,15 @@ async function renderGfResponsesTab() {
   });
 
   if (_gfResponsesViewMode === 'table') {
-    // ── Table / Spreadsheet View ──
+    // ── Table / Spreadsheet View (50 rows per page) ──
+    var gfTotalResp = _gfResponsesList.length;
+    var gfTotalPages = Math.max(1, Math.ceil(gfTotalResp / _gfResponsesPageSize));
+    if (_gfResponsesPage < 1) _gfResponsesPage = 1;
+    if (_gfResponsesPage > gfTotalPages) _gfResponsesPage = gfTotalPages;
+    var gfPageStart = (_gfResponsesPage - 1) * _gfResponsesPageSize;
+    var gfPageEnd = Math.min(gfPageStart + _gfResponsesPageSize, gfTotalResp);
+    var pagedGfResponses = _gfResponsesList.slice(gfPageStart, gfPageEnd);
+
     var tableHeaders =
       '<th class="gf-col-autofill">#</th>' +
       '<th class="gf-col-autofill">Date</th>' +
@@ -3101,7 +3299,7 @@ async function renderGfResponsesTab() {
     });
 
     var tableRows = '';
-    _gfResponsesList.forEach(function(r, rIdx) {
+    pagedGfResponses.forEach(function(r, rIdx) {
       var itemsObj = readFormResponseItems(r);
       var answers = itemsObj.answers || {};
 
@@ -3110,7 +3308,7 @@ async function renderGfResponsesTab() {
         : '';
 
       tableRows += '<tr>' +
-        '<td class="gf-col-autofill" style="color:var(--text-muted);">' + (rIdx + 1) + '</td>' +
+        '<td class="gf-col-autofill" style="color:var(--text-muted);">' + (gfPageStart + rIdx + 1) + '</td>' +
         '<td class="gf-col-autofill" style="white-space:nowrap;font-size:12px;">' + escapeHtml(formattedDate) + '</td>' +
         '<td class="gf-col-autofill gf-col-autofill-last" style="font-weight:600;">' + escapeHtml(r.member_name || r.ic || 'Guest') + '</td>';
 
@@ -3130,6 +3328,15 @@ async function renderGfResponsesTab() {
       tableRows += '</tr>';
     });
 
+    var gfPaginationHtml = gfTotalPages > 1
+      ? '<div class="gf-responses-pagination" style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding:10px 14px;background:var(--bg-card);border:1px solid var(--border-card);border-radius:10px;font-size:12px;flex-wrap:wrap;">' +
+        '<span style="color:var(--text-secondary);">Showing <strong style="color:var(--text-primary);">' + (gfPageStart + 1) + '–' + gfPageEnd + '</strong> of <strong style="color:var(--text-primary);">' + gfTotalResp + '</strong> responses (Page ' + _gfResponsesPage + ' of ' + gfTotalPages + ')</span>' +
+        '<div style="display:flex;gap:8px;align-items:center;">' +
+        '<button type="button" class="portal-btn portal-btn-secondary" id="gf-tbl-prev"' + (_gfResponsesPage <= 1 ? ' disabled' : '') + ' style="padding:5px 12px;font-size:12px;">← Prev</button>' +
+        '<button type="button" class="portal-btn portal-btn-secondary" id="gf-tbl-next"' + (_gfResponsesPage >= gfTotalPages ? ' disabled' : '') + ' style="padding:5px 12px;font-size:12px;">Next →</button>' +
+        '</div></div>'
+      : '';
+
     container.innerHTML =
       headerHtml +
       '<div class="gf-responses-table-wrap" style="margin-top:14px;">' +
@@ -3137,7 +3344,27 @@ async function renderGfResponsesTab() {
       '<thead><tr>' + tableHeaders + '</tr></thead>' +
       '<tbody>' + tableRows + '</tbody>' +
       '</table>' +
-      '</div>';
+      '</div>' +
+      gfPaginationHtml;
+
+    var gfTblPrev = document.getElementById('gf-tbl-prev');
+    var gfTblNext = document.getElementById('gf-tbl-next');
+    if (gfTblPrev) {
+      gfTblPrev.addEventListener('click', function() {
+        if (_gfResponsesPage > 1) {
+          _gfResponsesPage--;
+          renderGfResponsesTab();
+        }
+      });
+    }
+    if (gfTblNext) {
+      gfTblNext.addEventListener('click', function() {
+        if (_gfResponsesPage < gfTotalPages) {
+          _gfResponsesPage++;
+          renderGfResponsesTab();
+        }
+      });
+    }
   } else {
     // ── Individual 1 of N View ──
     if (_gfIndividualIndex < 0) _gfIndividualIndex = 0;
@@ -3237,7 +3464,9 @@ async function renderGfResponsesTab() {
         var client = getSupa();
         if (client && client.delete) {
           try {
+            var respTargets = extractFormStorageTargets(currentResp.items);
             await client.delete('bb_orders?order_number=eq.' + encodeURIComponent(currentResp.order_number));
+            await deleteFormStorageTargets(client, respTargets);
             if (typeof showToast === 'function') showToast('Response deleted.', 'info');
             renderGfResponsesTab();
           } catch(err) {
@@ -3338,7 +3567,7 @@ function renderGfSettingsTab() {
     '<svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
     '<span>Delete Form</span>' +
     '</div>' +
-    '<div style="font-size:13px;color:var(--text-secondary);margin-bottom:14px;">Once deleted, this form will be permanently removed. Submitted responses in the database will remain archived.</div>' +
+    '<div style="font-size:13px;color:var(--text-secondary);margin-bottom:14px;">Once deleted, this form, all submitted responses, and its uploaded images will be permanently removed. Export CSV first if you want a backup.</div>' +
     '<button type="button" class="submit-btn danger" id="gf-btn-del-form" style="padding:10px 18px;font-size:13px;width:auto;display:inline-flex;align-items:center;gap:6px;"><svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg> Delete this Form</button>' +
     '</div>';
 
@@ -3361,8 +3590,8 @@ function renderGfSettingsTab() {
   var delBtn = document.getElementById('gf-btn-del-form');
   if (delBtn) {
     delBtn.addEventListener('click', async function() {
-      await deleteForm(_gfCurrentForm.id);
-      closeFormEditor();
+      var deleted = await deleteForm(_gfCurrentForm.id);
+      if (deleted) closeFormEditor();
     });
   }
 }
@@ -3395,6 +3624,10 @@ async function renderFormResponses() {
   if (typeof document === 'undefined') return;
   var filterEl = document.getElementById('form-responses-filter');
   var formFilter = filterEl ? filterEl.value : '';
+  if (formFilter !== _legacyFormResponsesFilterKey) {
+    _legacyFormResponsesFilterKey = formFilter;
+    _legacyFormResponsesPage = 1;
+  }
   var list = document.getElementById('admin-form-responses-list');
   if (!list) return;
 
@@ -3403,7 +3636,11 @@ async function renderFormResponses() {
 
   try {
     if (!client || !client.get) throw new Error('Database client unavailable');
-    var orders = await client.get('bb_orders?select=order_number,created_at,member_name,ic,rank,squad,items,notes&order=created_at.desc');
+    var orders = await fetchFormResponsesPaged(
+      client,
+      'order_number,created_at,member_name,ic,rank,squad,items,notes',
+      formFilter || null
+    );
 
     var filtered = orders.filter(function (o) {
       return readFormResponseItems(o).form_name !== undefined;
@@ -3425,8 +3662,16 @@ async function renderFormResponses() {
       return;
     }
 
+    var totalResp = filtered.length;
+    var totalPages = Math.max(1, Math.ceil(totalResp / _legacyFormResponsesPageSize));
+    if (_legacyFormResponsesPage < 1) _legacyFormResponsesPage = 1;
+    if (_legacyFormResponsesPage > totalPages) _legacyFormResponsesPage = totalPages;
+    var pageStart = (_legacyFormResponsesPage - 1) * _legacyFormResponsesPageSize;
+    var pageEnd = Math.min(pageStart + _legacyFormResponsesPageSize, totalResp);
+    var pagedFiltered = filtered.slice(pageStart, pageEnd);
+
     var html = '';
-    filtered.forEach(function (o) {
+    pagedFiltered.forEach(function (o) {
       var items = readFormResponseItems(o);
       var formName = items.form_name || '';
       var answers = items.answers || {};
@@ -3491,8 +3736,25 @@ async function renderFormResponses() {
         '</div>';
     });
 
-    list.innerHTML = html;
+    var legacyPaginationHtml = totalPages > 1
+      ? '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 0;padding:10px 14px;background:var(--bg-card);border:1px solid var(--border-card);border-radius:10px;font-size:12px;flex-wrap:wrap;">' +
+        '<span style="color:var(--text-secondary);">Showing <strong style="color:var(--text-primary);">' + (pageStart + 1) + '–' + pageEnd + '</strong> of <strong style="color:var(--text-primary);">' + totalResp + '</strong> responses (Page ' + _legacyFormResponsesPage + ' of ' + totalPages + ')</span>' +
+        '<div style="display:flex;gap:8px;align-items:center;">' +
+        '<button type="button" class="portal-btn portal-btn-secondary" data-legacy-resp-page="prev"' + (_legacyFormResponsesPage <= 1 ? ' disabled' : '') + ' style="padding:5px 12px;font-size:12px;">← Prev</button>' +
+        '<button type="button" class="portal-btn portal-btn-secondary" data-legacy-resp-page="next"' + (_legacyFormResponsesPage >= totalPages ? ' disabled' : '') + ' style="padding:5px 12px;font-size:12px;">Next →</button>' +
+        '</div></div>'
+      : '';
+
+    list.innerHTML = html + legacyPaginationHtml;
     wireResponseSignatures(list);
+    list.querySelectorAll('[data-legacy-resp-page]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var dir = btn.getAttribute('data-legacy-resp-page');
+        if (dir === 'prev' && _legacyFormResponsesPage > 1) _legacyFormResponsesPage--;
+        else if (dir === 'next' && _legacyFormResponsesPage < totalPages) _legacyFormResponsesPage++;
+        renderFormResponses();
+      });
+    });
     list.querySelectorAll('[data-del-resp]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
         var ok =
@@ -3501,11 +3763,16 @@ async function renderFormResponses() {
             : true;
         if (!ok) return;
 
+        var orderNum = btn.getAttribute('data-del-resp');
+        var respRow = pagedFiltered.find(function (r) { return r && r.order_number === orderNum; });
+        var respTargets = respRow ? extractFormStorageTargets(respRow.items) : [];
+
         client
           .delete(
-            'bb_orders?order_number=eq.' + encodeURIComponent(btn.getAttribute('data-del-resp'))
+            'bb_orders?order_number=eq.' + encodeURIComponent(orderNum)
           )
-          .then(function () {
+          .then(async function () {
+            await deleteFormStorageTargets(client, respTargets);
             renderFormResponses();
             if (typeof showToast === 'function') showToast('Response deleted.', 'info');
           })

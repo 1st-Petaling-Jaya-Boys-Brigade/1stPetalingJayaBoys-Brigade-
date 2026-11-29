@@ -265,6 +265,10 @@
     return request('payment_proof_view', { order, token: adminToken });
   }
 
-  window.PortalWebPush = { isIOS, isEnabled, readyForSetup, authorize, saveSession, enable, disable, signOut, test, notify, uploadPaymentProof, viewPaymentProof };
+  function deletePaymentProof(order, adminToken) {
+    return request('payment_proof_delete', { order, token: adminToken });
+  }
+
+  window.PortalWebPush = { isIOS, isEnabled, readyForSetup, authorize, saveSession, enable, disable, signOut, test, notify, uploadPaymentProof, viewPaymentProof, deletePaymentProof };
   prepare();
 })();

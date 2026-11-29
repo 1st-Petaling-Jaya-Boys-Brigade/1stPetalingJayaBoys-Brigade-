@@ -267,19 +267,54 @@ function updateAnnouncementInfographicPreview() {
   wrap.style.display = 'flex';
 }
 
+function extractAnnouncementStoragePaths(annOrStrings) {
+  var values = Array.isArray(annOrStrings)
+    ? annOrStrings
+    : (annOrStrings ? [annOrStrings.image_url, annOrStrings.body] : []);
+  var seen = Object.create(null);
+  var paths = [];
+  var re = /\/storage\/v1\/object\/(?:(?:public|sign|authenticated)\/)?gallery\/([^?#\s"'<>]+)/gi;
+  values.forEach(function(val) {
+    if (typeof val !== 'string' || !val || val.startsWith('data:')) return;
+    re.lastIndex = 0;
+    var match;
+    while ((match = re.exec(val)) !== null) {
+      var rel = '';
+      try { rel = decodeURIComponent(match[1]); } catch (_) { rel = match[1]; }
+      rel = rel.replace(/^\/+/, '');
+      if (rel && !seen[rel]) {
+        seen[rel] = true;
+        paths.push(rel);
+      }
+    }
+  });
+  return paths;
+}
+
 async function syncAnnouncementImageConfig(annId, imgUrl) {
-  if (!annId || !imgUrl) return;
+  if (!annId) return null;
+  var removedUrl = null;
   try {
     var client = (typeof supa !== 'undefined') ? supa : (typeof window !== 'undefined' ? window.supa : null);
     if (client && typeof client.get === 'function') {
       var rows = await client.get('bb_config?key=eq.bb_announcements_images&select=value');
       var map = (rows && rows.length && rows[0].value) ? (typeof rows[0].value === 'string' ? JSON.parse(rows[0].value) : rows[0].value) : {};
-      map[annId] = imgUrl;
+      if (!map || typeof map !== 'object') map = {};
+      if (imgUrl) {
+        if (map[annId] === imgUrl) return null;
+        map[annId] = imgUrl;
+      } else if (Object.hasOwn(map, annId)) {
+        removedUrl = map[annId] || null;
+        delete map[annId];
+      } else {
+        return null;
+      }
       if (typeof client.upsert === 'function') {
         await client.upsert('bb_config', { key: 'bb_announcements_images', value: JSON.stringify(map) }, 'key');
       }
     }
   } catch (_) {}
+  return removedUrl;
 }
 
 async function syncAnnouncementPinConfig(annId, isPinned) {
@@ -1463,8 +1498,12 @@ async function addAnnouncement() {
         await syncAnnouncementPinConfig(a.id, isPinned);
         await syncAnnouncementAllowedReactionsConfig(a.id, selectedAllowed);
       }
-      if (infographicUrl && a.id) {
-        await syncAnnouncementImageConfig(a.id, infographicUrl);
+      if (a.id) {
+        if (infographicUrl) {
+          await syncAnnouncementImageConfig(a.id, infographicUrl);
+        } else if (!_stagedAnnouncementImage) {
+          await syncAnnouncementImageConfig(a.id, null);
+        }
       }
       if (btn) {
         btn.innerHTML = '<svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg> Post Announcement';
@@ -1624,7 +1663,26 @@ async function deleteAnnouncement(idx) {
     removed = false;
     _announcementLoadVersion++;
     refreshAnnouncementViews();
-    await Promise.all([syncAnnouncementPinConfig(a.id, false), syncAnnouncementAllowedReactionsConfig(a.id, null)]);
+    var [, , removedImgUrl] = await Promise.all([
+      syncAnnouncementPinConfig(a.id, false),
+      syncAnnouncementAllowedReactionsConfig(a.id, null),
+      syncAnnouncementImageConfig(a.id, null)
+    ]);
+    var candidatePaths = extractAnnouncementStoragePaths([a.image_url, a.body, removedImgUrl]);
+    if (candidatePaths.length && typeof supa.deleteFile === 'function') {
+      var retainedPaths = Object.create(null);
+      announcements.forEach(function(other) {
+        extractAnnouncementStoragePaths(other).forEach(function(p) { retainedPaths[p] = true; });
+      });
+      var galList = (typeof window !== 'undefined' && Array.isArray(window.galleryImages)) ? window.galleryImages : [];
+      galList.forEach(function(g) {
+        extractAnnouncementStoragePaths([g && g.url]).forEach(function(p) { retainedPaths[p] = true; });
+      });
+      var pathsToDelete = candidatePaths.filter(function(p) { return !retainedPaths[p]; });
+      if (pathsToDelete.length) {
+        await Promise.allSettled(pathsToDelete.map(function(p) { return supa.deleteFile('gallery', p); }));
+      }
+    }
     await publishAnnouncementChange('delete');
     if (typeof logAuditEvent === 'function') {
       logAuditEvent({ action: 'announcement.delete', targetType: 'announcement', targetId: String(a.id), actorRole: 'officer_admin' });

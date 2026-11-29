@@ -117,3 +117,12 @@ test('an account change cannot send alerts with the previous account token', asy
   assert.equal(await push.notify('announcement', ['announcements'], '8'), false);
   assert.equal(requests.length, 2);
 });
+
+test('deletePaymentProof dispatches payment_proof_delete action with order and admin token', async () => {
+  const { push, requests } = await browser();
+  await push.deletePaymentProof('BB-2026JanA01', 'a'.repeat(64));
+  const deleteReq = requests.find(r => r.action === 'payment_proof_delete');
+  assert.ok(deleteReq, 'Must send payment_proof_delete request');
+  assert.equal(deleteReq.order, 'BB-2026JanA01');
+  assert.equal(deleteReq.token, 'a'.repeat(64));
+});
