@@ -25,17 +25,17 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta http-equiv="X-Frame-Options" content="DENY">
-<script src="js/core/theme.js?v=20261128d"></script>
+<script src="js/core/theme.js?v=20261128e"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin="anonymous" referrerpolicy="no-referrer">
 <!-- Modular Stylesheets -->
-<link rel="stylesheet" href="css/variables.css?v=20261128d">
-<link rel="stylesheet" href="css/base.css?v=20261128d">
-<link rel="stylesheet" href="css/nav.css?v=20261128d">
-<link rel="stylesheet" href="css/components.css?v=20261128d">
-<link rel="stylesheet" href="css/admin.css?v=20261128d">
+<link rel="stylesheet" href="css/variables.css?v=20261128e">
+<link rel="stylesheet" href="css/base.css?v=20261128e">
+<link rel="stylesheet" href="css/nav.css?v=20261128e">
+<link rel="stylesheet" href="css/components.css?v=20261128e">
+<link rel="stylesheet" href="css/admin.css?v=20261128e">
 <style>
 /* ── Guaranteed Critical Pre-Auth Shield (Prevents Any Flash of Home/Header/Sidebar Before Login) ── */
 :root.auth-screen-active #site-header,
@@ -183,36 +183,12 @@
         <input type="search" id="global-search-input" class="nav-search-input" placeholder="Search portal..." autocomplete="off" aria-label="Search portal" onkeydown="handleHeaderSearchKeyDown(event)" onblur="handleHeaderSearchBlur()" />
       </div>
 
-      <!-- 2. Notification Center Bell & Dropdown Card -->
+      <!-- 2. Notification Center Bell & Drawer Trigger -->
       <div class="nav-notif-wrap" id="nav-notif-wrap">
-        <button class="nav-icon-btn nav-notif-btn" id="nav-notif-btn" onclick="toggleNotificationDropdown()" type="button" aria-label="Notifications" aria-expanded="false" title="Notifications">
+        <button class="nav-icon-btn nav-notif-btn" id="nav-notif-btn" data-no-debounce onclick="toggleNotificationDropdown()" type="button" aria-label="Notifications" aria-controls="notif-dropdown-card" aria-expanded="false" title="Notifications">
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
           <span class="notif-badge-dot" id="notif-badge-dot"></span>
         </button>
-        <div class="notif-dropdown-card" id="notif-dropdown-card" style="display:none;" role="region" aria-label="Notifications Panel">
-          <div class="notif-card-header">
-            <div class="notif-card-title">
-              <span>Notifications</span>
-              <span class="notif-count-pill" id="notif-unread-count">3</span>
-            </div>
-            <div class="notif-card-actions">
-              <button class="notif-action-icon-btn" onclick="markAllNotificationsRead()" title="Mark all as read" aria-label="Mark all as read" type="button">
-                <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-              </button>
-            </div>
-          </div>
-          <div class="notif-filter-tabs">
-            <button class="notif-tab active" id="notif-tab-all" onclick="filterNotifications('all', this)" type="button">All</button>
-            <button class="notif-tab" id="notif-tab-parade" onclick="filterNotifications('parade', this)" type="button">Parade</button>
-            <button class="notif-tab" id="notif-tab-announcements" onclick="filterNotifications('announcements', this)" type="button">Updates</button>
-          </div>
-          <div class="notif-items-list" id="notif-items-list">
-            <!-- Dynamically rendered -->
-          </div>
-          <div class="notif-card-footer">
-            <button class="notif-footer-link" onclick="switchTabNav('parade');toggleNotificationDropdown(false);" type="button">Calendar &rarr;</button>
-          </div>
-        </div>
       </div>
 
       <!-- 3. Credits & Daily Streak Counter Badge -->
@@ -319,6 +295,44 @@
     </button>
   </div>
 </nav>
+
+<!-- ── NOTIFICATION INBOX PANEL (PC Left Sidebar / Mobile Fullscreen) ── -->
+<aside class="notif-dropdown-card" id="notif-dropdown-card" style="display:none;" role="complementary" aria-label="Inbox" tabindex="-1">
+  <div class="notif-panel-shell">
+    <div class="notif-card-header">
+      <div class="notif-card-heading-block">
+        <div class="notif-card-title">
+          <h2 class="notif-inbox-title">Inbox</h2>
+          <span class="notif-count-pill" id="notif-unread-count">0</span>
+        </div>
+        <div class="notif-summary-line" data-notif-summary>All caught up</div>
+      </div>
+      <div class="notif-card-actions">
+        <button class="notif-action-icon-btn" onclick="markAllNotificationsRead()" title="Mark all as read" aria-label="Mark all as read" type="button">
+          <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+        </button>
+        <button class="notif-action-icon-btn notif-close-btn" data-no-debounce onclick="closeNotificationDropdown()" title="Close Inbox" aria-label="Close Inbox" type="button">
+          <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="notif-search-wrap">
+      <svg class="ui-icon-xs notif-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input type="search" class="notif-search-input" data-notif-search placeholder="Search" aria-label="Search notifications" oninput="handleNotifSearchInput(this.value)" />
+    </div>
+    <div class="notif-filter-tabs">
+      <button class="notif-tab active" id="notif-tab-all" onclick="filterNotifications('all', this)" type="button">All</button>
+      <button class="notif-tab" id="notif-tab-parade" onclick="filterNotifications('parade', this)" type="button">Parade</button>
+      <button class="notif-tab" id="notif-tab-announcements" onclick="filterNotifications('announcements', this)" type="button">Updates</button>
+    </div>
+    <div class="notif-items-list" id="notif-items-list">
+      <!-- Dynamically rendered -->
+    </div>
+    <div class="notif-card-footer">
+      <button class="notif-footer-link" onclick="switchTabNav('parade');toggleNotificationDropdown(false);" type="button">Calendar &rarr;</button>
+    </div>
+  </div>
+</aside>
 
 <!-- ═════════════════════════════════════════════════════════════════════════
      APPLICATION SHELL CONTAINER (Unified Layout)
@@ -3284,31 +3298,31 @@
   </section>
 </dialog>
 
-<script src="js/config.js?v=20261128d"></script>
+<script src="js/config.js?v=20261128e"></script>
 <script src="assets/vendor/qrcode-generator.js?v=2.0.4" defer></script>
-<script src="js/core/install.js?v=20261128d" defer></script>
-<script src="js/api/supabase.js?v=20261128d"></script>
-<script src="js/api/web-push.js?v=20261128d"></script>
-<script src="js/api/fcm.js?v=20261128d"></script>
-<script src="js/core/session.js?v=20261128d"></script>
-<script src="js/core/rbac.js?v=20261128d"></script>
-<script src="js/core/utils.js?v=20261128d"></script>
-<script src="js/core/ui.js?v=20261128d"></script>
-<script src="js/core/loading.js?v=20261128d"></script>
-<script src="js/modules/member.js?v=20261128d"></script>
-<script src="js/api/sheets.js?v=20261128d"></script>
-<script src="js/modules/attendance.js?v=20261128d"></script>
-<script src="js/modules/announcements.js?v=20261128d"></script>
-<script src="js/modules/gallery.js?v=20261128d"></script>
-<script src="js/modules/resources.js?v=20261128d"></script>
-<script src="js/modules/calendar.js?v=20261128d"></script>
-<script src="js/modules/orders.js?v=20261128d"></script>
-<script src="js/modules/forms.js?v=20261128d"></script>
-<script src="js/modules/badges.js?v=20261128d"></script>
-<script src="js/modules/tasks.js?v=20261128d"></script>
-<script src="js/modules/admin.js?v=20261128d"></script>
-<script src="js/modules/forum.js?v=20261128d"></script>
-<script src="js/modules/arcade.js?v=20261128d"></script>
+<script src="js/core/install.js?v=20261128e" defer></script>
+<script src="js/api/supabase.js?v=20261128e"></script>
+<script src="js/api/web-push.js?v=20261128e"></script>
+<script src="js/api/fcm.js?v=20261128e"></script>
+<script src="js/core/session.js?v=20261128e"></script>
+<script src="js/core/rbac.js?v=20261128e"></script>
+<script src="js/core/utils.js?v=20261128e"></script>
+<script src="js/core/ui.js?v=20261128e"></script>
+<script src="js/core/loading.js?v=20261128e"></script>
+<script src="js/modules/member.js?v=20261128e"></script>
+<script src="js/api/sheets.js?v=20261128e"></script>
+<script src="js/modules/attendance.js?v=20261128e"></script>
+<script src="js/modules/announcements.js?v=20261128e"></script>
+<script src="js/modules/gallery.js?v=20261128e"></script>
+<script src="js/modules/resources.js?v=20261128e"></script>
+<script src="js/modules/calendar.js?v=20261128e"></script>
+<script src="js/modules/orders.js?v=20261128e"></script>
+<script src="js/modules/forms.js?v=20261128e"></script>
+<script src="js/modules/badges.js?v=20261128e"></script>
+<script src="js/modules/tasks.js?v=20261128e"></script>
+<script src="js/modules/admin.js?v=20261128e"></script>
+<script src="js/modules/forum.js?v=20261128e"></script>
+<script src="js/modules/arcade.js?v=20261128e"></script>
 
 <script>
 
@@ -5833,6 +5847,12 @@ function renderNotifications() {
   var unread = activeList.filter(function(n) { return n.unread; }).length;
   if (badgeDot) badgeDot.style.display = unread > 0 ? 'block' : 'none';
   if (countPill) countPill.textContent = String(unread);
+  var summaryEl = (typeof document.querySelector === 'function') ? document.querySelector('[data-notif-summary]') : null;
+  if (summaryEl) {
+    summaryEl.textContent = activeList.length
+      ? (activeList.length + ' notification' + (activeList.length === 1 ? '' : 's') + ' · ' + unread + ' unread')
+      : '0 notifications · All caught up';
+  }
   var inbox = document.querySelector('[data-bnav-inbox]');
   var inboxCount = inbox?.querySelector('.bnav-inbox-count');
   if (inboxCount) {
@@ -5841,17 +5861,22 @@ function renderNotifications() {
     inbox.setAttribute('aria-label', unread ? 'Inbox, ' + unread + ' unread' : 'Inbox');
   }
 
+  var qSearch = (typeof _notifSearchQuery === 'string' ? _notifSearchQuery : '').trim().toLowerCase();
   var filtered = activeList.filter(function(n) {
-    if (_activeNotifFilter === 'all') return true;
-    return n.category === _activeNotifFilter;
+    if (_activeNotifFilter !== 'all' && n.category !== _activeNotifFilter) return false;
+    if (qSearch) {
+      var hay = ((n.title || '') + ' ' + (n.snippet || '') + ' ' + (n.time || '') + ' ' + (n.group || '')).toLowerCase();
+      if (hay.indexOf(qSearch) === -1) return false;
+    }
+    return true;
   });
 
   if (!filtered.length) {
-    list.innerHTML = '<div style="padding:32px 16px;text-align:center;color:var(--text-muted);font-size:12px;">All caught up! No active notifications.</div>';
+    list.innerHTML = '<div class="notif-empty-state">' + (qSearch ? 'No matching notifications found.' : 'All caught up! No active notifications.') + '</div>';
     return;
   }
 
-  // Group by date sections matching Image 5: TODAY, YESTERDAY, THIS WEEK
+  // Group by date sections: TODAY, YESTERDAY, THIS WEEK, EARLIER
   var groups = {};
   var groupOrder = ['Today', 'Yesterday', 'This Week', 'Earlier'];
   filtered.forEach(function(item) {
@@ -5871,9 +5896,9 @@ function renderNotifications() {
         iconHtml = item.avatarHtml;
       } else if (item.avatarMemberName) {
         if (typeof getUniversalMemberAvatarHtml === 'function') {
-          iconHtml = getUniversalMemberAvatarHtml(item.avatarMemberName, item.avatarMemberIc, 36);
+          iconHtml = getUniversalMemberAvatarHtml(item.avatarMemberName, item.avatarMemberIc, 38);
         } else if (typeof getAssigneeAvatarHtml === 'function') {
-          iconHtml = getAssigneeAvatarHtml(item.avatarMemberName, item.avatarMemberIc, 36);
+          iconHtml = getAssigneeAvatarHtml(item.avatarMemberName, item.avatarMemberIc, 38);
         } else if (item.avatarInitials) {
           iconHtml = '<div class="notif-avatar-circle">' + escapeHtml(item.avatarInitials) + '</div>';
         }
@@ -5888,19 +5913,43 @@ function renderNotifications() {
         iconHtml = '<div class="notif-item-icon" aria-hidden="true">' + icon + '</div>';
       }
 
+      var titleHtml = escapeHtml(item.title || '');
+      var snippetHtml = item.snippet ? escapeHtml(item.snippet) : '';
+      var timeHtml = item.time ? escapeHtml(item.time) : '';
+
       html += '<div class="notif-item' + (item.unread ? ' unread-item' : '') + '" data-notif-id="' + item.id + '">'
         + iconHtml
         + '<div class="notif-item-content">'
-        +   '<div class="notif-item-title">' + escapeHtml(item.title) + '</div>'
-        +   '<div class="notif-item-snippet">' + escapeHtml(item.snippet) + '</div>'
-        +   '<div class="notif-item-time">' + escapeHtml(item.time) + '</div>'
+        +   '<div class="notif-item-top-row">'
+        +     '<div class="notif-item-title">' + titleHtml + '</div>'
+        +     (timeHtml ? '<div class="notif-item-time">' + timeHtml + '</div>' : '')
+        +   '</div>'
+        +   (snippetHtml ? '<div class="notif-item-snippet">' + snippetHtml + '</div>' : '')
         + '</div>'
-        + (item.unread ? '<div class="notif-unread-dot"></div>' : '')
+        + (item.unread ? '<div class="notif-unread-dot" aria-hidden="true"></div>' : '')
+        + '<button class="notif-item-dismiss" data-notif-dismiss="' + item.id + '" type="button" title="Dismiss notification" aria-label="Dismiss notification">'
+        +   '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>'
+        + '</button>'
         + '</div>';
     });
   });
 
   list.innerHTML = html;
+
+  list.querySelectorAll('.notif-item-dismiss').forEach(function(btnEl) {
+    btnEl.addEventListener('click', function(e) {
+      e.stopPropagation();
+      var id = btnEl.getAttribute('data-notif-dismiss');
+      var row = btnEl.closest?.('.notif-item');
+      if (row) row.classList.add('notif-dismissing');
+      setTimeout(function() {
+        var found = _allPortalNotifications.find(function(n) { return n.id === id; });
+        if (found) found.unread = false;
+        setDismissedNotifId(id);
+        renderNotifications();
+      }, 180);
+    });
+  });
 
   list.querySelectorAll('.notif-item').forEach(function(el) {
     el.addEventListener('click', function(e) {
@@ -5922,6 +5971,53 @@ function renderNotifications() {
       }, 220);
     });
   });
+}
+
+var _notifSearchQuery = '';
+var _notifOpenerEl = null;
+
+function handleNotifSearchInput(val) {
+  _notifSearchQuery = typeof val === 'string' ? val : '';
+  renderNotifications();
+}
+
+function isDesktopNotifSidebarViewport() {
+  if (typeof window === 'undefined') return true;
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia('(min-width: 1024px)').matches;
+  }
+  return (window.innerWidth || 1280) >= 1024;
+}
+
+function syncNotificationPanelLayoutState() {
+  var card = document.getElementById('notif-dropdown-card');
+  if (!card) return;
+  var isOpen = card.style.display !== 'none';
+  var isDesktop = isDesktopNotifSidebarViewport();
+  var headerEl = document.getElementById('site-header');
+  var mainEl = document.getElementById('app-main');
+
+  card.setAttribute('role', isDesktop ? 'complementary' : 'dialog');
+  card.setAttribute('aria-label', isDesktop ? 'Notification Inbox Sidebar' : 'Inbox');
+  if (!isDesktop && isOpen) {
+    card.setAttribute('aria-modal', 'true');
+  } else {
+    card.removeAttribute('aria-modal');
+  }
+
+  if (document.body && document.body.classList) {
+    document.body.classList.toggle('notif-sidebar-open', Boolean(isOpen && isDesktop));
+    document.body.classList.toggle('mobile-inbox-open', Boolean(isOpen && !isDesktop));
+  }
+
+  var menuOpen = document.body?.classList?.contains('mobile-menu-open');
+  if (isOpen && !isDesktop) {
+    if (headerEl) headerEl.inert = true;
+    if (mainEl) mainEl.inert = true;
+  } else if (!menuOpen) {
+    if (headerEl) headerEl.inert = false;
+    if (mainEl) mainEl.inert = false;
+  }
 }
 
 function filterNotifications(cat, btn) {
@@ -5952,18 +6048,55 @@ function toggleNotificationDropdown(force) {
   if (!card) return;
   var isVisible = card.style.display !== 'none';
   var nextState = typeof force === 'boolean' ? force : !isVisible;
+  var isDesktop = isDesktopNotifSidebarViewport();
+
+  if (nextState) {
+    _notifOpenerEl = document.activeElement;
+    if (!isDesktop && typeof closeSidebar === 'function') {
+      closeSidebar();
+    }
+    if (isDesktop && (window.innerWidth || 1280) < 1360) {
+      var helperDrawer = document.getElementById('helper-agent-drawer');
+      if (helperDrawer && helperDrawer.classList.contains('open') && typeof window.toggleHelperAgent === 'function') {
+        window.toggleHelperAgent();
+      }
+    }
+  }
+
   card.style.display = nextState ? 'block' : 'none';
-  if (btn) btn.setAttribute('aria-expanded', String(nextState));
+  if (btn) {
+    btn.classList.toggle('active', nextState);
+    btn.setAttribute('aria-expanded', String(nextState));
+  }
   document.querySelector('[data-bnav-inbox]')?.setAttribute('aria-expanded', String(nextState));
+  syncNotificationPanelLayoutState();
   syncBottomNavState(document.querySelector('.page.active')?.id.slice(5));
+
   if (nextState) {
     renderNotifications();
+    if (!isDesktop) {
+      requestAnimationFrame(function() {
+        if (card.style.display !== 'none' && !card.contains(document.activeElement)) {
+          card.focus({ preventScroll: true });
+        }
+      });
+    }
+  } else {
+    var shouldRestoreFocus = _notifOpenerEl && card.contains(document.activeElement);
+    if (shouldRestoreFocus && typeof _notifOpenerEl.focus === 'function') {
+      try { _notifOpenerEl.focus({ preventScroll: true }); } catch (_) {}
+    }
+    _notifOpenerEl = null;
   }
 }
 
 function closeNotificationDropdown() {
   toggleNotificationDropdown(false);
 }
+
+window.matchMedia('(min-width: 1024px)').addEventListener?.('change', function() {
+  syncNotificationPanelLayoutState();
+});
 
 // ── Inline Header Search Controller ──────────────────────────────
 var _globalSearchItems = [];
@@ -6279,8 +6412,8 @@ document.addEventListener('keydown', function(e) {
 document.addEventListener('click', function(e) {
   var notifWrap = document.getElementById('nav-notif-wrap');
   var notifCard = document.getElementById('notif-dropdown-card');
-  if (notifWrap && notifCard && notifCard.style.display !== 'none') {
-    if (!notifWrap.contains(e.target) && !e.target.closest?.('[data-bnav-inbox]')) {
+  if (notifWrap && notifCard && notifCard.style.display !== 'none' && !isDesktopNotifSidebarViewport()) {
+    if (!notifWrap.contains(e.target) && !notifCard.contains(e.target) && !e.target.closest?.('[data-bnav-inbox]')) {
       closeNotificationDropdown();
     }
   }
@@ -6300,6 +6433,7 @@ window.handleHeaderSearchBlur     = handleHeaderSearchBlur;
 window.openGlobalSearch           = openGlobalSearch;
 window.closeGlobalSearch          = closeGlobalSearch;
 window.handleGlobalSearchInput    = handleGlobalSearchInput;
+window.handleNotifSearchInput     = handleNotifSearchInput;
 window.toggleNotificationDropdown = toggleNotificationDropdown;
 window.closeNotificationDropdown  = closeNotificationDropdown;
 window.filterNotifications        = filterNotifications;
