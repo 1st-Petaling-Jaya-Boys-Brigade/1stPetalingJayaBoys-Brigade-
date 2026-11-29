@@ -5198,6 +5198,9 @@ function toggleHelperAgent() {
   _isHelperAgentOpen = !drawer.classList.contains('open');
 
   if (_isHelperAgentOpen) {
+    if (typeof window !== 'undefined' && (window.innerWidth || 1280) < 1360 && typeof window.closeNotificationDropdown === 'function') {
+      window.closeNotificationDropdown();
+    }
     updateHelperGeminiStatus();
     syncRemoteGeminiApiKey().then(function() {
       updateHelperGeminiStatus();

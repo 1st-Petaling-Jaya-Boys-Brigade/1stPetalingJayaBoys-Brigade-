@@ -790,7 +790,7 @@ async function getJson(url) {
         openSettingsModal();
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsModalEl = document.getElementById('settings-modal');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261128d'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261128e'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsModalEl && /Default Starting Tab/i.test(settingsModalEl.textContent || ''))
@@ -803,7 +803,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261128d'
+          remotePortalVersion: '20261128e'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -834,7 +834,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261128d',
+      portalVersion: '20261128e',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -6390,6 +6390,191 @@ async function getJson(url) {
       assert.strictEqual(mc.uniformDetailFlowOk, true, 'Tapping a mobile Uniform Store card must open the native <dialog> detail view, allow size+qty selection, add to cart, and update card badge & total at ' + mWidth + 'px');
     }
     console.log('  ✔ Mobile Calendar, unified compact fitting across all 11 tabs, and 2-column Uniform Store + detail dialog verified at 360px & 390px');
+
+    // Verify Responsive Notification Inbox: Desktop docked sidebar next to left sidebar & Mobile fullscreen above bottom nav
+    await sendCmd('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false
+    });
+    await new Promise(r => setTimeout(r, 220));
+    const desktopInboxDiag = await sendCmd('Runtime.evaluate', {
+      expression: `(async () => {
+        const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const settle = () => new Promise(r => setTimeout(r, 260));
+        switchTabNav('home', true);
+        if (document.body.classList.contains('sidebar-collapsed') && typeof toggleSidebarCollapse === 'function') {
+          toggleSidebarCollapse();
+        }
+        if (typeof closeNotificationDropdown === 'function') closeNotificationDropdown();
+        await settle();
+
+        const btn = document.getElementById('nav-notif-btn');
+        const card = document.getElementById('notif-dropdown-card');
+        const sidebar = document.getElementById('sidebar-overlay');
+        const header = document.getElementById('site-header');
+        const main = document.getElementById('app-main');
+        const searchInput = card ? card.querySelector('[data-notif-search]') : null;
+        const closeBtn = card ? card.querySelector('.notif-close-btn') : null;
+        if (!btn || !card || !sidebar || !header || !main || !searchInput || !closeBtn) {
+          return { missing: { btn: !!btn, card: !!card, sidebar: !!sidebar, header: !!header, main: !!main, searchInput: !!searchInput, closeBtn: !!closeBtn } };
+        }
+
+        btn.click();
+        await settle();
+
+        const cardRect = card.getBoundingClientRect();
+        const sideRect = sidebar.getBoundingClientRect();
+        const headRect = header.getBoundingClientRect();
+        const mainRect = main.getBoundingClientRect();
+        const csCard = getComputedStyle(card);
+
+        const openOk = card.style.display === 'block' &&
+          document.body.classList.contains('notif-sidebar-open') &&
+          !document.body.classList.contains('mobile-inbox-open') &&
+          card.getAttribute('role') === 'complementary' &&
+          Math.abs(cardRect.left - sideRect.right) <= 1.5 &&
+          Math.abs(cardRect.top - headRect.bottom) <= 1.5 &&
+          Math.abs(cardRect.bottom - window.innerHeight) <= 1.5 &&
+          cardRect.width >= 300 && cardRect.width <= 400 &&
+          Math.abs(mainRect.left - cardRect.right) <= 1.5 &&
+          csCard.borderRadius === '0px' &&
+          document.documentElement.scrollWidth <= window.innerWidth + 1;
+
+        let collapsedAlignOk = true;
+        if (typeof toggleSidebarCollapse === 'function') {
+          toggleSidebarCollapse();
+          await settle();
+          const cCard = card.getBoundingClientRect();
+          const cSide = sidebar.getBoundingClientRect();
+          collapsedAlignOk = document.body.classList.contains('sidebar-collapsed') &&
+            cSide.right <= 70 &&
+            Math.abs(cCard.left - cSide.right) <= 1.5;
+          toggleSidebarCollapse();
+          await settle();
+        }
+
+        searchInput.value = 'zzz_nonexistent_query_999';
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        await frame();
+        const filteredRows = card.querySelectorAll('.notif-item').length;
+        searchInput.value = '';
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        await frame();
+
+        closeBtn.click();
+        await settle();
+        const closedOk = card.style.display === 'none' &&
+          !document.body.classList.contains('notif-sidebar-open');
+
+        return {
+          openOk,
+          collapsedAlignOk,
+          filteredRows,
+          closedOk,
+          diag: { cardRect, sideRect, headRect, mainRect, role: card.getAttribute('role') }
+        };
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    const dInbox = (desktopInboxDiag.result && desktopInboxDiag.result.value) || {};
+    assert.strictEqual(Boolean(dInbox.missing), false, 'Desktop notification inbox elements must exist: ' + JSON.stringify(dInbox.missing));
+    assert.strictEqual(dInbox.openOk, true, 'Desktop notification inbox must dock next to left sidebar with clean .app-main reflow: ' + JSON.stringify(dInbox.diag));
+    assert.strictEqual(dInbox.collapsedAlignOk, true, 'Desktop notification inbox must align smoothly when left sidebar collapses');
+    assert.strictEqual(dInbox.filteredRows, 0, 'Desktop inbox search must filter notification rows live');
+    assert.strictEqual(dInbox.closedOk, true, 'Closing desktop notification inbox must restore state');
+
+    for (const [mWidth, mHeight] of [[360, 800], [390, 844]]) {
+      await sendCmd('Emulation.setDeviceMetricsOverride', {
+        width: mWidth,
+        height: mHeight,
+        deviceScaleFactor: 2,
+        mobile: true
+      });
+      await new Promise(r => setTimeout(r, 220));
+      const mobInboxDiag = await sendCmd('Runtime.evaluate', {
+        expression: `(async () => {
+          const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          document.documentElement.style.setProperty('--safe-area-left', '0px');
+          document.documentElement.style.setProperty('--safe-area-right', '0px');
+          document.documentElement.style.setProperty('--safe-area-bottom', '0px');
+          if (typeof closeNotificationDropdown === 'function') closeNotificationDropdown();
+          await frame();
+
+          const bnavInbox = document.querySelector('[data-bnav-inbox]');
+          const bottomNav = document.querySelector('.bottom-nav');
+          const card = document.getElementById('notif-dropdown-card');
+          const header = document.getElementById('site-header');
+          const main = document.getElementById('app-main');
+          const closeBtn = card ? card.querySelector('.notif-close-btn') : null;
+          if (!bnavInbox || !bottomNav || !card || !header || !main || !closeBtn) {
+            return { missing: true };
+          }
+
+          bnavInbox.click();
+          await frame();
+
+          const rect = card.getBoundingClientRect();
+          const bRect = bottomNav.getBoundingClientRect();
+          const btnRect = bnavInbox.getBoundingClientRect();
+          const hitEl = document.elementFromPoint(btnRect.left + btnRect.width / 2, btnRect.top + btnRect.height / 2);
+          const titleEl = card.querySelector('.notif-inbox-title');
+          const summaryEl = card.querySelector('[data-notif-summary]');
+          const searchEl = card.querySelector('[data-notif-search]');
+
+          const openOk = card.style.display === 'block' &&
+            document.body.classList.contains('mobile-inbox-open') &&
+            !document.body.classList.contains('notif-sidebar-open') &&
+            card.getAttribute('role') === 'dialog' &&
+            card.getAttribute('aria-modal') === 'true' &&
+            header.inert === true &&
+            main.inert === true &&
+            Math.abs(rect.top) <= 1.5 &&
+            Math.abs(rect.left) <= 1.5 &&
+            Math.abs(rect.right - window.innerWidth) <= 1.5 &&
+            Math.abs(rect.bottom - bRect.top) <= 1.5 &&
+            bnavInbox.getAttribute('aria-expanded') === 'true' &&
+            Boolean(hitEl && (hitEl === bnavInbox || bnavInbox.contains(hitEl))) &&
+            Boolean(titleEl && summaryEl && searchEl && searchEl.getBoundingClientRect().width > window.innerWidth - 80) &&
+            document.documentElement.scrollWidth <= window.innerWidth + 1;
+
+          closeBtn.click();
+          await new Promise(r => setTimeout(r, 120));
+          await frame();
+          const closedDiag = {
+            display: card.style.display,
+            mobileInboxOpen: document.body.classList.contains('mobile-inbox-open'),
+            headerInert: header.inert,
+            mainInert: main.inert,
+            ariaExpanded: bnavInbox.getAttribute('aria-expanded'),
+            menuOpen: document.body.classList.contains('mobile-menu-open'),
+            closeBtnTag: closeBtn.tagName,
+            closeBtnDisabled: Boolean(closeBtn.disabled)
+          };
+          const closedOk = closedDiag.display === 'none' &&
+            !closedDiag.mobileInboxOpen &&
+            closedDiag.headerInert === false &&
+            closedDiag.mainInert === false &&
+            closedDiag.ariaExpanded === 'false';
+
+          return {
+            openOk,
+            closedOk,
+            closedDiag,
+            diag: { rect, bRect, width: window.innerWidth, scrollW: document.documentElement.scrollWidth, inertHeader: header.inert, inertMain: main.inert }
+          };
+        })()`,
+        awaitPromise: true,
+        returnByValue: true
+      });
+      const mInbox = (mobInboxDiag.result && mobInboxDiag.result.value) || {};
+      assert.strictEqual(Boolean(mInbox.missing), false, 'Mobile notification inbox elements must exist at ' + mWidth + 'px');
+      assert.strictEqual(mInbox.openOk, true, 'Mobile notification inbox must open fullscreen above bottom nav with inert background at ' + mWidth + 'px: ' + JSON.stringify(mInbox.diag));
+      assert.strictEqual(mInbox.closedOk, true, 'Closing mobile notification inbox must clear inert state and restore display none at ' + mWidth + 'px: ' + JSON.stringify(mInbox.closedDiag));
+    }
+    console.log('  ✔ Responsive Notification Inbox verified (1280px docked sidebar + 360px/390px fullscreen above bottom nav)');
 
     await sendCmd('Emulation.clearDeviceMetricsOverride');
 
