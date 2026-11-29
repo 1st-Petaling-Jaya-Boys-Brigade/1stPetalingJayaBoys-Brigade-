@@ -790,7 +790,7 @@ async function getJson(url) {
         openSettingsModal();
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsModalEl = document.getElementById('settings-modal');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261128f'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261129a'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsModalEl && /Default Starting Tab/i.test(settingsModalEl.textContent || ''))
@@ -803,7 +803,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261128f'
+          remotePortalVersion: '20261129a'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -834,7 +834,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261128f',
+      portalVersion: '20261129a',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -4800,11 +4800,16 @@ async function getJson(url) {
             const d = new Date(Date.parse(iso) + delta * 86400000);
             return d.toISOString().slice(0, 10);
           };
+          const todayDateObj = new Date(Date.parse(todayIso));
+          const daysInCurMonth = new Date(Date.UTC(todayDateObj.getUTCFullYear(), todayDateObj.getUTCMonth() + 1, 0)).getUTCDate();
+          const lastDowOfMonth = new Date(Date.UTC(todayDateObj.getUTCFullYear(), todayDateObj.getUTCMonth(), daysInCurMonth)).getUTCDay();
+          const maxVisibleFutureDelta = (daysInCurMonth - todayDateObj.getUTCDate()) + (6 - lastDowOfMonth);
+          const futureDelta = maxVisibleFutureDelta >= 6 ? 6 : Math.max(3, maxVisibleFutureDelta);
           const tOverdue  = { id: 'CAL-OV-1', title: 'Overdue Parade Task', project_name: 'Portal Development', department: 'hq', status: 'todo', assignee_name: 'Jeshua Koh', assignee_ic: 'jeshuakoh2008@gmail.com', due_date: shiftDay(todayIso, -2) };
           const tCompLate = { id: 'CAL-LT-5', title: 'Completed Late Task', project_name: 'Portal Development', department: 'hq', status: 'completed', assignee_name: 'Jeshua Koh', assignee_ic: 'jeshuakoh2008@gmail.com', due_date: shiftDay(todayIso, -1), completed_at: new Date().toISOString() };
           const tNear     = { id: 'CAL-NR-2', title: 'Due Soon Task', project_name: 'Portal Development', department: 'hq', status: 'inprogress', assignee_name: 'Tester Account', assignee_ic: '', due_date: shiftDay(todayIso, 1) };
           const tDone     = { id: 'CAL-DN-3', title: 'Completed On Time Task', project_name: 'Logistics', department: 'logistics', status: 'completed', assignee_name: 'Jeshua Koh', assignee_ic: 'jeshuakoh2008@gmail.com', due_date: todayIso, completed_at: new Date().toISOString() };
-          const tFuture   = { id: 'CAL-FT-4', title: 'Scheduled Future Task', project_name: 'Media', department: 'media', status: 'planning', assignee_name: 'Officer Tan', assignee_ic: '', due_date: shiftDay(todayIso, 6) };
+          const tFuture   = { id: 'CAL-FT-4', title: 'Scheduled Future Task', project_name: 'Media', department: 'media', status: 'planning', assignee_name: 'Officer Tan', assignee_ic: '', due_date: shiftDay(todayIso, futureDelta) };
           const demoTasks = [tOverdue, tCompLate, tNear, tDone, tFuture];
           window._taskMap = window._taskMap || {};
           demoTasks.forEach(t => { window._taskMap[t.id] = t; });
@@ -6753,6 +6758,198 @@ async function getJson(url) {
     });
     assert.strictEqual(desktopStedfastUnchanged.result?.value?.ok, true, 'Desktop Ask Stedfast must remain a docked right sidebar on PC: ' + JSON.stringify(desktopStedfastUnchanged.result?.value?.diag));
     console.log('  ✔ Simplified Update Modal, seamless Inbox search bar (light+dark), fullscreen mobile Stedfast & unchanged PC sidebar verified');
+
+    // Verify Admin Uniform Order 5-status dropdown, unrestricted reverting from CANCELLED/COMPLETED, and Apps Script v3 Settings modal
+    const uniformStatusDiag = await sendCmd('Runtime.evaluate', {
+      expression: `(async () => {
+        const origGet = supa.get;
+        const origReq = supa.req;
+        const origRpc = supa.rpc;
+        const origGetSnapshot = supa.getConfigSnapshot;
+        const origFetch = window.fetch;
+        const origRoles = RBAC._getRolesConfig();
+        const origEmail = sessionGet('email');
+        const origIc = sessionGet('ic');
+        const origRole = sessionGet('role');
+        const origSignIn = sessionStorage.getItem('bb_admin_member_signin');
+        const origAdminToken = typeof RBAC.getAdminSessionToken === 'function' ? RBAC.getAdminSessionToken() : '';
+        try {
+          const testAdmin = 'uniform.status.test@pjbb.org';
+          sessionSet('email', testAdmin, { localOnly: true });
+          sessionSet('ic', testAdmin, { localOnly: true });
+          sessionSet('role', 'super_admin', { localOnly: true });
+          sessionStorage.setItem('bb_admin_member_signin', JSON.stringify({
+            email: testAdmin,
+            token: 'd'.repeat(64),
+            expires_at: new Date(Date.now() + 3600000).toISOString()
+          }));
+          RBAC.applyRolesConfigUpdate({
+            super_admins: ['jeshuakoh2008@gmail.com', testAdmin],
+            admins: {}
+          }, { fromSelf: true });
+          if (typeof syncSidebarAccess === 'function') syncSidebarAccess();
+
+          let dbRows = [
+            {
+              order_number: 'BB-2026NovA71',
+              member_name: 'Jeshua Koh',
+              ic: testAdmin,
+              rank: 'Sergeant',
+              squad: 'Hotel',
+              created_at: '2026-11-27T10:00:00Z',
+              status: 'cancelled',
+              items: JSON.stringify([{ key: 'boots', name: 'Boots', qty: 1, size: 'UK 12', price: 99 }]),
+              notes: '',
+              has_payment_proof: false
+            },
+            {
+              order_number: 'BB-2026NovH41',
+              member_name: 'Jeshua Koh',
+              ic: testAdmin,
+              rank: 'Sergeant',
+              squad: 'Hotel',
+              created_at: '2026-11-27T09:00:00Z',
+              status: 'pending',
+              items: JSON.stringify([{ key: 'cap', name: 'Cap', qty: 1, size: 'M', price: 10 }]),
+              notes: '',
+              has_payment_proof: false
+            }
+          ];
+          const sheetUpdates = [];
+          supa.rpc = async route => {
+            if (route === 'rpc_open_member_admin_session') {
+              return {
+                valid: true,
+                token: 'test-admin-token-status',
+                officer_email: testAdmin,
+                scope: 'super_admin',
+                permissions: ['members', 'orders', 'uniform', 'roles'],
+                expires_at: new Date(Date.now() + 3600000).toISOString()
+              };
+            }
+            if (route === 'rpc_verify_admin_session') {
+              return { valid: true, officer_email: testAdmin, scope: 'super_admin', permissions: ['members', 'orders', 'uniform', 'roles'] };
+            }
+            return origRpc ? origRpc.call(supa, route) : { success: true };
+          };
+          supa.getConfigSnapshot = key => {
+            if (key === 'bb_orders_sheets_url') return 'https://script.google.com/macros/s/AKfycb_test_status/exec';
+            if (key === 'bb_orders_receipts_drive_folder') return 'https://drive.google.com/drive/folders/1TestFolder123456';
+            return origGetSnapshot ? origGetSnapshot.call(supa, key) : null;
+          };
+          supa.get = async (path, opts) => {
+            if (path.includes('bb_orders?order_number=eq.')) {
+              const m = decodeURIComponent(path).match(/order_number=eq\\.([^&]+)/);
+              const target = m ? m[1] : '';
+              return dbRows.filter(r => r.order_number === target);
+            }
+            if (path.includes('bb_orders?')) return dbRows.slice();
+            if (path.includes('bb_admin_roles')) return [{ value: JSON.stringify(RBAC._getRolesConfig()) }];
+            if (path.includes('bb_orders_sheets_url')) return [{ value: 'https://script.google.com/macros/s/AKfycb_test_status/exec' }];
+            if (path.includes('bb_orders_receipts_drive_folder')) return [{ value: 'https://drive.google.com/drive/folders/1TestFolder123456' }];
+            return origGet.call(supa, path, opts);
+          };
+          supa.req = async (method, path, body) => {
+            if (method === 'PATCH' && body && body.status) {
+              const m = decodeURIComponent(path).match(/order_number=eq\\.([^&]+)/);
+              const target = m ? m[1] : '';
+              dbRows = dbRows.map(r => (r.order_number === target ? Object.assign({}, r, { status: body.status }) : r));
+              return dbRows.filter(r => r.order_number === target);
+            }
+            return origReq.call(supa, method, path, body);
+          };
+          window.fetch = async (url, opts) => {
+            if (String(url).includes('script.google.com') && opts && opts.body) {
+              sheetUpdates.push(JSON.parse(opts.body));
+              return { ok: true, status: 200, text: async () => JSON.stringify({ status: 'success', scriptVersion: 3, sheetsOk: true, driveOk: true }) };
+            }
+            return origFetch(url, opts);
+          };
+
+          const searchEl = document.getElementById('admin-order-search');
+          if (searchEl) searchEl.value = '';
+          const filterSelEl = document.getElementById('admin-order-form-filter');
+          if (filterSelEl) filterSelEl.value = '';
+          if (typeof openAdmin === 'function') await openAdmin();
+          if (typeof switchAdminSection === 'function') switchAdminSection('uniform');
+          if (typeof switchUniformSubtab === 'function') switchUniformSubtab('orders');
+          await renderAdminOrders(true);
+          await new Promise(r => setTimeout(r, 150));
+
+          const filterSel = document.getElementById('admin-order-form-filter');
+          const filterVals = filterSel ? Array.from(filterSel.options).map(o => o.value) : [];
+          const listHtml = document.getElementById('admin-orders-list')?.innerHTML || '';
+          const cancelRowSel = document.querySelector('.admin-table-status-select[data-order-num="BB-2026NovA71"]');
+          const cancelRowEnabled = Boolean(cancelRowSel && !cancelRowSel.disabled);
+          const cancelRowOptions = cancelRowSel ? Array.from(cancelRowSel.options).map(o => o.value) : [];
+
+          if (cancelRowSel) {
+            cancelRowSel.value = 'pending';
+            cancelRowSel.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          await new Promise(r => setTimeout(r, 250));
+          const revertedRowSel = document.querySelector('.admin-table-status-select[data-order-num="BB-2026NovA71"]');
+          const revertedValue = revertedRowSel ? revertedRowSel.value : '';
+
+          // Switch to Cards view to verify Ready & Completed uppercase pills are present and clickable
+          document.querySelector('[data-set-view="cards"]')?.click();
+          await new Promise(r => setTimeout(r, 120));
+          const cardBtnsForA71 = Array.from(document.querySelectorAll('[data-order-num="BB-2026NovA71"][data-order-status]'))
+            .map(b => b.getAttribute('data-order-status'));
+
+          // Restore Table view and verify Settings Apps Script v3 contents
+          document.querySelector('[data-set-view="table"]')?.click();
+          await new Promise(r => setTimeout(r, 80));
+          await configureAdminOrdersSheetUrl();
+          await new Promise(r => setTimeout(r, 80));
+          const scriptText = document.getElementById('admin-orders-script-code-box')?.textContent || '';
+          const closeSettingsBtn = document.getElementById('admin-orders-close-modal-btn');
+          if (closeSettingsBtn) closeSettingsBtn.click();
+
+          return {
+            filterVals,
+            cancelRowEnabled,
+            cancelRowOptions,
+            revertedValue,
+            cardBtnsForA71,
+            sheetSyncedPending: sheetUpdates.some(u => u.action === 'update_status' && u.orderNumber === 'BB-2026NovA71' && u.status === 'PENDING'),
+            hasV3Script: scriptText.includes('var SCRIPT_VERSION = 3;') && scriptText.includes('ensureTrackerStatusDropdown'),
+            diag: {
+              hasAccess: typeof window.hasAdminModuleAccess === 'function' ? window.hasAdminModuleAccess('uniform') : null,
+              hasSel: Boolean(cancelRowSel),
+              selDisabled: cancelRowSel ? cancelRowSel.disabled : null,
+              listSnippet: listHtml.slice(0, 250)
+            }
+          };
+        } finally {
+          if (typeof closeAdmin === 'function') closeAdmin();
+          supa.get = origGet;
+          supa.req = origReq;
+          supa.rpc = origRpc;
+          supa.getConfigSnapshot = origGetSnapshot;
+          window.fetch = origFetch;
+          RBAC.applyRolesConfigUpdate(origRoles, { fromSelf: true });
+          if (origAdminToken && typeof RBAC.setAdminSessionToken === 'function') RBAC.setAdminSessionToken(origAdminToken);
+          if (origSignIn !== null) sessionStorage.setItem('bb_admin_member_signin', origSignIn);
+          else sessionStorage.removeItem('bb_admin_member_signin');
+          if (origEmail) sessionSet('email', origEmail, { localOnly: true });
+          if (origIc) sessionSet('ic', origIc, { localOnly: true });
+          if (origRole) sessionSet('role', origRole, { localOnly: true });
+          if (typeof syncSidebarAccess === 'function') syncSidebarAccess();
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    const uSt = (uniformStatusDiag.result && uniformStatusDiag.result.value) || {};
+    assert.deepStrictEqual(uSt.filterVals, ['', 'pending', 'processing', 'ready', 'completed', 'cancelled'], 'Filter dropdown must list exact 5 new statuses');
+    assert.strictEqual(uSt.cancelRowEnabled, true, 'Cancelled order status selector must remain enabled for reverting: ' + JSON.stringify(uSt.diag));
+    assert.deepStrictEqual(uSt.cancelRowOptions, ['pending', 'processing', 'ready', 'completed', 'cancelled'], 'Row selector must list PENDING, PROCESSING, READY, COMPLETED, CANCELLED');
+    assert.strictEqual(uSt.revertedValue, 'pending', 'Admin must be able to change a CANCELLED order back to PENDING in browser');
+    assert.deepStrictEqual(uSt.cardBtnsForA71, ['pending', 'processing', 'ready', 'completed', 'cancelled'], 'Cards view must render all 5 status buttons');
+    assert.strictEqual(uSt.sheetSyncedPending, true, 'Changing status back to PENDING must sync PENDING to Google Sheets webhook');
+    assert.strictEqual(uSt.hasV3Script, true, 'Settings modal must present Apps Script v3 with Order Tracker dropdown sync');
+    console.log('  ✔ Admin Uniform Orders 5-status dropdown, unrestricted CANCELLED->PENDING revert & Apps Script v3 verified in Edge');
 
     await sendCmd('Emulation.clearDeviceMetricsOverride');
 
