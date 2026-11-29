@@ -892,7 +892,7 @@ const supa = {
    */
   async uploadFile(bucket, filePath, blob) {
     if (typeof validateFileSecurity === 'function') {
-      const isResourceSubpath = bucket === 'gallery' && typeof filePath === 'string' && filePath.startsWith('resources/');
+      const isResourceSubpath = bucket === 'gallery' && typeof filePath === 'string' && (filePath.startsWith('resources/') || filePath.startsWith('tasks/'));
       await validateFileSecurity(blob, {
         bucket: isResourceSubpath ? 'resources' : bucket,
         allowVideo: (bucket === 'gallery' && !isResourceSubpath) || bucket === 'story_highlights',

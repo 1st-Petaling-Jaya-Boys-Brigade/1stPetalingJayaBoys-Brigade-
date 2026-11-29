@@ -16,7 +16,7 @@ const ACTIONS_ISSUER = 'https://token.actions.githubusercontent.com';
 const ACTIONS_KEYS = createRemoteJWKSet(new URL(ACTIONS_ISSUER + '/.well-known/jwks'));
 const REMINDER_WORKFLOW = '1st-Petaling-Jaya-Boys-Brigade/1stPetalingJayaBoys-Brigade-/.github/workflows/task-overdue-reminders.yml@refs/heads/main';
 const PROOF_IMAGE_MAX_BYTES = 256 * 1024;
-const PROOF_PDF_MAX_BYTES = 10 * 1024 * 1024;
+const PROOF_PDF_MAX_BYTES = 2 * 1024 * 1024;
 const PROOF_BUCKET = 'uniform-payment-proofs';
 const proofOrderPattern = /^BB-(?:[0-9]{4}(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[A-Z][0-9]{2}|[A-F0-9]{16})$/;
 const MESSAGES: Record<string, [string, string, string]> = {
@@ -578,7 +578,7 @@ Deno.serve(async request => {
       data = JSON.parse(raw);
     }
     const action = data?.action;
-    if (!hasWebPush && !hasFcm && !['session', 'signout', 'payment_proof_upload', 'payment_proof_view'].includes(action)) {
+    if (!hasWebPush && !hasFcm && !['session', 'signout', 'payment_proof_upload', 'payment_proof_view', 'payment_proof_delete'].includes(action)) {
       return json({ error: 'Push service is unavailable' }, 503);
     }
     const rawTopics = Array.isArray(data?.topics) ? data.topics : [];
@@ -640,7 +640,7 @@ Deno.serve(async request => {
       const result = await issueSession(data, request);
       return result ? json(result) : json({ error: 'Portal sign-in could not be verified' }, 401);
     }
-    if (action === 'payment_proof_view') {
+    if (action === 'payment_proof_view' || action === 'payment_proof_delete') {
       if (typeof data.token !== 'string' || !tokenPattern.test(data.token) || !proofOrderPattern.test(data.order)) {
         return json({ error: 'Invalid proof request' }, 400);
       }
@@ -649,6 +649,29 @@ Deno.serve(async request => {
       );
       if (!admin?.valid || (admin.scope !== 'super_admin' && !admin.permissions?.includes('uniform'))) {
         return json({ error: 'Uniform order access required' }, 403);
+      }
+      if (action === 'payment_proof_delete') {
+        const [order] = await db<{ ic: string; has_payment_proof?: boolean }[]>(
+          'bb_orders?select=ic,has_payment_proof&' + filter('order_number', data.order) + '&limit=1'
+        );
+        if (!order || !order.ic) return json({ ok: true, deleted: 0 });
+        const basePath = PROOF_BUCKET + '/' + await hash(order.ic) + '/' + data.order;
+        let deleted = 0;
+        let deleteFailed = false;
+        for (const ext of ['.jpg', '.pdf']) {
+          const res = await proofStorage(basePath + ext, 'DELETE');
+          if (res.ok) {
+            deleted++;
+            await res.body?.cancel();
+          } else {
+            const errText = await res.text().catch(() => '');
+            if (res.status !== 404 && !(res.status === 400 && /not_found|not found/i.test(errText))) {
+              deleteFailed = true;
+            }
+          }
+        }
+        if (deleteFailed) return json({ error: 'Payment proof could not be deleted' }, 502);
+        return json({ ok: true, deleted });
       }
       const [order] = await db<{ ic: string }[]>('bb_orders?select=ic&has_payment_proof=eq.true&' + filter('order_number', data.order) + '&limit=1');
       if (!order) return json({ error: 'Payment proof is unavailable' }, 404);

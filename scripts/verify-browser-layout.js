@@ -790,7 +790,7 @@ async function getJson(url) {
         openSettingsModal();
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsModalEl = document.getElementById('settings-modal');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261129a'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261130a'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsModalEl && /Default Starting Tab/i.test(settingsModalEl.textContent || ''))
@@ -803,7 +803,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261129a'
+          remotePortalVersion: '20261130a'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -834,7 +834,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261129a',
+      portalVersion: '20261130a',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -2074,7 +2074,9 @@ async function getJson(url) {
           document.getElementById('uniform-proof-status')?.textContent.startsWith('Screenshot ready');
         const pdfHeader = '%PDF-1.7\\n';
         const pdfTail = '\\n%%EOF\\n';
-        const padding = new Uint8Array(10 * 1024 * 1024 - pdfHeader.length - pdfTail.length);
+        const oversizePdf = new File([pdfHeader, new Uint8Array(2 * 1024 * 1024 + 1024), pdfTail], 'oversize.pdf', { type: 'application/pdf' });
+        const oversizePdfRejected = !(await stageUniformPaymentProof(oversizePdf));
+        const padding = new Uint8Array(2 * 1024 * 1024 - pdfHeader.length - pdfTail.length);
         const pdf = new File([pdfHeader, padding, pdfTail], 'receipt.pdf', { type: 'application/pdf' });
         const pdfEnablesConfirm = proofInput.accept.includes('application/pdf') &&
           await stageUniformPaymentProof(pdf) && !confirm.disabled && status.textContent.startsWith('PDF receipt ready');
@@ -2083,6 +2085,7 @@ async function getJson(url) {
           proofRequired,
           chooseFileOpensPicker,
           proofEnablesConfirm,
+          oversizePdfRejected,
           pdfEnablesConfirm,
           ctaContrast,
           hasOrderNotes: !!document.getElementById('order-notes-container'),
@@ -2113,7 +2116,8 @@ async function getJson(url) {
     assert.strictEqual(uniformGrid.proofRequired, true, 'Missing proof opens a visible dialog when Confirm & Submit is clicked');
     assert.strictEqual(uniformGrid.chooseFileOpensPicker, true, 'Choose file activates the existing proof input');
     assert.strictEqual(uniformGrid.proofEnablesConfirm, true, 'A real PNG screenshot enables submit after browser compression');
-    assert.strictEqual(uniformGrid.pdfEnablesConfirm, true, 'A 10 MiB PDF receipt is accepted by the review step');
+    assert.strictEqual(uniformGrid.oversizePdfRejected, true, 'PDF receipts over 2 MiB are rejected by the review step');
+    assert.strictEqual(uniformGrid.pdfEnablesConfirm, true, 'A 2 MiB PDF receipt is accepted by the review step');
     assert.strictEqual(uniformGrid.hasOrderNotes, false, 'The uniform checkout no longer renders Additional Notes');
     assert.ok(uniformGrid.ctaContrast.every(ratio => ratio >= 4.5), 'Review Order text must meet 4.5:1 contrast in both themes');
     assert.strictEqual(uniformGrid.hasCatTabs, true, 'Category tabs container must exist');

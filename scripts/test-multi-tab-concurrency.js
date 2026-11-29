@@ -486,6 +486,387 @@ const supaApi = require('../js/api/supabase.js');
   assert.deepStrictEqual(requestedImages, [freshUrl], 'A legacy story cover refreshes its signature before making a media request');
   console.log('  ✔ Story cover refreshes an expired signed URL before loading');
 
+  // ── 13. Cascade Deletions, 1,000+/5,000+ Pagination & 2MB/DOCX Limits ───────
+  const utilsMod = require('../js/core/utils.js');
+  const { parseDataAttachmentUri } = require('./migrate-task49-attachments.js');
+
+  function makeDomEl(tag) {
+    const el = {
+      tagName: (tag || 'div').toUpperCase(),
+      id: '',
+      className: '',
+      _innerHTML: '',
+      textContent: '',
+      value: '',
+      style: {},
+      dataset: {},
+      classList: {
+        _set: new Set(),
+        add(c) { this._set.add(c); },
+        remove(c) { this._set.delete(c); },
+        contains(c) { return this._set.has(c); }
+      },
+      _listeners: {},
+      _attrs: {},
+      _queryCache: new Map(),
+      addEventListener(evt, fn) {
+        if (!this._listeners[evt]) this._listeners[evt] = [];
+        this._listeners[evt].push(fn);
+      },
+      async trigger(evt) {
+        const list = this._listeners[evt] || [];
+        for (const fn of list) await fn({ target: this, stopPropagation() {} });
+      },
+      setAttribute(k, v) { this._attrs[k] = String(v); },
+      getAttribute(k) { return Object.hasOwn(this._attrs, k) ? this._attrs[k] : null; },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const res = [];
+        const idM = sel.match(/^#([\w-]+)$/);
+        const attrM = sel.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+        const getCachedBtn = (cacheKey, initAttr, initVal, idVal) => {
+          if (this._queryCache.has(cacheKey)) return this._queryCache.get(cacheKey);
+          const btn = makeDomEl('button');
+          if (idVal) btn.id = idVal;
+          if (initAttr) btn.setAttribute(initAttr, initVal);
+          this._queryCache.set(cacheKey, btn);
+          return btn;
+        };
+        if (idM) {
+          const re = new RegExp(`id="${idM[1]}"`);
+          if (re.test(this._innerHTML)) {
+            res.push(getCachedBtn('id:' + idM[1], null, null, idM[1]));
+          }
+          return res;
+        }
+        if (attrM) {
+          const attrName = attrM[1];
+          const re = new RegExp(`${attrName}="([^"]*)"`, 'g');
+          let match;
+          while ((match = re.exec(this._innerHTML)) !== null) {
+            if (attrM[2] === undefined || match[1] === attrM[2]) {
+              res.push(getCachedBtn(attrName + ':' + match[1], attrName, match[1]));
+            }
+          }
+          return res;
+        }
+        return res;
+      }
+    };
+    Object.defineProperty(el, 'innerHTML', {
+      get() { return this._innerHTML; },
+      set(v) {
+        this._innerHTML = String(v);
+        this._queryCache.clear();
+      }
+    });
+    return el;
+  }
+
+  // 13a. Forms cascade delete + 1,500-row pagination + 50/page table paging
+  const formsSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'modules', 'forms.js'), 'utf8');
+  const formStorageDeletes = [];
+  const formOrderDeletes = [];
+  let savedFormCatalog = null;
+  const mockFormCatalog = [
+    {
+      id: 'form_cascade_1',
+      name: 'Annual Camp Registration',
+      type: 'builtin',
+      status: 'active',
+      active: true,
+      items: [
+        { id: 'img1', type: 'image', url: 'https://fixture.supabase.invalid/storage/v1/object/public/gallery/catalog/forms/unique_banner.jpg' },
+        { id: 'img2', type: 'image', url: 'https://fixture.supabase.invalid/storage/v1/object/public/gallery/catalog/forms/shared_logo.jpg' },
+        { id: 'q1', type: 'short', title: 'Full Name' }
+      ]
+    },
+    {
+      id: 'form_keep_2',
+      name: 'Parent Consent',
+      type: 'builtin',
+      status: 'active',
+      active: true,
+      items: [
+        { id: 'img_shared', type: 'image', url: 'https://fixture.supabase.invalid/storage/v1/object/public/gallery/catalog/forms/shared_logo.jpg' },
+        { id: 'q2', type: 'short', title: 'Emergency Contact' }
+      ]
+    }
+  ];
+  const generated65Responses = Array.from({ length: 65 }, (_, idx) => ({
+    order_number: 'FORM-RESP-' + String(idx + 1).padStart(4, '0'),
+    notes: 'form_cascade_1',
+    member_name: 'Member ' + (idx + 1),
+    created_at: '2026-11-28T00:00:00Z',
+    items: JSON.stringify({
+      form_id: 'form_cascade_1',
+      form_name: 'Annual Camp Registration',
+      answers: {
+        'Full Name': idx === 0
+          ? 'https://fixture.supabase.invalid/storage/v1/object/public/gallery/catalog/forms/resp_slip.jpg'
+          : 'Cadet ' + (idx + 1)
+      }
+    })
+  }));
+  const formDomNodes = {
+    'admin-forms-list': makeDomEl('div'),
+    'gf-tab-container': makeDomEl('div'),
+    'form-responses-filter': Object.assign(makeDomEl('select'), { value: '' }),
+    'admin-form-responses-list': makeDomEl('div')
+  };
+  const formBtnNodes = {};
+  const formsSupa = {
+    get: async queryPath => {
+      if (queryPath.startsWith('bb_config?key=eq.bb_custom_forms')) {
+        return [{ key: 'bb_custom_forms', value: JSON.stringify(savedFormCatalog || mockFormCatalog) }];
+      }
+      if (queryPath.startsWith('bb_orders?') && queryPath.includes('order_number=like.FORM-*')) {
+        if (queryPath.includes('notes.eq.form_big_1500')) {
+          const offM = queryPath.match(/offset=(\d+)/);
+          const off = offM ? Number(offM[1]) : 0;
+          const totalBig = 1500;
+          const sliceLen = Math.max(0, Math.min(1000, totalBig - off));
+          return Array.from({ length: sliceLen }, (_, idx) => ({
+            order_number: 'FORM-BIG-' + (off + idx + 1),
+            notes: 'form_big_1500',
+            member_name: 'Respondent ' + (off + idx + 1),
+            created_at: '2026-11-29T00:00:00Z',
+            items: JSON.stringify({ form_id: 'form_big_1500', form_name: 'Big Survey', answers: { Q1: 'Ans ' + (off + idx + 1) } })
+          }));
+        }
+        return generated65Responses;
+      }
+      return [];
+    },
+    delete: async delPath => { formOrderDeletes.push(delPath); return []; },
+    deleteFile: async (bucket, filePath) => { formStorageDeletes.push({ bucket, path: filePath }); return true; },
+    safeConfigUpdate: async (key, payload) => {
+      if (key === 'bb_custom_forms') savedFormCatalog = payload;
+      return payload;
+    },
+    recordConfigSnapshot: () => {}
+  };
+  const formsDoc = {
+    getElementById(id) {
+      if (formDomNodes[id]) return formDomNodes[id];
+      if (id === 'gf-tbl-prev' || id === 'gf-tbl-next') {
+        if (!formBtnNodes[id]) {
+          formBtnNodes[id] = makeDomEl('button');
+          formBtnNodes[id].id = id;
+        }
+        return formBtnNodes[id];
+      }
+      return null;
+    },
+    querySelector: () => null,
+    querySelectorAll: () => []
+  };
+  const formsRealm = vm.createContext({
+    URL, encodeURIComponent, decodeURIComponent, crypto, Date, Math, JSON, Set, Map, Promise, console, setTimeout,
+    window: { supa: formsSupa, _mockGfResponses: null },
+    document: formsDoc,
+    supa: formsSupa,
+    getSupaClient: () => formsSupa,
+    escapeHtml: utilsMod.escapeHtml,
+    sanitizeText: utilsMod.sanitizeText,
+    sanitizeHtml: utilsMod.sanitizeHtml,
+    safeUrl: utilsMod.safeUrl,
+    showConfirmModal: async () => true,
+    showToast: () => {},
+    renderSkeletonTable: () => ''
+  });
+  vm.runInContext(formsSource, formsRealm);
+  await formsRealm.loadCustomForms(true);
+  const delFormRes = await formsRealm.deleteForm('form_cascade_1');
+  assert.strictEqual(delFormRes, true, 'deleteForm must complete cleanly');
+  assert.strictEqual(savedFormCatalog.length, 1);
+  assert.strictEqual(savedFormCatalog[0].id, 'form_keep_2', 'Remaining form definition must stay intact');
+  assert.strictEqual(formOrderDeletes.filter(p => p.includes('order_number=in.(')).length, 2, '65 responses must delete in 2 chunked batches of <= 40');
+  assert.ok(formOrderDeletes.some(p => p.includes('order_number=like.FORM-*&notes=eq.form_cascade_1')), 'Must sweep remaining responses matching form id');
+  assert.ok(formStorageDeletes.some(d => d.path === 'catalog/forms/unique_banner.jpg'), 'Must delete deleted form banner from Storage');
+  assert.ok(formStorageDeletes.some(d => d.path === 'catalog/forms/resp_slip.jpg'), 'Must delete uploaded file from deleted form response');
+  assert.ok(!formStorageDeletes.some(d => d.path === 'catalog/forms/shared_logo.jpg'), 'Must NOT delete image still referenced by another active form');
+
+  // Verify 1,500-row paginated load & 50-row Table View slicing in renderGfResponsesTab
+  formsRealm.window._gfCurrentForm = null;
+  vm.runInContext('_gfCurrentForm = { id: "form_big_1500", name: "Big Survey", status: "active", active: true, items: [{ id: "q1", type: "short", title: "Q1" }] }; _gfActiveTab = "responses"; _gfResponsesViewMode = "table";', formsRealm);
+  await formsRealm.renderGfResponsesTab();
+  const gfHtml = formDomNodes['gf-tab-container'].innerHTML;
+  const page1RowCount = (gfHtml.match(/<tr/g) || []).length - 1; // minus thead row
+  assert.strictEqual(formsRealm.window._gfResponsesList.length || vm.runInContext('_gfResponsesList.length', formsRealm), 1500, 'Must paginate across multiple 1,000-row batches for 1,500 responses');
+  assert.strictEqual(page1RowCount, 50, 'Table View DOM must render 50 rows on page 1');
+  assert.ok(gfHtml.includes('Page 1 of 30') && gfHtml.includes('gf-tbl-next'), 'Table View must render pagination bar for 1,500 responses');
+  console.log('  ✔ Form cascade delete (responses + Storage images) and 1,500-row / 50-per-page pagination verified');
+
+  // 13b. Uniform Orders 1,120-row pagination + 50/page + pre-delete proof call + 2MB PDF limit
+  const ordersSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'modules', 'orders.js'), 'utf8');
+  const orderOpSequence = [];
+  const ordersListEl = makeDomEl('div');
+  const ordersQueries = [];
+  const ordersSupa = {
+    get: async queryPath => {
+      ordersQueries.push(queryPath);
+      if (queryPath.startsWith('bb_orders?') && queryPath.includes('order_number=not.like.FORM-*')) {
+        const offM = queryPath.match(/offset=(\d+)/);
+        const off = offM ? Number(offM[1]) : 0;
+        const total = 1120;
+        const count = Math.max(0, Math.min(1000, total - off));
+        return Array.from({ length: count }, (_, idx) => {
+          const num = off + idx + 1;
+          const orderNum = num === 1 ? 'BB-2026JanA01' : ('BB-2026JanB' + String(num).padStart(2, '0'));
+          return {
+            order_number: orderNum,
+            member_name: 'Buyer ' + num,
+            ic: 'ic_' + num,
+            rank: 'Corporal',
+            squad: 'Alpha',
+            created_at: '2026-11-29T00:00:00Z',
+            status: 'pending',
+            items: JSON.stringify([{ key: 'shirt', name: 'BB Uniform Shirt', qty: 1, price: 45, size: 'M' }]),
+            notes: '',
+            total_amount: 45,
+            has_payment_proof: num === 1
+          };
+        });
+      }
+      return [];
+    },
+    delete: async delPath => {
+      orderOpSequence.push('delete:' + delPath);
+      return [];
+    }
+  };
+  const ordersDoc = {
+    getElementById(id) {
+      if (id === 'admin-orders-list') return ordersListEl;
+      if (id === 'admin-order-search' || id === 'admin-order-form-filter') return { value: '' };
+      if (id === 'confirm-btn') return { disabled: false };
+      if (id === 'uniform-proof-status') return { textContent: '', dataset: {} };
+      return null;
+    },
+    querySelector: () => null,
+    querySelectorAll: () => []
+  };
+  const ordersWin = {
+    supa: ordersSupa,
+    hasAdminModuleAccess: () => true,
+    authorizeAdminMutation: async () => true,
+    getAdminSessionToken: () => 'b'.repeat(64),
+    PortalWebPush: {
+      viewPaymentProof: async () => ({ url: 'https://fixture.supabase.invalid/signed.jpg', contentType: 'image/jpeg' }),
+      deletePaymentProof: async orderNum => {
+        orderOpSequence.push('deletePaymentProof:' + orderNum);
+        return { ok: true, deleted: 1 };
+      }
+    }
+  };
+  const ordersRealm = vm.createContext({
+    URL, encodeURIComponent, crypto, Date, Math, JSON, Set, Map, Promise, console, Blob, File, Uint8Array,
+    window: ordersWin,
+    document: ordersDoc,
+    supa: ordersSupa,
+    getSupaClient: () => ordersSupa,
+    sessionGet: k => k === 'ic' ? 'buyer1' : 'buyer1@example.org',
+    escapeHtml: utilsMod.escapeHtml,
+    sanitizeHtml: utilsMod.sanitizeHtml,
+    showConfirmModal: async () => true,
+    showToast: () => {},
+    renderSkeletonTable: () => ''
+  });
+  vm.runInContext(ordersSource, ordersRealm);
+  await ordersRealm.renderAdminOrders(true);
+  assert.ok(ordersQueries.some(q => q.includes('order_number=not.like.FORM-*') && q.includes('offset=1000')), 'Uniform orders query must exclude FORM-* and fetch offset=1000');
+  assert.strictEqual(vm.runInContext('_cachedAdminOrdersList.length', ordersRealm), 1120, 'Summary and CSV cache must retain all 1,120 orders');
+  assert.strictEqual(ordersListEl.querySelectorAll('[data-del-sub]').length, 50, 'Table View must render 50 order rows per page');
+  assert.ok(ordersListEl.innerHTML.includes('Page 1 of 23'), 'Orders pagination bar must reflect 1,120 orders across 23 pages');
+
+  const delOrderBtn = ordersListEl.querySelector('[data-del-sub="BB-2026JanA01"]');
+  assert.ok(delOrderBtn, 'First row delete button must exist');
+  await delOrderBtn.trigger('click');
+  await new Promise(setImmediate);
+  assert.deepStrictEqual(
+    orderOpSequence,
+    ['deletePaymentProof:BB-2026JanA01', 'delete:bb_orders?order_number=eq.BB-2026JanA01'],
+    'Payment proof file must be deleted BEFORE bb_orders row so Edge Fn can look up order.ic'
+  );
+
+  // Verify 2MB PDF receipt limit in stageUniformPaymentProof
+  const pdfHeader = new TextEncoder().encode('%PDF-1.4\n');
+  const pdfFooter = new TextEncoder().encode('\n%%EOF');
+  const over2MbPdf = new File([pdfHeader, new Uint8Array(2.5 * 1024 * 1024), pdfFooter], 'over2mb.pdf', { type: 'application/pdf' });
+  const under2MbPdf = new File([pdfHeader, new Uint8Array(1.5 * 1024 * 1024), pdfFooter], 'under2mb.pdf', { type: 'application/pdf' });
+  assert.strictEqual(await ordersRealm.stageUniformPaymentProof(over2MbPdf), false, 'PDF receipts over 2 MB must be rejected');
+  assert.strictEqual(await ordersRealm.stageUniformPaymentProof(under2MbPdf), true, 'Valid PDF receipts under 2 MB must be accepted');
+  console.log('  ✔ Uniform orders 1,120-row pagination, pre-delete receipt cleanup, and 2 MB PDF limit verified');
+
+  // 13c. Announcements cascade infographic Storage deletion (after DB delete succeeds)
+  const annSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'modules', 'announcements.js'), 'utf8');
+  const annOps = [];
+  let annImageMap = { 'ann-1': 'https://fixture.supabase.invalid/storage/v1/object/public/gallery/photo_ann_only.jpg' };
+  const annSupa = {
+    get: async queryPath => {
+      if (queryPath.includes('bb_announcements_images')) {
+        return [{ value: JSON.stringify(annImageMap) }];
+      }
+      return [];
+    },
+    upsert: async (table, row) => {
+      if (row && row.key === 'bb_announcements_images') annImageMap = JSON.parse(row.value);
+      annOps.push('upsert:' + (row && row.key));
+      return [row];
+    },
+    delete: async delPath => { annOps.push('delete:' + delPath); return []; },
+    deleteFile: async (bucket, filePath) => { annOps.push('deleteFile:' + bucket + ':' + filePath); return true; }
+  };
+  const annRealm = vm.createContext({
+    URL, encodeURIComponent, decodeURIComponent, Date, JSON, Set, Promise, console,
+    window: {
+      galleryImages: [],
+      verifyAdminSessionSync: () => true,
+      RBAC: { hasModulePermission: () => true }
+    },
+    supa: annSupa,
+    RBAC: { hasModulePermission: () => true },
+    verifyAdminSessionSync: () => true,
+    showConfirmModal: async () => true,
+    showToast: () => {},
+    renderAnnouncements: () => {},
+    renderAdminAnnList: () => {}
+  });
+  vm.runInContext(annSource, annRealm);
+  annRealm.announcements.push({
+    id: 'ann-1',
+    title: 'Parade Poster',
+    body: '<p>See poster</p>',
+    image_url: 'https://fixture.supabase.invalid/storage/v1/object/public/gallery/photo_ann_only.jpg'
+  });
+  await annRealm.deleteAnnouncement(annRealm.announcements.length - 1);
+  assert.ok(annOps.includes('delete:bb_announcements?id=eq.ann-1'), 'Must delete announcement row');
+  assert.ok(!Object.hasOwn(annImageMap, 'ann-1'), 'Must remove announcement id from bb_announcements_images map');
+  assert.ok(annOps.includes('deleteFile:gallery:photo_ann_only.jpg'), 'Must delete uploaded announcement infographic from gallery bucket');
+  console.log('  ✔ Announcement cascade infographic cleanup verified');
+
+  // 13d. Tasks 1,000+ pagination, docx security allowlist on tasks/, & task 49 base64 parser
+  global.validateFileSecurity = utilsMod.validateFileSecurity;
+  global.fetch = async (uploadUrl, opts) => {
+    if (opts && opts.method === 'DELETE') return { ok: true };
+    return { ok: true, json: async () => ({ Key: uploadUrl }) };
+  };
+  const docxBlob = new File(
+    [new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00])],
+    'Target_Award_Workbook.docx',
+    { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }
+  );
+  await supaApi.supa.uploadFile('gallery', 'tasks/49/workbook.docx', docxBlob);
+  global.fetch = origFetch;
+
+  const parsedDocx = parseDataAttachmentUri(
+    'data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,UEsDBAoAAA==',
+    'Workbook.docx'
+  );
+  assert.ok(parsedDocx && parsedDocx.mime.includes('wordprocessingml') && parsedDocx.buffer.length > 0, 'Task 49 migration helper must parse inline .docx data URIs');
+  console.log('  ✔ Tasks docx Storage policy & migration parser verified');
+
   console.log('\n🎉 ALL MULTI-TAB CONCURRENCY & 60-USER SCALE STRESS TESTS PASSED 100%!\n');
   process.exit(0);
 })();

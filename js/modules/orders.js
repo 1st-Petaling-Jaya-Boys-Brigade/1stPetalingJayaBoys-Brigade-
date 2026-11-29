@@ -75,6 +75,7 @@ var _pendingUniformProof = null;
 var _uniformPaymentProof = null;
 var UNIFORM_PROOF_MAX_BYTES = 256 * 1024;
 var UNIFORM_PROOF_FILE_MAX_BYTES = 10 * 1024 * 1024;
+var UNIFORM_PROOF_PDF_MAX_BYTES = 2 * 1024 * 1024;
 var UNIFORM_PROOF_REQUIRED = 'Upload proof of payment before you can submit your order.';
 var MAX_UNIFORM_QUANTITY = 99;
 var UNIFORM_ORDER_STATUSES = ['pending', 'processing', 'ready', 'completed', 'cancelled'];
@@ -2234,7 +2235,7 @@ function clearUniformPaymentProof() {
 }
 
 async function prepareUniformProofPdf(file) {
-  if (file.size > UNIFORM_PROOF_FILE_MAX_BYTES) throw new Error('Choose a PDF receipt that is 10 MB or smaller.');
+  if (file.size > UNIFORM_PROOF_PDF_MAX_BYTES) throw new Error('Choose a PDF receipt that is 2 MB or smaller.');
   var bytes = await Promise.all([file.slice(0, 5).text(), file.slice(-1024).text()]);
   if (bytes[0] !== '%PDF-' || !/%%EOF\s*$/.test(bytes[1])) throw new Error('Choose a valid PDF receipt from your bank.');
   return file.type === 'application/pdf' ? file : file.slice(0, file.size, 'application/pdf');
@@ -2265,7 +2266,7 @@ async function stageUniformPaymentProof(file) {
   } catch (error) {
     if (_uniformPaymentProof === selection) {
       var message = pdf && error instanceof Error && error.message.startsWith('Choose')
-        ? error.message : 'Choose a readable JPG, PNG, WebP or PDF file up to 10 MB.';
+        ? error.message : 'Choose a readable JPG, PNG, WebP (up to 10 MB) or PDF receipt (up to 2 MB).';
       renderUniformPaymentProof(message, 'error');
     }
     return false;
@@ -2609,7 +2610,7 @@ function renderUniformOrderInline() {
     '</div>' +
     '<div class="uniform-payment-proof">' +
       '<label for="uniform-proof-input">Proof of payment <span>(required)</span></label>' +
-      '<p id="uniform-proof-hint">JPG, PNG, WebP or PDF up to 10 MB.</p>' +
+      '<p id="uniform-proof-hint">JPG, PNG, WebP (up to 10 MB) or PDF receipt (up to 2 MB).</p>' +
       '<input type="file" id="uniform-proof-input" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" aria-describedby="uniform-proof-hint uniform-proof-status" required>' +
       '<div id="uniform-proof-status" role="status"></div>' +
     '</div>' +
@@ -3055,6 +3056,10 @@ var _cachedAdminOrdersTime = 0;
 var ADMIN_ORDERS_CACHE_TTL = 30000;
 var _adminOrdersViewMode = 'table';
 var _adminOrdersMonthFilter = '';
+var _adminOrdersPage = 1;
+var _adminOrdersPageSize = 50;
+var _adminOrdersFilterKey = '';
+var ADMIN_ORDERS_FETCH_PAGE_SIZE = 1000;
 var _cachedAdminOrdersList = [];
 var _ordersSheetsArchiveUrl = '';
 var _ordersReceiptsDriveFolder = '';
@@ -4979,11 +4984,38 @@ function renderOrdersPreparationSummaryHtml(itemCounts, sizeBreakdown, totalItem
   '</div>';
 }
 
+async function fetchPagedAdminOrders(client, selectCols, reqOpts) {
+  var all = [];
+  var offset = 0;
+  var prevSignature = '';
+  while (true) {
+    var page = await client.get(
+      'bb_orders?select=' + selectCols +
+      '&order_number=not.like.FORM-*&order=created_at.desc&limit=' + ADMIN_ORDERS_FETCH_PAGE_SIZE +
+      '&offset=' + offset,
+      reqOpts
+    );
+    if (!Array.isArray(page) || !page.length) break;
+    var sig = page.map(function (r) { return r && (r.order_number || r.id || ''); }).join(',');
+    if (offset > 0 && sig && sig === prevSignature) break;
+    prevSignature = sig;
+    all = all.concat(page);
+    if (page.length < ADMIN_ORDERS_FETCH_PAGE_SIZE) break;
+    offset += ADMIN_ORDERS_FETCH_PAGE_SIZE;
+  }
+  return all;
+}
+
 async function renderAdminOrders(forceRefresh) {
   if (typeof window !== 'undefined' && typeof window.hasAdminModuleAccess === 'function' && !window.hasAdminModuleAccess('uniform')) return;
   if (typeof document === 'undefined') return;
   var search = ((document.getElementById('admin-order-search') || {}).value || '').toLowerCase();
   var statusFilter = ((document.getElementById('admin-order-form-filter') || {}).value || '').toLowerCase();
+  var filterKey = search + '|' + statusFilter + '|' + _adminOrdersMonthFilter;
+  if (filterKey !== _adminOrdersFilterKey) {
+    _adminOrdersFilterKey = filterKey;
+    _adminOrdersPage = 1;
+  }
   var list = document.getElementById('admin-orders-list');
   if (!list) return;
 
@@ -4997,17 +5029,18 @@ async function renderAdminOrders(forceRefresh) {
     if (!forceRefresh && _cachedAdminOrders && (now - _cachedAdminOrdersTime < ADMIN_ORDERS_CACHE_TTL)) {
       orders = _cachedAdminOrders;
     } else {
+      var reqOpts = { cache: !forceRefresh };
       try {
-        orders = await client.get('bb_orders?select=order_number,member_name,ic,rank,squad,created_at,status,items,notes,total_amount,has_payment_proof&order=created_at.desc', { cache: !forceRefresh });
+        orders = await fetchPagedAdminOrders(client, 'order_number,member_name,ic,rank,squad,created_at,status,items,notes,total_amount,has_payment_proof', reqOpts);
       } catch (getErr) {
         var getErrMsg = String(getErr && (getErr.message || getErr.code) || '');
         if (getErrMsg.includes('42703') || getErrMsg.includes('PGRST204') || getErrMsg.includes('total_amount') || getErrMsg.includes('has_payment_proof')) {
           try {
-            orders = await client.get('bb_orders?select=order_number,member_name,ic,rank,squad,created_at,status,items,notes,has_payment_proof&order=created_at.desc', { cache: !forceRefresh });
+            orders = await fetchPagedAdminOrders(client, 'order_number,member_name,ic,rank,squad,created_at,status,items,notes,has_payment_proof', reqOpts);
           } catch (getErr2) {
             var getErrMsg2 = String(getErr2 && (getErr2.message || getErr2.code) || '');
             if (getErrMsg2.includes('42703') || getErrMsg2.includes('PGRST204') || getErrMsg2.includes('has_payment_proof')) {
-              orders = await client.get('bb_orders?select=order_number,member_name,ic,rank,squad,created_at,status,items,notes&order=created_at.desc', { cache: !forceRefresh });
+              orders = await fetchPagedAdminOrders(client, 'order_number,member_name,ic,rank,squad,created_at,status,items,notes', reqOpts);
             } else {
               throw getErr2;
             }
@@ -5141,11 +5174,18 @@ async function renderAdminOrders(forceRefresh) {
     }
 
     var contentHtml = '';
+    var totalOrders = filtered.length;
+    var totalPages = Math.max(1, Math.ceil(totalOrders / _adminOrdersPageSize));
+    if (_adminOrdersPage < 1) _adminOrdersPage = 1;
+    if (_adminOrdersPage > totalPages) _adminOrdersPage = totalPages;
+    var pageStart = (_adminOrdersPage - 1) * _adminOrdersPageSize;
+    var pageEnd = Math.min(pageStart + _adminOrdersPageSize, totalOrders);
+    var pagedOrders = filtered.slice(pageStart, pageEnd);
 
     // ── 1. SPREADSHEET / TABLE VIEW (Default) ─────────────────────────────
     if (_adminOrdersViewMode === 'table') {
       var rowsHtml = '';
-      filtered.forEach(function (o) {
+      pagedOrders.forEach(function (o) {
         var itemsDisplay = '';
         var total = 0;
         try {
@@ -5234,7 +5274,7 @@ async function renderAdminOrders(forceRefresh) {
     } else {
       // ── 2. CARDS VIEW ───────────────────────────────────────────────────
       var cardsHtml = '';
-      filtered.forEach(function (o) {
+      pagedOrders.forEach(function (o) {
         var itemsDisplay = '';
         var total = 0;
         try {
@@ -5327,8 +5367,25 @@ async function renderAdminOrders(forceRefresh) {
       contentHtml = cardsHtml;
     }
 
-    list.innerHTML = toolbarHtml + contentHtml + summaryHtml;
+    var paginationHtml = totalPages > 1
+      ? '<div class="admin-orders-pagination" style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 0;padding:10px 14px;background:var(--bg-card);border:1px solid var(--border-card);border-radius:10px;font-size:12px;flex-wrap:wrap;">' +
+        '<span style="color:var(--text-secondary);">Showing <strong style="color:var(--text-primary);">' + (pageStart + 1) + '–' + pageEnd + '</strong> of <strong style="color:var(--text-primary);">' + totalOrders + '</strong> orders (Page ' + _adminOrdersPage + ' of ' + totalPages + ')</span>' +
+        '<div style="display:flex;gap:8px;align-items:center;">' +
+        '<button type="button" class="portal-btn portal-btn-secondary" data-orders-page="prev"' + (_adminOrdersPage <= 1 ? ' disabled' : '') + ' style="padding:5px 12px;font-size:12px;">← Prev</button>' +
+        '<button type="button" class="portal-btn portal-btn-secondary" data-orders-page="next"' + (_adminOrdersPage >= totalPages ? ' disabled' : '') + ' style="padding:5px 12px;font-size:12px;">Next →</button>' +
+        '</div></div>'
+      : '';
+
+    list.innerHTML = toolbarHtml + contentHtml + paginationHtml + summaryHtml;
     attachToolbarEvents(list);
+    list.querySelectorAll('[data-orders-page]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var dir = btn.getAttribute('data-orders-page');
+        if (dir === 'prev' && _adminOrdersPage > 1) _adminOrdersPage--;
+        else if (dir === 'next' && _adminOrdersPage < totalPages) _adminOrdersPage++;
+        renderAdminOrders();
+      });
+    });
     list.querySelectorAll('[data-uniform-proof]').forEach(function(button) {
       button.addEventListener('click', function() { viewUniformPaymentProof(button); });
     });
@@ -5357,11 +5414,28 @@ async function renderAdminOrders(forceRefresh) {
     list.querySelectorAll('[data-del-sub]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
         var orderNum = btn.getAttribute('data-del-sub');
+        var orderObj = orders.find(function (item) { return item && item.order_number === orderNum; });
         var ok =
           typeof showConfirmModal === 'function'
-            ? await showConfirmModal('Delete order ' + orderNum + '? In Google Sheets, this order will be automatically marked as CANCELLED in Order Tracker, while permanently preserved in Order Archives.', 'Delete Uniform Order', { isDestructive: true, confirmText: 'Delete' })
+            ? await showConfirmModal('Delete order ' + orderNum + ' and its uploaded payment receipt? In Google Sheets, this order will be automatically marked as CANCELLED in Order Tracker, while permanently preserved in Order Archives.', 'Delete Uniform Order', { isDestructive: true, confirmText: 'Delete' })
             : true;
         if (!ok || !await canWriteUniformAdmin()) return;
+
+        if (orderObj && orderObj.has_payment_proof === true && typeof window !== 'undefined' && window.PortalWebPush && typeof window.PortalWebPush.deletePaymentProof === 'function') {
+          var adminToken = typeof window.getAdminSessionToken === 'function' ? window.getAdminSessionToken() : '';
+          if (adminToken) {
+            try {
+              await window.PortalWebPush.deletePaymentProof(orderNum, adminToken);
+            } catch (proofErr) {
+              if (proofErr && (proofErr.status === 403 || proofErr.status >= 500)) {
+                if (typeof showToast === 'function') showToast('Failed to delete payment proof receipt: ' + (proofErr.message || 'Server error'), 'error');
+                return;
+              }
+              console.warn('Payment proof cleanup skipped:', proofErr && proofErr.message ? proofErr.message : proofErr);
+            }
+          }
+          _uniformProofPreviewCache.delete(orderNum);
+        }
 
         client
           .delete(
@@ -5371,7 +5445,7 @@ async function renderAdminOrders(forceRefresh) {
             syncOrderStatusToGoogleSheet(orderNum, 'CANCELLED');
             _cachedAdminOrders = null;
             renderAdminOrders(true);
-            if (typeof showToast === 'function') showToast('Order record deleted.', 'info');
+            if (typeof showToast === 'function') showToast('Order record & receipt deleted.', 'info');
           })
           .catch(function (e) {
             if (typeof showToast === 'function') showToast('Failed: ' + e.message, 'error');

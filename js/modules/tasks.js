@@ -3886,7 +3886,24 @@ async function fetchAllRemoteTasks(andRerender, options) {
   if (!client) return _allLoadedTasks;
   try {
     var reqOpts = (options && options.cache === false) ? { cache: false } : undefined;
-    var tasks = await client.get('bb_tasks?order=created_at.asc', reqOpts);
+    var tasks = [];
+    var pageSize = 1000;
+    var offset = 0;
+    var prevSignature = '';
+    while (true) {
+      var page = await client.get('bb_tasks?order=created_at.asc&limit=' + pageSize + '&offset=' + offset, reqOpts);
+      if (!Array.isArray(page)) {
+        tasks = page;
+        break;
+      }
+      if (!page.length) break;
+      var sig = page.map(function(t) { return t && (t.id || ''); }).join(',');
+      if (offset > 0 && sig && sig === prevSignature) break;
+      prevSignature = sig;
+      tasks = tasks.concat(page);
+      if (page.length < pageSize) break;
+      offset += pageSize;
+    }
     if (Array.isArray(tasks)) {
       tasks = tasks.filter(function(t) { return t && !_deletedTaskIds[String(t.id)]; });
       var protectedId = (typeof window !== 'undefined' && window._deepLinkTaskGuard && window._deepLinkTaskGuard.expiresAt > Date.now())
@@ -6865,6 +6882,34 @@ async function handleTaskAttachmentUpload(event) {
   }
 }
 
+async function cleanupTaskAttachmentStorage(attachmentsList) {
+  var client = getSupaClient();
+  if (!client || typeof client.deleteFile !== 'function' || !Array.isArray(attachmentsList) || !attachmentsList.length) return;
+  var targets = [];
+  var seen = Object.create(null);
+  attachmentsList.forEach(function(att) {
+    if (!att) return;
+    var bucket = att.bucket === 'gallery' || att.bucket === 'resources' ? att.bucket : 'resources';
+    var relPath = typeof att.path === 'string' ? att.path.replace(/^\/+/, '') : '';
+    if (!relPath && typeof att.url === 'string' && !att.url.startsWith('data:')) {
+      var m = att.url.match(/\/storage\/v1\/object\/(?:(?:public|sign|authenticated)\/)?(resources|gallery)\/([^?#\s"'<>]+)/i);
+      if (m) {
+        bucket = m[1];
+        try { relPath = decodeURIComponent(m[2]); } catch (_) { relPath = m[2]; }
+        relPath = relPath.replace(/^\/+/, '');
+      }
+    }
+    if (relPath && !seen[bucket + ':' + relPath]) {
+      seen[bucket + ':' + relPath] = true;
+      targets.push({ bucket: bucket, path: relPath });
+    }
+  });
+  if (!targets.length) return;
+  await Promise.allSettled(targets.map(function(t) {
+    return client.deleteFile(t.bucket, t.path);
+  }));
+}
+
 /**
  * Removes an attachment from the active task brief
  * @param {string} taskId
@@ -6874,9 +6919,13 @@ function removeTaskAttachment(taskId, attachmentId) {
   var tid = taskId || _activeDetailTaskId;
   if (!tid || !findManagedTask(tid)) return;
   var attachments = getTaskAttachments(tid);
+  var removedAtt = attachments.find(function(a) { return a && String(a.id) === String(attachmentId); });
   var filtered = attachments.filter(function(a) { return String(a.id) !== String(attachmentId); });
   saveTaskAttachments(tid, filtered);
   renderTaskAttachments(tid);
+  if (removedAtt) {
+    cleanupTaskAttachmentStorage([removedAtt]).catch(function() {});
+  }
   if (typeof showToast === 'function') {
     showToast('Attachment removed', 'info', 1500);
   }
@@ -8297,6 +8346,7 @@ async function deleteActiveTask() {
   var taskId = _activeDetailTaskId;
   _isDeletingTask = true;
   var taskBackup = _taskMap[taskId] || (_allLoadedTasks && _allLoadedTasks.find(function(t) { return String(t.id) === String(taskId); }));
+  var taskAttsToDelete = getTaskAttachments(taskId);
   var confirmFn = (typeof showConfirmModal === 'function')
     ? showConfirmModal
     : async function() { return false; };
@@ -8350,7 +8400,8 @@ async function deleteActiveTask() {
           client.delete('bb_config?key=eq.bb_task_subtasks_' + encodeURIComponent(taskId)),
           client.delete('bb_config?key=eq.bb_task_attachments_' + encodeURIComponent(taskId)),
           client.delete('bb_config?key=eq.bb_task_links_' + encodeURIComponent(taskId)),
-          client.delete('bb_config?key=eq.bb_task_comments_' + encodeURIComponent(taskId))
+          client.delete('bb_config?key=eq.bb_task_comments_' + encodeURIComponent(taskId)),
+          cleanupTaskAttachmentStorage(taskAttsToDelete)
         ]);
       } catch (_) {}
       if (typeof window !== 'undefined' && window.PortalRealtime && typeof window.PortalRealtime.broadcast === 'function') {
