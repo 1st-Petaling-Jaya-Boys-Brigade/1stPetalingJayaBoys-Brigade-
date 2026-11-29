@@ -378,21 +378,15 @@
 
     if (descEl) {
       if (isNativeStoreFallback) {
-        descEl.textContent =
-          'A newer Android app build is required to continue. Tap below to open the download page.';
-      } else if (isNative) {
-        descEl.textContent =
-          'A newer version of the 1st PJ Boys\' Brigade Portal is required to continue. Tap below to update directly inside the app.';
+        descEl.textContent = 'Download the latest app build to continue.';
       } else {
-        descEl.textContent =
-          'A newer version of the 1st PJ Boys\' Brigade Portal is live. Tap below to update to the latest version and continue.';
+        descEl.textContent = 'Update to the latest version to continue.';
       }
     }
 
     if (instEl) {
       if (isNative) {
-        instEl.textContent =
-          'v' + (state.installedVersionName || '1.0') + ' (#' + (Number(state.installedVersionCode) || 1) + ')';
+        instEl.textContent = 'v' + (state.installedVersionName || '1.0');
       } else {
         instEl.textContent = state.currentPortalVersion || 'Current';
       }
@@ -400,14 +394,7 @@
 
     if (latestEl) {
       if (isNative) {
-        var sizeStr = formatBytes(state.bundleSizeBytes || state.sizeBytes);
-        latestEl.textContent =
-          'v' +
-          (state.remoteVersionName || '1.0') +
-          ' (#' +
-          (Number(state.remoteVersionCode) || 1) +
-          ')' +
-          (sizeStr ? ' · ' + sizeStr : '');
+        latestEl.textContent = 'v' + (state.remoteVersionName || '1.0');
       } else {
         latestEl.textContent = state.remotePortalVersion || 'Latest';
       }

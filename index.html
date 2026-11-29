@@ -25,17 +25,17 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta http-equiv="X-Frame-Options" content="DENY">
-<script src="js/core/theme.js?v=20261128e"></script>
+<script src="js/core/theme.js?v=20261128f"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin="anonymous" referrerpolicy="no-referrer">
 <!-- Modular Stylesheets -->
-<link rel="stylesheet" href="css/variables.css?v=20261128e">
-<link rel="stylesheet" href="css/base.css?v=20261128e">
-<link rel="stylesheet" href="css/nav.css?v=20261128e">
-<link rel="stylesheet" href="css/components.css?v=20261128e">
-<link rel="stylesheet" href="css/admin.css?v=20261128e">
+<link rel="stylesheet" href="css/variables.css?v=20261128f">
+<link rel="stylesheet" href="css/base.css?v=20261128f">
+<link rel="stylesheet" href="css/nav.css?v=20261128f">
+<link rel="stylesheet" href="css/components.css?v=20261128f">
+<link rel="stylesheet" href="css/admin.css?v=20261128f">
 <style>
 /* ── Guaranteed Critical Pre-Auth Shield (Prevents Any Flash of Home/Header/Sidebar Before Login) ── */
 :root.auth-screen-active #site-header,
@@ -316,10 +316,10 @@
         </button>
       </div>
     </div>
-    <div class="notif-search-wrap">
+    <search class="notif-search-wrap">
       <svg class="ui-icon-xs notif-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-      <input type="search" class="notif-search-input" data-notif-search placeholder="Search" aria-label="Search notifications" oninput="handleNotifSearchInput(this.value)" />
-    </div>
+      <input type="search" class="notif-search-input" data-notif-search placeholder="Search" aria-label="Search notifications" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" oninput="handleNotifSearchInput(this.value)" />
+    </search>
     <div class="notif-filter-tabs">
       <button class="notif-tab active" id="notif-tab-all" onclick="filterNotifications('all', this)" type="button">All</button>
       <button class="notif-tab" id="notif-tab-parade" onclick="filterNotifications('parade', this)" type="button">Parade</button>
@@ -3298,31 +3298,31 @@
   </section>
 </dialog>
 
-<script src="js/config.js?v=20261128e"></script>
+<script src="js/config.js?v=20261128f"></script>
 <script src="assets/vendor/qrcode-generator.js?v=2.0.4" defer></script>
-<script src="js/core/install.js?v=20261128e" defer></script>
-<script src="js/api/supabase.js?v=20261128e"></script>
-<script src="js/api/web-push.js?v=20261128e"></script>
-<script src="js/api/fcm.js?v=20261128e"></script>
-<script src="js/core/session.js?v=20261128e"></script>
-<script src="js/core/rbac.js?v=20261128e"></script>
-<script src="js/core/utils.js?v=20261128e"></script>
-<script src="js/core/ui.js?v=20261128e"></script>
-<script src="js/core/loading.js?v=20261128e"></script>
-<script src="js/modules/member.js?v=20261128e"></script>
-<script src="js/api/sheets.js?v=20261128e"></script>
-<script src="js/modules/attendance.js?v=20261128e"></script>
-<script src="js/modules/announcements.js?v=20261128e"></script>
-<script src="js/modules/gallery.js?v=20261128e"></script>
-<script src="js/modules/resources.js?v=20261128e"></script>
-<script src="js/modules/calendar.js?v=20261128e"></script>
-<script src="js/modules/orders.js?v=20261128e"></script>
-<script src="js/modules/forms.js?v=20261128e"></script>
-<script src="js/modules/badges.js?v=20261128e"></script>
-<script src="js/modules/tasks.js?v=20261128e"></script>
-<script src="js/modules/admin.js?v=20261128e"></script>
-<script src="js/modules/forum.js?v=20261128e"></script>
-<script src="js/modules/arcade.js?v=20261128e"></script>
+<script src="js/core/install.js?v=20261128f" defer></script>
+<script src="js/api/supabase.js?v=20261128f"></script>
+<script src="js/api/web-push.js?v=20261128f"></script>
+<script src="js/api/fcm.js?v=20261128f"></script>
+<script src="js/core/session.js?v=20261128f"></script>
+<script src="js/core/rbac.js?v=20261128f"></script>
+<script src="js/core/utils.js?v=20261128f"></script>
+<script src="js/core/ui.js?v=20261128f"></script>
+<script src="js/core/loading.js?v=20261128f"></script>
+<script src="js/modules/member.js?v=20261128f"></script>
+<script src="js/api/sheets.js?v=20261128f"></script>
+<script src="js/modules/attendance.js?v=20261128f"></script>
+<script src="js/modules/announcements.js?v=20261128f"></script>
+<script src="js/modules/gallery.js?v=20261128f"></script>
+<script src="js/modules/resources.js?v=20261128f"></script>
+<script src="js/modules/calendar.js?v=20261128f"></script>
+<script src="js/modules/orders.js?v=20261128f"></script>
+<script src="js/modules/forms.js?v=20261128f"></script>
+<script src="js/modules/badges.js?v=20261128f"></script>
+<script src="js/modules/tasks.js?v=20261128f"></script>
+<script src="js/modules/admin.js?v=20261128f"></script>
+<script src="js/modules/forum.js?v=20261128f"></script>
+<script src="js/modules/arcade.js?v=20261128f"></script>
 
 <script>
 
@@ -3812,8 +3812,10 @@ function closeSidebar() {
     ov.classList.remove('open');
     if (document.body.classList.contains('mobile-menu-open')) {
       document.body.classList.remove('mobile-menu-open');
-      document.getElementById('site-header').inert = false;
-      document.getElementById('app-main').inert = false;
+      if (!document.body.classList.contains('mobile-inbox-open') && !document.body.classList.contains('mobile-helper-open')) {
+        document.getElementById('site-header').inert = false;
+        document.getElementById('app-main').inert = false;
+      }
       var profile = document.getElementById('sidebar-user-card');
       if (profile) panel?.querySelector('.sidebar-footer')?.prepend(profile);
     }
@@ -6011,10 +6013,11 @@ function syncNotificationPanelLayoutState() {
   }
 
   var menuOpen = document.body?.classList?.contains('mobile-menu-open');
+  var helperModalOpen = document.body?.classList?.contains('mobile-helper-open');
   if (isOpen && !isDesktop) {
     if (headerEl) headerEl.inert = true;
     if (mainEl) mainEl.inert = true;
-  } else if (!menuOpen) {
+  } else if (!menuOpen && !helperModalOpen) {
     if (headerEl) headerEl.inert = false;
     if (mainEl) mainEl.inert = false;
   }

@@ -790,7 +790,7 @@ async function getJson(url) {
         openSettingsModal();
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsModalEl = document.getElementById('settings-modal');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261128e'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261128f'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsModalEl && /Default Starting Tab/i.test(settingsModalEl.textContent || ''))
@@ -803,7 +803,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261128e'
+          remotePortalVersion: '20261128f'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -834,7 +834,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261128e',
+      portalVersion: '20261128f',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -6575,6 +6575,184 @@ async function getJson(url) {
       assert.strictEqual(mInbox.closedOk, true, 'Closing mobile notification inbox must clear inert state and restore display none at ' + mWidth + 'px: ' + JSON.stringify(mInbox.closedDiag));
     }
     console.log('  ✔ Responsive Notification Inbox verified (1280px docked sidebar + 360px/390px fullscreen above bottom nav)');
+
+    // Verify simplified Native Update modal copy/layout, seamless Inbox search UI (light+dark), and mobile fullscreen Ask Stedfast (with desktop sidebar unchanged)
+    for (const [mWidth, mHeight] of [[360, 800], [390, 844]]) {
+      await sendCmd('Emulation.setDeviceMetricsOverride', {
+        width: mWidth,
+        height: mHeight,
+        deviceScaleFactor: 2,
+        mobile: true
+      });
+      await new Promise(r => setTimeout(r, 220));
+      const uiPolishMobile = await sendCmd('Runtime.evaluate', {
+        expression: `(async () => {
+          const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          document.documentElement.style.setProperty('--safe-area-left', '0px');
+          document.documentElement.style.setProperty('--safe-area-right', '0px');
+          document.documentElement.style.setProperty('--safe-area-top', '0px');
+          document.documentElement.style.setProperty('--safe-area-bottom', '0px');
+          const origTheme = document.documentElement.getAttribute('data-theme');
+
+          // 1. Native App Update dialog clean single-line versions & hidden progress bar
+          const updDlg = showPortalUpdateModal({
+            mode: 'native',
+            available: true,
+            mandatory: true,
+            installedVersionCode: 1107,
+            installedVersionName: '1.0.107',
+            remoteVersionCode: 1108,
+            remoteVersionName: '1.0.108',
+            bundleSizeBytes: 6800000
+          });
+          await frame();
+          const updDesc = updDlg ? updDlg.querySelector('[data-update-desc]')?.textContent : '';
+          const updInst = updDlg ? updDlg.querySelector('[data-update-installed]')?.textContent : '';
+          const updLatest = updDlg ? updDlg.querySelector('[data-update-latest]')?.textContent : '';
+          const updProg = updDlg ? updDlg.querySelector('[data-update-progress-wrap]') : null;
+          const updProgHidden = Boolean(updProg && updProg.hidden && getComputedStyle(updProg).display === 'none');
+          closePortalUpdateModal();
+          await frame();
+
+          // 2. Notification Inbox search bar seamless styling in Light & Dark themes
+          const searchOk = {};
+          const bnavInbox = document.querySelector('[data-bnav-inbox]');
+          if (bnavInbox) bnavInbox.click();
+          await frame();
+          for (const th of ['light', 'dark']) {
+            if (typeof themeApply === 'function') themeApply(th, false);
+            await frame();
+            const wrap = document.querySelector('.notif-search-wrap');
+            const inp = wrap ? wrap.querySelector('.notif-search-input') : null;
+            if (!wrap || !inp) {
+              searchOk[th] = false;
+              continue;
+            }
+            const wRect = wrap.getBoundingClientRect();
+            const iRect = inp.getBoundingClientRect();
+            const csInp = getComputedStyle(inp);
+            searchOk[th] =
+              wRect.height >= 44 &&
+              iRect.top >= wRect.top - 0.5 &&
+              iRect.bottom <= wRect.bottom + 0.5 &&
+              iRect.right <= wRect.right + 0.5 &&
+              csInp.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+              csInp.borderTopWidth === '0px';
+          }
+          if (typeof closeNotificationDropdown === 'function') closeNotificationDropdown();
+          await frame();
+
+          // 3. Mobile Ask Stedfast fullscreen & background inert lock
+          if (typeof themeApply === 'function') themeApply(origTheme || 'light', false);
+          const drawer = document.getElementById('helper-agent-drawer');
+          const header = document.getElementById('site-header');
+          const main = document.getElementById('app-main');
+          const bnav = document.getElementById('bottom-nav');
+          if (drawer && drawer.classList.contains('open')) toggleHelperAgent();
+          toggleHelperAgent();
+          await frame();
+          const dRect = drawer ? drawer.getBoundingClientRect() : null;
+          const dCs = drawer ? getComputedStyle(drawer) : null;
+          const stedfastFullscreenOk = Boolean(
+            drawer &&
+            drawer.classList.contains('open') &&
+            document.body.classList.contains('mobile-helper-open') &&
+            !document.body.classList.contains('helper-sidebar-open') &&
+            drawer.getAttribute('role') === 'dialog' &&
+            drawer.getAttribute('aria-modal') === 'true' &&
+            header?.inert === true &&
+            main?.inert === true &&
+            bnav?.inert === true &&
+            dRect &&
+            Math.abs(dRect.top) <= 1.5 &&
+            Math.abs(dRect.left) <= 1.5 &&
+            Math.abs(dRect.right - window.innerWidth) <= 1.5 &&
+            Math.abs(dRect.bottom - window.innerHeight) <= 1.5 &&
+            dCs && dCs.borderRadius === '0px' &&
+            document.documentElement.scrollWidth <= window.innerWidth + 1
+          );
+          drawer?.querySelector('button[title="Close chat"]')?.click();
+          await frame();
+          const stedfastClosedOk = Boolean(
+            drawer &&
+            !drawer.classList.contains('open') &&
+            !document.body.classList.contains('mobile-helper-open') &&
+            header?.inert === false &&
+            main?.inert === false &&
+            bnav?.inert === false
+          );
+
+          return {
+            updDesc,
+            updInst,
+            updLatest,
+            updProgHidden,
+            searchOk,
+            stedfastFullscreenOk,
+            stedfastClosedOk
+          };
+        })()`,
+        awaitPromise: true,
+        returnByValue: true
+      });
+      const upMob = (uiPolishMobile.result && uiPolishMobile.result.value) || {};
+      assert.strictEqual(upMob.updDesc, 'Update to the latest version to continue.', 'Native update modal description must be simple at ' + mWidth + 'px');
+      assert.strictEqual(upMob.updInst, 'v1.0.107', 'Native update modal must show clean single-line installed version at ' + mWidth + 'px');
+      assert.strictEqual(upMob.updLatest, 'v1.0.108', 'Native update modal must show clean single-line latest version at ' + mWidth + 'px');
+      assert.strictEqual(upMob.updProgHidden, true, 'Update progress wrapper must stay display:none when hidden at ' + mWidth + 'px');
+      assert.deepStrictEqual(upMob.searchOk, { light: true, dark: true }, 'Inbox search input must sit seamlessly inside wrap without inner white box in light & dark modes at ' + mWidth + 'px');
+      assert.strictEqual(upMob.stedfastFullscreenOk, true, 'Mobile Ask Stedfast must open full-screen with background inert at ' + mWidth + 'px');
+      assert.strictEqual(upMob.stedfastClosedOk, true, 'Closing mobile Ask Stedfast must clear inert state cleanly at ' + mWidth + 'px');
+    }
+
+    // Confirm Desktop Ask Stedfast remains unchanged docked right sidebar at 1280x900
+    await sendCmd('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false
+    });
+    await new Promise(r => setTimeout(r, 220));
+    const desktopStedfastUnchanged = await sendCmd('Runtime.evaluate', {
+      expression: `(async () => {
+        const settle = () => new Promise(r => setTimeout(r, 280));
+        const drawer = document.getElementById('helper-agent-drawer');
+        const header = document.getElementById('site-header');
+        if (drawer && drawer.classList.contains('open')) toggleHelperAgent();
+        toggleHelperAgent();
+        await settle();
+        const rect = drawer ? drawer.getBoundingClientRect() : null;
+        const hRect = header ? header.getBoundingClientRect() : null;
+        const viewportRight = document.documentElement.clientWidth || window.innerWidth;
+        const ok = Boolean(
+          drawer &&
+          drawer.classList.contains('open') &&
+          document.body.classList.contains('helper-sidebar-open') &&
+          !document.body.classList.contains('mobile-helper-open') &&
+          drawer.getAttribute('role') === 'complementary' &&
+          rect && hRect &&
+          Math.abs(rect.top - hRect.bottom) <= 1.5 &&
+          Math.abs(rect.right - viewportRight) <= 1.5 &&
+          rect.width >= 335 && rect.width <= 425
+        );
+        const diag = {
+          open: drawer?.classList.contains('open'),
+          helperSidebarOpen: document.body.classList.contains('helper-sidebar-open'),
+          mobileHelperOpen: document.body.classList.contains('mobile-helper-open'),
+          role: drawer?.getAttribute('role'),
+          rect: rect ? { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left, width: rect.width } : null,
+          headerBottom: hRect ? hRect.bottom : null,
+          viewportRight
+        };
+        if (drawer && drawer.classList.contains('open')) toggleHelperAgent();
+        await settle();
+        return { ok, diag };
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    assert.strictEqual(desktopStedfastUnchanged.result?.value?.ok, true, 'Desktop Ask Stedfast must remain a docked right sidebar on PC: ' + JSON.stringify(desktopStedfastUnchanged.result?.value?.diag));
+    console.log('  ✔ Simplified Update Modal, seamless Inbox search bar (light+dark), fullscreen mobile Stedfast & unchanged PC sidebar verified');
 
     await sendCmd('Emulation.clearDeviceMetricsOverride');
 
