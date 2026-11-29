@@ -4925,6 +4925,23 @@ function syncHelperDrawerAccessibility() {
   }
   if (document.body && document.body.classList) {
     document.body.classList.toggle('helper-sidebar-open', Boolean(isOpen && isDesktopSidebar));
+    document.body.classList.toggle('mobile-helper-open', Boolean(isOpen && !isDesktopSidebar));
+  }
+  var headerEl = document.getElementById('site-header');
+  var mainEl = document.getElementById('app-main');
+  var bottomNavEl = document.getElementById('bottom-nav');
+  var menuOpen = Boolean(document.body && document.body.classList && document.body.classList.contains('mobile-menu-open'));
+  var inboxOpen = Boolean(document.body && document.body.classList && document.body.classList.contains('mobile-inbox-open'));
+  if (!isDesktopSidebar && isOpen) {
+    if (headerEl) headerEl.inert = true;
+    if (mainEl) mainEl.inert = true;
+    if (bottomNavEl) bottomNavEl.inert = true;
+  } else {
+    if (bottomNavEl) bottomNavEl.inert = false;
+    if (!menuOpen && !inboxOpen) {
+      if (headerEl) headerEl.inert = false;
+      if (mainEl) mainEl.inert = false;
+    }
   }
 }
 
@@ -4955,6 +4972,7 @@ function ensureHelperAgentDOM() {
   var chatBox = document.createElement('aside');
   chatBox.id = 'helper-agent-drawer';
   chatBox.className = 'helper-agent-drawer';
+  chatBox.tabIndex = -1;
   chatBox.style.display = 'none';
   chatBox.setAttribute('role', isDesktopHelperSidebarViewport() ? 'complementary' : 'dialog');
   chatBox.setAttribute('aria-label', isDesktopHelperSidebarViewport() ? 'Ask Stedfast AI sidebar' : 'Stedfast Helper Chat');
@@ -4971,7 +4989,7 @@ function ensureHelperAgentDOM() {
       '<div class="helper-drawer-actions">' +
         '<button type="button" class="helper-icon-btn" id="btn-helper-settings" onclick="toggleHelperSettingsPanel()" title="Configure Google Gemini" aria-label="Configure Google Gemini">' + FORUM_ICONS.gear + '</button>' +
         '<button type="button" class="helper-icon-btn" onclick="clearHelperChat()" title="New conversation" aria-label="New conversation">' + FORUM_ICONS.plus + '</button>' +
-        '<button type="button" class="helper-icon-btn" onclick="toggleHelperAgent()" title="Close chat" aria-label="Close Ask Stedfast">&times;</button>' +
+        '<button type="button" class="helper-icon-btn" data-no-debounce onclick="toggleHelperAgent()" title="Close chat" aria-label="Close Ask Stedfast">&times;</button>' +
       '</div>' +
     '</div>' +
     '<div id="helper-settings-panel" class="helper-settings-panel" style="display:none;">' +
@@ -5195,11 +5213,16 @@ function toggleHelperAgent() {
   var drawer = document.getElementById('helper-agent-drawer');
   if (!drawer) return;
   var trigger = document.getElementById('helper-agent-trigger');
+  var isDesktop = isDesktopHelperSidebarViewport();
   _isHelperAgentOpen = !drawer.classList.contains('open');
 
   if (_isHelperAgentOpen) {
-    if (typeof window !== 'undefined' && (window.innerWidth || 1280) < 1360 && typeof window.closeNotificationDropdown === 'function') {
+    drawer._opener = typeof document !== 'undefined' ? document.activeElement : null;
+    if (typeof window !== 'undefined' && (!isDesktop || (window.innerWidth || 1280) < 1360) && typeof window.closeNotificationDropdown === 'function') {
       window.closeNotificationDropdown();
+    }
+    if (!isDesktop && typeof window !== 'undefined' && typeof window.closeSidebar === 'function') {
+      window.closeSidebar();
     }
     updateHelperGeminiStatus();
     syncRemoteGeminiApiKey().then(function() {
@@ -5213,12 +5236,19 @@ function toggleHelperAgent() {
       trigger.setAttribute('aria-expanded', 'true');
     }
     renderHelperMessages();
-    if (typeof window !== 'undefined' && !window.matchMedia?.('(max-width: 1023px), (pointer: coarse)').matches) {
+    if (isDesktop && typeof window !== 'undefined' && !window.matchMedia?.('(max-width: 1023px), (pointer: coarse)').matches) {
       setTimeout(function() {
         if (_isHelperAgentOpen) document.getElementById('helper-agent-input')?.focus();
       }, 100);
+    } else if (!isDesktop && typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(function() {
+        if (drawer.classList.contains('open') && !drawer.contains(document.activeElement)) {
+          try { drawer.focus({ preventScroll: true }); } catch (_) {}
+        }
+      });
     }
   } else {
+    var shouldRestoreFocus = typeof document !== 'undefined' && drawer.contains(document.activeElement);
     drawer.style.display = 'none';
     drawer.classList.remove('open');
     syncHelperDrawerAccessibility();
@@ -5226,6 +5256,15 @@ function toggleHelperAgent() {
       trigger.classList.remove('active');
       trigger.setAttribute('aria-expanded', 'false');
     }
+    if (shouldRestoreFocus) {
+      var openerTarget = (drawer._opener && drawer._opener.isConnected && !drawer._opener.closest?.('[inert]') && getComputedStyle(drawer._opener).display !== 'none')
+        ? drawer._opener
+        : (isDesktop ? trigger : document.getElementById('bnav-more'));
+      if (openerTarget && typeof openerTarget.focus === 'function') {
+        try { openerTarget.focus({ preventScroll: true }); } catch (_) {}
+      }
+    }
+    drawer._opener = null;
   }
 }
 

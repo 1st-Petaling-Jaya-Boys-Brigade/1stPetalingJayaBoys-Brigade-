@@ -396,7 +396,7 @@ textarea,
 
 button:focus-visible,
 a:focus-visible,
-input:not(.nav-search-input):focus-visible,
+input:not(.nav-search-input):not(.notif-search-input):focus-visible,
 select:focus-visible,
 textarea:focus-visible {
   outline: 2px solid var(--accent) !important;
