@@ -25,17 +25,17 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta http-equiv="X-Frame-Options" content="DENY">
-<script src="js/core/theme.js?v=20261128f"></script>
+<script src="js/core/theme.js?v=20261129a"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin="anonymous" referrerpolicy="no-referrer">
 <!-- Modular Stylesheets -->
-<link rel="stylesheet" href="css/variables.css?v=20261128f">
-<link rel="stylesheet" href="css/base.css?v=20261128f">
-<link rel="stylesheet" href="css/nav.css?v=20261128f">
-<link rel="stylesheet" href="css/components.css?v=20261128f">
-<link rel="stylesheet" href="css/admin.css?v=20261128f">
+<link rel="stylesheet" href="css/variables.css?v=20261129a">
+<link rel="stylesheet" href="css/base.css?v=20261129a">
+<link rel="stylesheet" href="css/nav.css?v=20261129a">
+<link rel="stylesheet" href="css/components.css?v=20261129a">
+<link rel="stylesheet" href="css/admin.css?v=20261129a">
 <style>
 /* ── Guaranteed Critical Pre-Auth Shield (Prevents Any Flash of Home/Header/Sidebar Before Login) ── */
 :root.auth-screen-active #site-header,
@@ -2435,13 +2435,11 @@
         <div id="subpanel-orders" style="display:none;">
           <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
             <input class="form-input" id="admin-order-search" type="text" placeholder="Search by order no or member name..." oninput="renderAdminOrders()" style="flex:2;min-width:180px;"/>
-            <select class="form-select" id="admin-order-form-filter" onchange="renderAdminOrders()" style="flex:1;min-width:140px;">
+            <select class="form-select" id="admin-order-form-filter" aria-label="Filter uniform orders by status" onchange="renderAdminOrders()" style="flex:1;min-width:140px;">
               <option value="">All Statuses</option>
               <option value="pending">Pending</option>
-              <option value="paid">Paid</option>
               <option value="processing">Processing</option>
               <option value="ready">Ready</option>
-              <option value="collected">Collected</option>
               <option value="completed">Completed</option>
               <option value="cancelled">Cancelled</option>
             </select>
@@ -3298,31 +3296,31 @@
   </section>
 </dialog>
 
-<script src="js/config.js?v=20261128f"></script>
+<script src="js/config.js?v=20261129a"></script>
 <script src="assets/vendor/qrcode-generator.js?v=2.0.4" defer></script>
-<script src="js/core/install.js?v=20261128f" defer></script>
-<script src="js/api/supabase.js?v=20261128f"></script>
-<script src="js/api/web-push.js?v=20261128f"></script>
-<script src="js/api/fcm.js?v=20261128f"></script>
-<script src="js/core/session.js?v=20261128f"></script>
-<script src="js/core/rbac.js?v=20261128f"></script>
-<script src="js/core/utils.js?v=20261128f"></script>
-<script src="js/core/ui.js?v=20261128f"></script>
-<script src="js/core/loading.js?v=20261128f"></script>
-<script src="js/modules/member.js?v=20261128f"></script>
-<script src="js/api/sheets.js?v=20261128f"></script>
-<script src="js/modules/attendance.js?v=20261128f"></script>
-<script src="js/modules/announcements.js?v=20261128f"></script>
-<script src="js/modules/gallery.js?v=20261128f"></script>
-<script src="js/modules/resources.js?v=20261128f"></script>
-<script src="js/modules/calendar.js?v=20261128f"></script>
-<script src="js/modules/orders.js?v=20261128f"></script>
-<script src="js/modules/forms.js?v=20261128f"></script>
-<script src="js/modules/badges.js?v=20261128f"></script>
-<script src="js/modules/tasks.js?v=20261128f"></script>
-<script src="js/modules/admin.js?v=20261128f"></script>
-<script src="js/modules/forum.js?v=20261128f"></script>
-<script src="js/modules/arcade.js?v=20261128f"></script>
+<script src="js/core/install.js?v=20261129a" defer></script>
+<script src="js/api/supabase.js?v=20261129a"></script>
+<script src="js/api/web-push.js?v=20261129a"></script>
+<script src="js/api/fcm.js?v=20261129a"></script>
+<script src="js/core/session.js?v=20261129a"></script>
+<script src="js/core/rbac.js?v=20261129a"></script>
+<script src="js/core/utils.js?v=20261129a"></script>
+<script src="js/core/ui.js?v=20261129a"></script>
+<script src="js/core/loading.js?v=20261129a"></script>
+<script src="js/modules/member.js?v=20261129a"></script>
+<script src="js/api/sheets.js?v=20261129a"></script>
+<script src="js/modules/attendance.js?v=20261129a"></script>
+<script src="js/modules/announcements.js?v=20261129a"></script>
+<script src="js/modules/gallery.js?v=20261129a"></script>
+<script src="js/modules/resources.js?v=20261129a"></script>
+<script src="js/modules/calendar.js?v=20261129a"></script>
+<script src="js/modules/orders.js?v=20261129a"></script>
+<script src="js/modules/forms.js?v=20261129a"></script>
+<script src="js/modules/badges.js?v=20261129a"></script>
+<script src="js/modules/tasks.js?v=20261129a"></script>
+<script src="js/modules/admin.js?v=20261129a"></script>
+<script src="js/modules/forum.js?v=20261129a"></script>
+<script src="js/modules/arcade.js?v=20261129a"></script>
 
 <script>
 

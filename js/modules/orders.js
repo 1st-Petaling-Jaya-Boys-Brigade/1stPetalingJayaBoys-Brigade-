@@ -77,14 +77,15 @@ var UNIFORM_PROOF_MAX_BYTES = 256 * 1024;
 var UNIFORM_PROOF_FILE_MAX_BYTES = 10 * 1024 * 1024;
 var UNIFORM_PROOF_REQUIRED = 'Upload proof of payment before you can submit your order.';
 var MAX_UNIFORM_QUANTITY = 99;
+var UNIFORM_ORDER_STATUSES = ['pending', 'processing', 'ready', 'completed', 'cancelled'];
 var UNIFORM_ORDER_TRANSITIONS = {
-  pending: ['paid', 'processing', 'cancelled'],
-  paid: ['processing', 'ready'],
-  processing: ['ready'],
-  ready: ['collected', 'completed'],
-  completed: [],
-  collected: [],
-  cancelled: []
+  pending: ['processing', 'ready', 'completed', 'cancelled'],
+  processing: ['pending', 'ready', 'completed', 'cancelled'],
+  ready: ['pending', 'processing', 'completed', 'cancelled'],
+  completed: ['pending', 'processing', 'ready', 'cancelled'],
+  cancelled: ['pending', 'processing', 'ready', 'completed'],
+  paid: ['pending', 'processing', 'ready', 'completed', 'cancelled'],
+  collected: ['pending', 'processing', 'ready', 'completed', 'cancelled']
 };
 var _tngScreenshotFile = null;
 var _stagedProductImgFile = null;
@@ -3062,7 +3063,7 @@ var _uniformSyncHealthCache = null;
 var _uniformSyncHealthCheckedAt = 0;
 var _lastOrdersSyncError = '';
 var UNIFORM_SYNC_HEALTH_TTL_MS = 45000;
-var UNIFORM_ORDERS_SCRIPT_VERSION = 2;
+var UNIFORM_ORDERS_SCRIPT_VERSION = 3;
 
 function parseUniformOrderItems(value) {
   return (typeof value === 'string' ? JSON.parse(value || '{}') : value) || {};
@@ -3110,7 +3111,14 @@ function isUniformOrder(order) {
 }
 
 function getUniformStatusOptions(status) {
-  return Object.hasOwn(UNIFORM_ORDER_TRANSITIONS, status) ? [status].concat(UNIFORM_ORDER_TRANSITIONS[status]) : [];
+  var normalized = typeof status === 'string' ? status.trim().toLowerCase() : 'pending';
+  if (!normalized || UNIFORM_ORDER_STATUSES.includes(normalized)) {
+    return UNIFORM_ORDER_STATUSES.slice();
+  }
+  if (Object.hasOwn(UNIFORM_ORDER_TRANSITIONS, normalized)) {
+    return [normalized].concat(UNIFORM_ORDER_STATUSES);
+  }
+  return UNIFORM_ORDER_STATUSES.slice();
 }
 
 /**
@@ -3437,7 +3445,7 @@ async function checkUniformOrdersSyncHealth(forceRefresh, overrides) {
         result.outdatedScript = true;
         result.severity = 'warn';
         result.driveOk = false;
-        result.driveError = 'Your deployed Google Apps Script is outdated (missing private Drive receipt upload). Paste the latest script, deploy a New deployment, and authorize Google Drive.';
+        result.driveError = 'Your deployed Google Apps Script is outdated (missing v3 status dropdown sync or private Drive receipt upload). Paste the latest script, deploy a New deployment, and run authorizeDriveAndSheets.';
       } else if (!hasDriveInput) {
         result.driveOk = false;
         result.driveError = 'Private Google Drive folder link is not configured.';
@@ -3574,31 +3582,77 @@ function buildUniformOrdersAppsScriptCode(folderUrlOrId) {
   var defaultFolderId = extractGoogleDriveFolderId(folderUrlOrId || '');
   return [
     '/**',
-    ' * 1st Petaling Jaya Boys\' Brigade - Uniform Orders Google Sheets Sync & Private Drive Receipts (v2)',
+    ' * 1st Petaling Jaya Boys\' Brigade - Uniform Orders Google Sheets Sync & Private Drive Receipts (v3)',
     ' *',
     ' * Manages two sheets automatically and saves all proof-of-payment files (Images & PDFs)',
     ' * into your configured private Google Drive folder with clickable links in both sheets:',
-    ' * 1. "Order Tracker": Live tracking sheet updated on status updates and cancellations.',
+    ' * 1. "Order Tracker": Live tracking sheet with PENDING / PROCESSING / READY / COMPLETED / CANCELLED dropdown & any-direction status updates.',
     ' * 2. "Order Archives": Permanent record of every order placed (all fields except Status).',
     ' *',
     ' * Setup Instructions:',
     ' * 1. In your Google Sheet, click Extensions > Apps Script.',
     ' * 2. Delete any old code and paste this entire script, then Save (Ctrl+S).',
-    ' * 3. Select "authorizeDriveAndSheets" in the top toolbar and click Run once to grant both Google Sheets and Google Drive permissions.',
+    ' * 3. Select "authorizeDriveAndSheets" in the top toolbar and click Run once to grant permissions and sync the 5-status Order Tracker dropdown.',
     ' * 4. Click "Deploy" > "New deployment" (type: "Web app").',
     ' * 5. Set Execute as: "Me (your email)" and Who has access: "Anyone".',
     ' * 6. Copy the Web App URL (ending in /exec) and paste it + your Private Google Drive Folder link in Portal > Uniform Orders > Settings.',
     ' * 7. Make sure your Google account has Editor access to that Google Drive folder, then click "Save Settings" & "Test Connection".',
     ' */',
     '',
-    'var SCRIPT_VERSION = 2;',
+    'var SCRIPT_VERSION = 3;',
+    'var VALID_ORDER_STATUSES = ["PENDING", "PROCESSING", "READY", "COMPLETED", "CANCELLED"];',
     'var DEFAULT_RECEIPTS_DRIVE_FOLDER_ID = "' + defaultFolderId + '";',
     'var FALLBACK_RECEIPTS_FOLDER_NAME = "1st PJ BB Uniform Payment Receipts";',
+    '',
+    'function normalizeOrderStatus(rawStatus, fallbackStatus) {',
+    '  var clean = String(rawStatus || "").trim().toUpperCase();',
+    '  if (VALID_ORDER_STATUSES.indexOf(clean) !== -1) return clean;',
+    '  if (clean === "PAID" || clean === "COLLECTED") return clean;',
+    '  return String(fallbackStatus || "PENDING").toUpperCase();',
+    '}',
+    '',
+    'function applyOrderStatusStyle(cell, statusUpper) {',
+    '  if (!cell) return;',
+    '  var palette = {',
+    '    PENDING:    { bg: "#fef3c7", fg: "#92400e" },',
+    '    PROCESSING: { bg: "#dbeafe", fg: "#1e40af" },',
+    '    READY:      { bg: "#d1fae5", fg: "#065f46" },',
+    '    COMPLETED:  { bg: "#f1f5f9", fg: "#475569" },',
+    '    CANCELLED:  { bg: "#fee2e2", fg: "#991b1b" }',
+    '  };',
+    '  var style = palette[statusUpper] || { bg: "#f1f5f9", fg: "#334155" };',
+    '  cell.setValue(statusUpper).setFontWeight("bold").setBackground(style.bg).setFontColor(style.fg);',
+    '}',
+    '',
+    'function ensureTrackerStatusDropdown(trackerSheet) {',
+    '  if (!trackerSheet) return;',
+    '  var statusCol = findColumnIndex(trackerSheet, "Status", 7);',
+    '  var maxRows = Math.max(trackerSheet.getMaxRows(), 200);',
+    '  var rule = SpreadsheetApp.newDataValidation()',
+    '    .requireValueInList(VALID_ORDER_STATUSES, true)',
+    '    .setAllowInvalid(true)',
+    '    .build();',
+    '  trackerSheet.getRange(2, statusCol, maxRows - 1, 1).setDataValidation(rule);',
+    '}',
     '',
     'function authorizeDriveAndSheets() {',
     '  var ss = SpreadsheetApp.getActiveSpreadsheet();',
     '  var folderId = extractDriveFolderId(DEFAULT_RECEIPTS_DRIVE_FOLDER_ID);',
-    '  var info = { spreadsheet: ss ? ss.getName() : "none", driveFolder: "default" };',
+    '  var info = { spreadsheet: ss ? ss.getName() : "none", driveFolder: "default", validStatuses: VALID_ORDER_STATUSES };',
+    '  if (ss) {',
+    '    var trackerSheet = ss.getSheetByName("Order Tracker");',
+    '    if (trackerSheet) {',
+    '      ensureTrackerStatusDropdown(trackerSheet);',
+    '      var statusCol = findColumnIndex(trackerSheet, "Status", 7);',
+    '      var lastRow = trackerSheet.getLastRow();',
+    '      for (var r = 2; r <= lastRow; r++) {',
+    '        var cell = trackerSheet.getRange(r, statusCol);',
+    '        var curVal = String(cell.getValue() || "").trim();',
+    '        if (curVal) applyOrderStatusStyle(cell, normalizeOrderStatus(curVal, "PENDING"));',
+    '      }',
+    '      info.trackerDropdownUpdated = true;',
+    '    }',
+    '  }',
     '  if (folderId) {',
     '    var f = DriveApp.getFolderById(folderId);',
     '    info.driveFolder = f.getName();',
@@ -3618,6 +3672,7 @@ function buildUniformOrdersAppsScriptCode(folderUrlOrId) {
     '  return jsonResponse({',
     '    status: "ok",',
     '    scriptVersion: SCRIPT_VERSION,',
+    '    validStatuses: VALID_ORDER_STATUSES,',
     '    message: "1st PJ BB Uniform Orders Sync Web App is active."',
     '  });',
     '}',
@@ -3670,6 +3725,7 @@ function buildUniformOrdersAppsScriptCode(folderUrlOrId) {
     '      return jsonResponse({',
     '        status: "ok",',
     '        scriptVersion: SCRIPT_VERSION,',
+    '        validStatuses: VALID_ORDER_STATUSES,',
     '        sheetsOk: Boolean(ss),',
     '        spreadsheetName: ss ? ss.getName() : "",',
     '        driveOk: driveHealth.driveOk,',
@@ -3687,13 +3743,24 @@ function buildUniformOrdersAppsScriptCode(folderUrlOrId) {
     '',
     '    var trackerSheet = getOrCreateSheet(ss, "Order Tracker", trackerHeaders);',
     '    var archiveSheet = getOrCreateSheet(ss, "Order Archives", archiveHeaders);',
+    '    ensureTrackerStatusDropdown(trackerSheet);',
     '',
     '    var driveSavedCount = 0;',
     '    var driveErrors = [];',
     '    var proofUrls = {};',
     '',
     '    if (action === "update_status" && data.orderNumber) {',
-    '      updateOrderStatusInTracker(trackerSheet, data.orderNumber, data.status || "CANCELLED");',
+    '      var updatedTracker = updateOrderStatusInTracker(trackerSheet, data.orderNumber, data.status || "CANCELLED");',
+    '      if (!updatedTracker && data.order) {',
+    '        var fallbackOrder = data.order;',
+    '        fallbackOrder.status = data.status || fallbackOrder.status || "PENDING";',
+    '        var fallbackRes = recordSingleOrder(trackerSheet, archiveSheet, fallbackOrder, driveFolderId);',
+    '        if (fallbackRes && fallbackRes.proofUrl) {',
+    '          driveSavedCount++;',
+    '          proofUrls[fallbackOrder.order_number] = fallbackRes.proofUrl;',
+    '        }',
+    '        if (fallbackRes && fallbackRes.driveError) driveErrors.push(fallbackRes.driveError);',
+    '      }',
     '    } else if (action === "archive_order" && data.order) {',
     '      var singleRes = recordSingleOrder(trackerSheet, archiveSheet, data.order, driveFolderId);',
     '      if (singleRes && singleRes.proofUrl) {',
@@ -3715,6 +3782,7 @@ function buildUniformOrdersAppsScriptCode(folderUrlOrId) {
     '    return jsonResponse({',
     '      status: "success",',
     '      scriptVersion: SCRIPT_VERSION,',
+    '      validStatuses: VALID_ORDER_STATUSES,',
     '      action: action,',
     '      sheetsOk: true,',
     '      driveOk: driveErrors.length === 0,',
@@ -3888,7 +3956,7 @@ function buildUniformOrdersAppsScriptCode(folderUrlOrId) {
     '  var squad = order.squad ? (order.squad + " Platoon") : "";',
     '  var itemsStr = formatItemsForSheet(order.items);',
     '  var priceStr = formatPriceForSheet(order);',
-    '  var status = String(order.status || "PENDING").toUpperCase();',
+    '  var status = normalizeOrderStatus(order.status, "PENDING");',
     '  var dateStr = order.created_at',
     '    ? new Date(order.created_at).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur" })',
     '    : new Date().toLocaleString("en-MY");',
@@ -3959,7 +4027,7 @@ function buildUniformOrdersAppsScriptCode(folderUrlOrId) {
     '    }',
     '  }',
     '  if (trackerRow > 0) {',
-    '    trackerSheet.getRange(trackerRow, trkCols.status).setValue(status);',
+    '    applyOrderStatusStyle(trackerSheet.getRange(trackerRow, trkCols.status), status);',
     '  } else {',
     '    var trkMap = {};',
     '    trkMap[trkCols.order] = orderNum;',
@@ -3973,6 +4041,7 @@ function buildUniformOrdersAppsScriptCode(folderUrlOrId) {
     '    trkMap[trkCols.notes] = notes;',
     '    trackerSheet.appendRow(buildAlignedRowValues(trackerSheet, trkMap));',
     '    trackerRow = trackerSheet.getLastRow();',
+    '    applyOrderStatusStyle(trackerSheet.getRange(trackerRow, trkCols.status), status);',
     '  }',
     '  if (proofLink) {',
     '    var existingTrackerVal = String(trackerSheet.getRange(trackerRow, trkCols.proof).getValue() || "").trim();',
@@ -3985,12 +4054,13 @@ function buildUniformOrdersAppsScriptCode(folderUrlOrId) {
     '',
     'function updateOrderStatusInTracker(trackerSheet, orderNumber, newStatus) {',
     '  var targetNum = String(orderNumber).trim().toUpperCase();',
+    '  var targetStatus = normalizeOrderStatus(newStatus, "CANCELLED");',
     '  var orderCol = findColumnIndex(trackerSheet, "Order Number", 1);',
     '  var statusCol = findColumnIndex(trackerSheet, "Status", 7);',
     '  var data = trackerSheet.getDataRange().getValues();',
     '  for (var i = 1; i < data.length; i++) {',
     '    if (String(data[i][orderCol - 1] || "").trim().toUpperCase() === targetNum) {',
-    '      trackerSheet.getRange(i + 1, statusCol).setValue(String(newStatus).toUpperCase());',
+    '      applyOrderStatusStyle(trackerSheet.getRange(i + 1, statusCol), targetStatus);',
     '      return true;',
     '    }',
     '  }',
@@ -4049,7 +4119,7 @@ async function syncOrderToGoogleSheetsArchive(orderRecord, proofBlob) {
       return { ok: false, code: 'drive_error', error: dErr, data: data };
     }
     if (proofBlob && Number(data.scriptVersion || 0) < UNIFORM_ORDERS_SCRIPT_VERSION) {
-      recordUniformSyncFailure('Deployed Apps Script is outdated — redeploy the latest script to upload receipts to Google Drive.');
+      recordUniformSyncFailure('Deployed Apps Script is outdated — redeploy the latest v3 script to sync the 5-status dropdown and upload receipts to Google Drive.');
       return { ok: false, code: 'outdated_script', data: data };
     }
     recordUniformSyncFailure('');
@@ -4065,23 +4135,34 @@ async function syncOrderToGoogleSheetsArchive(orderRecord, proofBlob) {
  * Automatically notifies Google Sheet to update an order status or mark as cancelled
  * @param {string} orderNum
  * @param {string} status
+ * @param {Object} [orderRecord]
  */
-async function syncOrderStatusToGoogleSheet(orderNum, status) {
+async function syncOrderStatusToGoogleSheet(orderNum, status, orderRecord) {
   try {
     var url = await loadOrdersSheetsArchiveUrl();
     if (!url || !isValidAppsScriptWebAppUrl(url)) return;
 
+    var driveFolderUrl = await loadOrdersReceiptsDriveFolder();
+    var driveFolderId = extractGoogleDriveFolderId(driveFolderUrl);
     var payload = {
       action: 'update_status',
       orderNumber: orderNum,
       status: (status || 'CANCELLED').toUpperCase(),
+      driveFolderId: driveFolderId || '',
       timestamp: new Date().toISOString()
     };
+    if (orderRecord) {
+      var archivedOrder = orderArchiveRecord(orderRecord);
+      archivedOrder.status = payload.status;
+      payload.order = archivedOrder;
+    }
 
     var res = await postUniformOrdersAppsScript(url, payload, 15000);
     if (!res.ok) {
       recordUniformSyncFailure(res.error || 'Status update failed to sync to Google Sheets.');
       console.warn('Google Sheets status sync warning:', res.error);
+    } else {
+      recordUniformSyncFailure('');
     }
   } catch (err) {
     console.warn('syncOrderStatusToGoogleSheet error:', err);
@@ -4184,7 +4265,7 @@ async function configureAdminOrdersSheetUrl() {
 
       '<div>' +
         '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">' +
-          '<label style="font-size:12px;font-weight:700;color:var(--text-primary);">Google Apps Script Code (v2)</label>' +
+          '<label style="font-size:12px;font-weight:700;color:var(--text-primary);">Google Apps Script Code (v3)</label>' +
           '<button type="button" id="admin-orders-copy-script-btn" class="portal-btn portal-btn-secondary" style="font-size:11px;padding:4px 10px;height:28px;display:inline-flex;align-items:center;gap:4px;">' +
             '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Copy Script Code' +
           '</button>' +
@@ -4197,8 +4278,8 @@ async function configureAdminOrdersSheetUrl() {
       '<div style="font-size:11px;color:var(--text-secondary);line-height:1.6;background:var(--bg-card);border:1px solid var(--border-card);border-radius:8px;padding:10px 12px;">' +
         '<strong style="color:var(--text-primary);">Setup Instructions:</strong><br>' +
         '1. Open your target Google Sheet and click <strong>Extensions &gt; Apps Script</strong>.<br>' +
-        '2. Replace all existing code with the <strong>v2</strong> script above and save (<code>Ctrl+S</code>).<br>' +
-        '3. In the Apps Script toolbar, select <strong>authorizeDriveAndSheets</strong> and click <strong>Run</strong> once to approve both Google Sheets and Google Drive access.<br>' +
+        '2. Replace all existing code with the <strong>v3</strong> script above and save (<code>Ctrl+S</code>).<br>' +
+        '3. In the Apps Script toolbar, select <strong>authorizeDriveAndSheets</strong> and click <strong>Run</strong> once to approve permissions and sync the <strong>Order Tracker</strong> status dropdown (<code>PENDING, PROCESSING, READY, COMPLETED, CANCELLED</code>).<br>' +
         '4. Click <strong>Deploy &gt; New deployment</strong> (type: <strong>Web app</strong>), set <em>Execute as:</em> <strong>Me</strong> and <em>Who has access:</em> <strong>Anyone</strong>.<br>' +
         '5. Confirm your Google account has <strong>Editor</strong> access on the target private Google Drive folder (important for <em>Shared with me</em> folders).<br>' +
         '6. Paste the new <code>/exec</code> Web App URL and your Private Google Drive Folder link above, click <strong>Save Settings</strong>, and verify both checks turn green.' +
@@ -4537,7 +4618,7 @@ async function syncAdminOrdersToGoogleSheet() {
     await flushBatch();
 
     if (detectedOutdatedScript && proofAttachedCount > 0) {
-      var outdatedMsg = 'Orders synced to Google Sheets, but your deployed Apps Script is outdated — redeploy the v2 script so receipts upload to Google Drive.';
+      var outdatedMsg = 'Orders synced to Google Sheets, but your deployed Apps Script is outdated — redeploy the v3 script for updated 5-status dropdown sync and Drive receipts.';
       recordUniformSyncFailure(outdatedMsg);
       if (typeof showToast === 'function') showToast(outdatedMsg, 'warning');
     } else if (totalDriveErrors.length > 0) {
@@ -5077,7 +5158,7 @@ async function renderAdminOrders(forceRefresh) {
           itemsDisplay = itemParts.join('<br>');
         } catch (_) {}
 
-        var status = o.status || 'pending';
+        var status = (o.status || 'pending').toLowerCase();
         var sc = SC[status] || '#888';
         var created = o.created_at
           ? new Date(o.created_at).toLocaleDateString('en-MY', {
@@ -5088,7 +5169,7 @@ async function renderAdminOrders(forceRefresh) {
           : '—';
 
         var statusOptions = getUniformStatusOptions(status);
-        var statusSelectOptions = (statusOptions.length ? statusOptions : ['']).map(function(s) {
+        var statusSelectOptions = statusOptions.map(function(s) {
           return '<option value="' + s + '"' + (s === status ? ' selected' : '') + '>' + s.toUpperCase() + '</option>';
         }).join('');
 
@@ -5107,7 +5188,7 @@ async function renderAdminOrders(forceRefresh) {
           '<td style="font-size:12px;color:var(--text-secondary);white-space:nowrap;">' + created + '</td>' +
           '<td style="white-space:nowrap;">' + paymentProofButton(o, 'table', formattedTotal) + '</td>' +
           '<td>' +
-          '<select data-order-num="' + escapeHtml(o.order_number) + '" aria-label="Order status" class="admin-table-status-select"' + (statusOptions.length < 2 ? ' disabled' : '') + ' style="font-size:11px;font-weight:700;padding:4px 8px;border-radius:6px;border:1px solid ' + sc + '66;background:' + sc + '22;color:' + sc + ';cursor:pointer;font-family:var(--font-headline);">' +
+          '<select data-order-num="' + escapeHtml(o.order_number) + '" aria-label="Order status" class="admin-table-status-select" style="font-size:11px;font-weight:700;padding:4px 8px;border-radius:6px;border:1px solid ' + sc + '66;background:' + sc + '22;color:' + sc + ';cursor:pointer;font-family:var(--font-headline);">' +
           statusSelectOptions +
           '</select>' +
           '</td>' +
@@ -5171,7 +5252,7 @@ async function renderAdminOrders(forceRefresh) {
           });
         } catch (_) {}
 
-        var status = o.status || 'pending';
+        var status = (o.status || 'pending').toLowerCase();
         var sc = SC[status] || '#888';
         var created = o.created_at
           ? new Date(o.created_at).toLocaleDateString('en-MY', {
@@ -5183,19 +5264,20 @@ async function renderAdminOrders(forceRefresh) {
 
         var btns = getUniformStatusOptions(status).map(function (s) {
           var active = s === status;
+          var btnColor = SC[s] || '#888';
           return (
             '<button data-order-num="' +
             escapeHtml(o.order_number) +
             '" data-order-status="' +
             s +
             '"' + (active ? ' disabled' : '') + ' style="padding:3px 10px;border:1.5px solid ' +
-            (active ? SC[s] : 'var(--border-card)') +
+            (active ? btnColor : 'var(--border-card)') +
             ';border-radius:6px;background:' +
-            (active ? SC[s] + '22' : 'transparent') +
+            (active ? btnColor + '22' : 'transparent') +
             ';color:' +
-            (active ? SC[s] : 'var(--text-secondary)') +
+            (active ? btnColor : 'var(--text-secondary)') +
             ";font-size:11px;font-weight:700;cursor:pointer;font-family:var(--font-headline);\">" +
-            s +
+            s.toUpperCase() +
             '</button>'
           );
         }).join('');
@@ -5378,7 +5460,8 @@ async function cancelUniformOrder(orderNum) {
 }
 
 async function changeUniformOrderStatus(orderNum, status, memberId) {
-  if (typeof orderNum !== 'string' || !orderNum || !Object.hasOwn(UNIFORM_ORDER_TRANSITIONS, status)) return false;
+  var nextStatus = typeof status === 'string' ? status.trim().toLowerCase() : '';
+  if (typeof orderNum !== 'string' || !orderNum || !UNIFORM_ORDER_STATUSES.includes(nextStatus)) return false;
   var client = getSupa();
   if (!client) return false;
   var path = 'bb_orders?order_number=eq.' + encodeURIComponent(orderNum);
@@ -5387,30 +5470,35 @@ async function changeUniformOrderStatus(orderNum, status, memberId) {
   try {
     var rows = await client.get(path + '&select=order_number,status,items,ic,email', { cache: false });
     var order = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
-    var current = order && order.status;
-    if (!order || !isUniformOrder(order) || (memberId && current !== 'pending') || !getUniformStatusOptions(current).includes(status) || current === status) {
+    var rawCurrent = order && order.status;
+    var current = typeof rawCurrent === 'string' ? rawCurrent.trim().toLowerCase() : '';
+    if (!order || !isUniformOrder(order) || (memberId && (current !== 'pending' || nextStatus !== 'cancelled')) || current === nextStatus) {
       if (typeof showToast === 'function') showToast('This order cannot move to that status.', 'warning');
       return false;
     }
     if (memberId && (sessionGet('ic') || sessionGet('email')) !== memberId) return false;
     if (!memberId && typeof window.hasAdminModuleAccess === 'function' && !window.hasAdminModuleAccess('uniform')) return false;
-    var updatePath = path + '&status=eq.' + encodeURIComponent(current);
+    var updatePath = path + '&status=eq.' + encodeURIComponent(rawCurrent);
     var changed = typeof client.req === 'function'
-      ? await client.req('PATCH', updatePath, { status: status }, { Prefer: 'return=representation' }, { maxRetries: 0 })
-      : await client.patch(updatePath, { status: status });
+      ? await client.req('PATCH', updatePath, { status: nextStatus }, { Prefer: 'return=representation' }, { maxRetries: 0 })
+      : await client.patch(updatePath, { status: nextStatus });
     if (!Array.isArray(changed) || changed.length !== 1) {
       if (typeof showToast === 'function') showToast('The order changed. Refresh and try again.', 'warning');
       return false;
     }
+    var cachedOrder = Array.isArray(_cachedAdminOrders)
+      ? _cachedAdminOrders.find(function(o) { return o && o.order_number === orderNum; })
+      : null;
+    var syncOrderFallback = cachedOrder ? Object.assign({}, cachedOrder, order, { status: nextStatus }) : order;
     _cachedAdminOrders = null;
     // Auto-sync updated status to Google Sheets Order Tracker
-    syncOrderStatusToGoogleSheet(orderNum, status);
-    if (typeof showToast === 'function') showToast('Order status updated to ' + status + '.', 'success');
+    syncOrderStatusToGoogleSheet(orderNum, nextStatus, syncOrderFallback);
+    if (typeof showToast === 'function') showToast('Order status updated to ' + nextStatus.toUpperCase() + '.', 'success');
 
     if (typeof window !== 'undefined' && window.PortalRealtime && typeof window.PortalRealtime.broadcast === 'function') {
-      window.PortalRealtime.broadcast('orders', 'update', { order_number: orderNum, status: status });
+      window.PortalRealtime.broadcast('orders', 'update', { order_number: orderNum, status: nextStatus });
     } else if (typeof global !== 'undefined' && global.PortalRealtime && typeof global.PortalRealtime.broadcast === 'function') {
-      global.PortalRealtime.broadcast('orders', 'update', { order_number: orderNum, status: status });
+      global.PortalRealtime.broadcast('orders', 'update', { order_number: orderNum, status: nextStatus });
     }
 
     // Real-time WhatsApp-style FCM push notification for order updates
@@ -5423,7 +5511,7 @@ async function changeUniformOrderStatus(orderNum, status, memberId) {
         orderDispatcher({
           type: 'order_status',
           title: 'Uniform Order Update',
-          body: 'Order #' + orderNum + ' status updated to ' + status.toUpperCase() + '.',
+          body: 'Order #' + orderNum + ' status updated to ' + nextStatus.toUpperCase() + '.',
           targetUsers: targetUsers,
           tab: 'member',
           targetId: orderNum
@@ -5438,7 +5526,7 @@ async function changeUniformOrderStatus(orderNum, status, memberId) {
         targetType: 'order',
         targetId: orderNum,
         actorRole: memberId ? 'member' : 'officer_admin',
-        details: { previous_status: current, status: status }
+        details: { previous_status: current, status: nextStatus }
       });
     }
     return true;
@@ -6145,6 +6233,8 @@ if (typeof window !== 'undefined') {
   window.loadAdminOrders = function() { return renderAdminOrders(true); };
   window.updateOrderStatus = updateOrderStatus;
   window.cancelUniformOrder = cancelUniformOrder;
+  window.UNIFORM_ORDER_STATUSES = UNIFORM_ORDER_STATUSES;
+  window.getUniformStatusOptions = getUniformStatusOptions;
   window.exportAdminOrdersToCsv = exportAdminOrdersToCsv;
   window.syncAdminOrdersToGoogleSheet = syncAdminOrdersToGoogleSheet;
   window.configureAdminOrdersSheetUrl = configureAdminOrdersSheetUrl;
@@ -6252,6 +6342,9 @@ if (typeof module !== 'undefined' && module.exports) {
     loadAdminOrders: function() { return renderAdminOrders(true); },
     updateOrderStatus: updateOrderStatus,
     cancelUniformOrder: cancelUniformOrder,
+    UNIFORM_ORDER_STATUSES: UNIFORM_ORDER_STATUSES,
+    UNIFORM_ORDER_TRANSITIONS: UNIFORM_ORDER_TRANSITIONS,
+    getUniformStatusOptions: getUniformStatusOptions,
     exportAdminOrdersToCsv: exportAdminOrdersToCsv,
     syncAdminOrdersToGoogleSheet: syncAdminOrdersToGoogleSheet,
     configureAdminOrdersSheetUrl: configureAdminOrdersSheetUrl,
