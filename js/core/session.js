@@ -540,7 +540,7 @@ async function signOutEverywhere() {
  * Global Route-Protection Middleware & Authenticated Portal Gatekeeper
  */
 var AuthGuard = {
-  PROTECTED_ROUTES: ['home', 'order', 'tasks', 'badges', 'attendance', 'resources', 'gallery', 'forum', 'arcade'],
+  PROTECTED_ROUTES: ['home', 'order', 'tasks', 'badges', 'attendance', 'resources', 'gallery', 'forum', 'arcade', 'settings'],
   PUBLIC_ROUTES: ['member', 'admin'],
 
   /**

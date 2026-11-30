@@ -6813,7 +6813,6 @@ function loadSecurityQuestion() {
 // ── Portal User Settings & Preferences System ──────────────────────────────
 function openResetModal() {
   if (typeof document === 'undefined') return;
-  closeSettingsModal();
   if (typeof switchTabNav === 'function') {
     switchTabNav('member');
   }
@@ -7129,8 +7128,9 @@ async function handleSettingsPasswordUpdate() {
   }
 }
 
-function openSettingsModal() {
-  if (typeof document === 'undefined') return;
+function renderSettingsPage() {
+  var main = document.getElementById('app-main');
+  if (!main) return;
 
   var name = (typeof sessionGet === 'function' ? sessionGet('name') : '') || '';
   var email = (typeof sessionGet === 'function' ? sessionGet('email') : '') || '';
@@ -7183,20 +7183,10 @@ function openSettingsModal() {
   var outline = (typeof getMemberAvatarOutline === 'function') ? getMemberAvatarOutline(email, name) : { style: 'none' };
   var cosmetic = (typeof getMemberCosmetic === 'function') ? getMemberCosmetic(email, name) : { id: 'none' };
 
-  var modal = document.getElementById('settings-modal');
-  if (!modal) {
-    modal = document.createElement('div');
-    modal.id = 'settings-modal';
-    modal.className = 'portal-modal-backdrop settings-modal-backdrop';
-    modal.setAttribute('role', 'dialog');
-    modal.setAttribute('aria-modal', 'true');
-    modal.setAttribute('aria-label', 'Portal Settings');
-    modal.style.cssText = 'display:flex;position:fixed;inset:0;background:rgba(0,0,0,0.75);backdrop-filter:blur(6px);z-index:9999;align-items:center;justify-content:center;padding:16px;';
-    modal.onclick = function(e) {
-      if (e.target === modal) closeSettingsModal();
-    };
-    document.body.appendChild(modal);
-  }
+  var page = document.createElement('section');
+  page.id = 'page-settings';
+  page.className = 'page settings-page';
+  page.setAttribute('aria-label', 'Settings');
 
   var sunSvg = '<svg class="ui-icon-xs" style="margin-right:6px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
   var moonSvg = '<svg class="ui-icon-xs" style="margin-right:6px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
@@ -7215,37 +7205,53 @@ function openSettingsModal() {
     ? ('Android App v' + (versionInfo.versionName || '1.0') + ' (Build ' + (versionInfo.versionCode || 1) + ')')
     : ('Portal v' + (versionInfo.portalVersion || versionInfo.versionName || 'latest'));
 
-  var modalHtml = ''
-    + '<div class="portal-modal-card settings-modal-card" style="background:var(--bg-card);border:1.5px solid var(--border-card);border-radius:var(--radius-xl);max-width:560px;width:100%;max-height:90vh;overflow-y:auto;padding:24px;box-shadow:var(--shadow-elevated);">'
-      + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;padding-bottom:12px;border-bottom:1px solid var(--border-card);">'
-        + '<div style="display:flex;align-items:center;gap:10px;">'
-          + '<div style="width:38px;height:38px;border-radius:10px;background:rgba(217,163,35,0.15);color:var(--accent);display:flex;align-items:center;justify-content:center;">'
-            + '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>'
-          + '</div>'
-          + '<div>'
-            + '<div style="font-family:var(--font-headline);font-size:18px;font-weight:700;color:var(--text-primary);">Settings</div>'
-            + '<div style="font-size:12px;color:var(--text-secondary);">Account profile &amp; device alert preferences</div>'
-          + '</div>'
-        + '</div>'
-        + '<button type="button" onclick="closeSettingsModal()" style="background:var(--bg-card-subtle);border:1px solid var(--border-card);color:var(--text-muted);border-radius:50%;width:30px;height:30px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:18px;" title="Close Settings">&times;</button>'
-      + '</div>'
+  var sections = [
+    ['profile', 'Profile', '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v2"/>'],
+    ['security', 'Security', '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'],
+    ['appearance', 'Appearance', '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M19 5l-1.4 1.4M6.4 17.6 5 19"/>'],
+    ['notifications', 'Notifications', '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9m7.7 13a2 2 0 0 1-3.4 0"/>'],
+    ['app', 'App &amp; Setup', '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18m-12 4-2 2m8-2 2 2"/>']
+  ];
+  var tabsHtml = sections.map(function(section, index) {
+    var key = section[0];
+    return '<button type="button" class="settings-tab" role="tab" data-no-debounce id="settings-tab-' + key
+      + '" aria-controls="settings-panel-' + key + '" aria-selected="' + (index === 0) + '" tabindex="' + (index === 0 ? 0 : -1) + '">'
+      + '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + section[2] + '</svg>'
+      + '<span>' + section[1] + '</span></button>';
+  }).join('');
+
+  function panelStart(key, title) {
+    return '<section class="settings-panel" id="settings-panel-' + key + '" role="tabpanel" aria-labelledby="settings-tab-' + key
+      + '" tabindex="0"' + (key === 'profile' ? '' : ' hidden') + '><h2>' + title + '</h2><div class="settings-panel-content">';
+  }
+
+  var pageHtml = ''
+    + '<div class="settings-page-heading">'
+      + '<button class="settings-back portal-btn" type="button" onclick="leaveSettingsPage()" aria-label="Back from Settings" title="Back">'
+        + '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14"/></svg>'
+      + '</button>'
+      + '<h1 tabindex="-1">Settings</h1>'
+    + '</div>'
+    + '<div class="settings-layout">'
+      + '<div class="settings-rail"><div class="settings-tabs" role="tablist" aria-label="Settings sections">' + tabsHtml + '</div></div>'
+      + panelStart('profile', 'Profile')
 
       // Section 1: Profile Image & Avatar
       + '<div class="settings-section-card">'
-        + '<div class="settings-section-title">'
+        + '<h3 class="settings-section-title">'
           + '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>'
           + '<span>Profile Picture &amp; Avatar</span>'
-        + '</div>'
+        + '</h3>'
         + '<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">'
           + '<div id="settings-pfp-preview-wrap" style="position:relative;width:64px;height:64px;border-radius:50%;overflow:visible;background:var(--bg-card);flex-shrink:0;">'
             + '<img id="settings-pfp-img" src="' + escapeHtml(userPhoto) + '" alt="Avatar" style="width:100%;height:100%;border-radius:50%;object-fit:cover;display:' + (hasPhoto ? 'block' : 'none') + ';" />'
             + '<div id="settings-pfp-ph" class="admin-member-avatar-initial" style="width:100%;height:100%;border-radius:50%;display:' + (hasPhoto ? 'none' : 'flex') + ';align-items:center;justify-content:center;background:' + bgColor + ';color:' + textColor + ' !important;font-weight:700;font-size:22px;overflow:hidden;">' + escapeHtml(initial) + '</div>'
           + '</div>'
-          + '<div style="flex:1;min-width:180px;display:flex;flex-direction:column;gap:8px;">'
+          + '<div class="settings-profile-actions">'
             + '<div style="display:flex;gap:8px;flex-wrap:wrap;">'
               + '<input type="file" id="settings-avatar-file-input" accept="image/png,image/jpeg,image/webp" style="display:none;" onchange="handleSettingsAvatarUpload(this)" />'
               + '<button type="button" class="portal-btn portal-btn-primary" onclick="document.getElementById(\'settings-avatar-file-input\').click()" style="padding:6px 14px;font-size:12px;font-weight:600;">Upload Photo</button>'
-              + '<button type="button" class="portal-btn" onclick="handleSettingsAvatarRemove()" style="padding:6px 14px;font-size:12px;background:rgba(239,68,68,0.1);color:#ef4444;border:1px solid rgba(239,68,68,0.25);">Remove</button>'
+              + '<button type="button" class="portal-btn" onclick="handleSettingsAvatarRemove()" style="padding:6px 14px;font-size:12px;">Remove</button>'
             + '</div>'
             + '<div class="settings-hint">Supported formats: JPG, PNG, WebP (max 5MB). Encrypted &amp; compressed on-device.</div>'
           + '</div>'
@@ -7254,10 +7260,10 @@ function openSettingsModal() {
 
       // Section 2: Account Information (Locked / Non-editable)
       + '<div class="settings-section-card">'
-        + '<div class="settings-section-title">'
+        + '<h3 class="settings-section-title">'
           + '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>'
           + '<span>Account Information (Locked)</span>'
-        + '</div>'
+        + '</h3>'
         + '<div class="form-group" style="margin-bottom:10px;">'
           + '<label class="form-label">Full Name</label>'
           + '<div class="settings-readonly-field">'
@@ -7282,22 +7288,24 @@ function openSettingsModal() {
         + '</div>'
       + '</div>'
 
+      + '</div></section>'
+      + panelStart('security', 'Security')
       // Section 3: Password Management
       + '<div class="settings-section-card">'
-        + '<div class="settings-section-title">'
+        + '<h3 class="settings-section-title">'
           + '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-1.5 1.5L16 7l-1.5-1.5m-3 3l-1.5-1.5L8.5 8.5 7 7l-1.5 1.5L4 7 2 9l5 5 2-2 1.5 1.5L9 15l2 2 5-5-2-2z"/></svg>'
           + '<span>Password Management</span>'
-        + '</div>'
+        + '</h3>'
         + '<div class="form-group" style="margin-bottom:10px;">'
-          + '<label class="form-label">Current Password</label>'
+          + '<label class="form-label" for="settings-pwd-current">Current Password</label>'
           + '<input type="password" id="settings-pwd-current" class="form-input" placeholder="Enter current password" autocomplete="current-password" />'
         + '</div>'
         + '<div class="form-group" style="margin-bottom:10px;">'
-          + '<label class="form-label">New Password</label>'
+          + '<label class="form-label" for="settings-pwd-new">New Password</label>'
           + '<input type="password" id="settings-pwd-new" class="form-input" placeholder="Minimum 6 characters" autocomplete="new-password" />'
         + '</div>'
         + '<div class="form-group" style="margin-bottom:14px;">'
-          + '<label class="form-label">Confirm New Password</label>'
+          + '<label class="form-label" for="settings-pwd-confirm">Confirm New Password</label>'
           + '<input type="password" id="settings-pwd-confirm" class="form-input" placeholder="Re-enter new password" autocomplete="new-password" />'
         + '</div>'
         + '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">'
@@ -7306,12 +7314,31 @@ function openSettingsModal() {
         + '</div>'
       + '</div>'
 
+      // Section 6: Account Session & Sign Out
+      + '<div class="settings-section-card">'
+        + '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">'
+          + '<div>'
+            + '<div style="font-size:13px;font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:6px;">'
+              + '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>'
+              + '<span>Log Out</span>'
+            + '</div>'
+            + '<div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">Sign out of your account on this device</div>'
+          + '</div>'
+          + '<button type="button" class="portal-btn settings-logout-btn" onclick="if(typeof logoutMember===\'function\') logoutMember();" style="padding:7px 16px;font-size:12px;border-radius:var(--radius-md);cursor:pointer;display:inline-flex;align-items:center;gap:6px;">'
+            + '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>'
+            + '<span>Log Out</span>'
+          + '</button>'
+        + '</div>'
+      + '</div>'
+
+      + '</div></section>'
+      + panelStart('appearance', 'Appearance')
       // Section 4: Theme & Appearance
       + '<div class="settings-section-card">'
-        + '<div class="settings-section-title">'
+        + '<h3 class="settings-section-title">'
           + '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>'
           + '<span>Theme &amp; Appearance</span>'
-        + '</div>'
+        + '</h3>'
         + '<div class="settings-row">'
           + '<div>'
             + '<div class="settings-row-label">Portal Color Theme</div>'
@@ -7319,13 +7346,13 @@ function openSettingsModal() {
           + '</div>'
           + '<button type="button" class="portal-btn" onclick="handleSettingsThemeToggle()" id="settings-theme-btn" style="padding:7px 16px;font-size:12px;font-weight:600;display:inline-flex;align-items:center;">' + (isDark ? (sunSvg + '<span>Switch to Light</span>') : (moonSvg + '<span>Switch to Dark</span>')) + '</button>'
         + '</div>'
-        + '<div class="settings-row" style="margin-top:12px;padding-top:12px;border-top:1px dashed var(--border-card);">'
-          + '<div style="flex:1;">'
+        + '<div class="settings-row">'
+          + '<div class="settings-row-copy">'
             + '<div class="settings-row-label">Seasonal Falling Effects (Snow &amp; Leaves)</div>'
             + '<div class="settings-row-desc">Ambient seasonal snowflakes and autumn leaves across your portal background</div>'
           + '</div>'
-          + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
-            + '<select id="settings-select-particles-mode" class="form-select" onchange="handleSettingsParticlesModeChange(this.value)" style="font-size:12px;padding:5px 8px;height:auto;min-width:135px;">'
+          + '<div class="settings-row-actions">'
+            + '<select id="settings-select-particles-mode" aria-label="Seasonal effect" class="form-select" onchange="handleSettingsParticlesModeChange(this.value)" style="font-size:12px;padding:5px 8px;height:auto;min-width:135px;">'
               + '<option value="both"' + (particlesMode === 'both' ? ' selected' : '') + '>Snow &amp; Leaves ❄️ 🍂</option>'
               + '<option value="snow"' + (particlesMode === 'snow' ? ' selected' : '') + '>Snow Only ❄️</option>'
               + '<option value="leaves"' + (particlesMode === 'leaves' ? ' selected' : '') + '>Leaves Only 🍂</option>'
@@ -7339,32 +7366,34 @@ function openSettingsModal() {
         + '</div>'
       + '</div>'
 
+      + '</div></section>'
+      + panelStart('notifications', 'Notifications')
       // Section 5: Notifications & Audio Alerts
-      + '<div class="settings-section-card" style="margin-bottom:0;">'
-        + '<div class="settings-section-title">'
+      + '<div class="settings-section-card">'
+        + '<h3 class="settings-section-title">'
           + '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>'
           + '<span>Notifications &amp; Audio Alerts</span>'
-        + '</div>'
+        + '</h3>'
         + '<div class="settings-row">'
-          + '<div style="flex:1;">'
+          + '<div class="settings-row-copy">'
             + '<div class="settings-row-label">Desktop &amp; Mobile System Popups</div>'
             + '<div class="settings-row-desc">' + (typeof window !== 'undefined' && window.PortalWebPush?.isIOS()
               ? 'Enable in the Home Screen app. iPhone or iPad Settings control banners and sound.'
               : 'Display real-time banner notifications on your phone lock screen and PC') + '</div>'
           + '</div>'
-          + '<div style="display:flex;align-items:center;gap:8px;">'
+          + '<div class="settings-row-actions">'
             + '<button type="button" class="portal-btn" onclick="if(typeof window!==\'undefined\'&&typeof window.testNotificationPopup===\'function\')window.testNotificationPopup();else if(typeof window!==\'undefined\'&&typeof window.requestNotificationPermission===\'function\')window.requestNotificationPermission();" style="font-size:11.5px;padding:5px 10px;">Test</button>'
             + (isNativeAndroid ? '<button type="button" class="portal-btn" onclick="if(typeof window!==\'undefined\'&&window.AndroidFCM&&typeof window.AndroidFCM.openNotificationSettings===\'function\')window.AndroidFCM.openNotificationSettings();" style="font-size:11.5px;padding:5px 10px;" title="Open device app notification and battery optimization settings">Device</button>' : '')
-            + '<input type="checkbox" id="settings-toggle-sysnotif" onchange="handleSettingsNotificationToggle(\'system\')" ' + (sysNotifEnabled ? 'checked' : '') + ' style="width:18px;height:18px;accent-color:var(--accent);cursor:pointer;" />'
+            + '<label class="settings-toggle-control"><input type="checkbox" id="settings-toggle-sysnotif" aria-label="System notification popups" onchange="handleSettingsNotificationToggle(\'system\')" ' + (sysNotifEnabled ? 'checked' : '') + ' style="width:18px;height:18px;accent-color:var(--accent);cursor:pointer;" /></label>'
           + '</div>'
         + '</div>'
         + (isNativeAndroid ? (
-          '<div class="settings-row" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border-card);">'
-            + '<div style="flex:1;">'
+          '<div class="settings-row">'
+            + '<div class="settings-row-copy">'
               + '<div class="settings-row-label">Instant Background Alerts</div>'
               + '<div class="settings-row-desc">Allow unrestricted battery &amp; autostart for real-time delivery when closed</div>'
             + '</div>'
-            + '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">'
+            + '<div class="settings-row-actions">'
               + '<button type="button" class="portal-btn" onclick="if(typeof handleOnboardingBatteryOpt===\'function\')handleOnboardingBatteryOpt();" style="font-size:11px;padding:4px 9px;" title="Prompt system to allow unrestricted background alerts">Battery Saver</button>'
               + (isXiaomi ? '<button type="button" class="portal-btn" onclick="if(typeof handleOnboardingAutostart===\'function\')handleOnboardingAutostart();" style="font-size:11px;padding:4px 9px;" title="Xiaomi HyperOS Autostart settings">Autostart</button>' : '')
               + '<button type="button" class="portal-btn" onclick="if(typeof handleOnboardingNotifSettings===\'function\')handleOnboardingNotifSettings();" style="font-size:11px;padding:4px 9px;" title="Lock screen and floating banner settings">Lock Screen</button>'
@@ -7372,35 +7401,38 @@ function openSettingsModal() {
           + '</div>'
         ) : '')
         + '<div class="settings-row">'
-          + '<div style="flex:1;">'
+          + '<div class="settings-row-copy">'
             + '<div class="settings-row-label">Notification Sound</div>'
             + '<div class="settings-row-desc">Play an audible chime when alerts and notifications pop up</div>'
           + '</div>'
-          + '<div style="display:flex;align-items:center;gap:8px;">'
+          + '<div class="settings-row-actions">'
             + '<button type="button" class="portal-btn" onclick="if(typeof window!==\'undefined\'&&typeof window.playNotificationSound===\'function\')window.playNotificationSound();" style="font-size:11.5px;padding:5px 10px;display:inline-flex;align-items:center;">' + bellSvg + '<span>Preview</span></button>'
-            + '<input type="checkbox" id="settings-toggle-sound" onchange="handleSettingsNotificationToggle(\'sound\')" ' + (soundEnabled ? 'checked' : '') + ' style="width:18px;height:18px;accent-color:var(--accent);cursor:pointer;" />'
+            + '<label class="settings-toggle-control"><input type="checkbox" id="settings-toggle-sound" aria-label="Notification sound" onchange="handleSettingsNotificationToggle(\'sound\')" ' + (soundEnabled ? 'checked' : '') + ' style="width:18px;height:18px;accent-color:var(--accent);cursor:pointer;" /></label>'
           + '</div>'
         + '</div>'
+      + '</div></div></section>'
+      + panelStart('app', 'App &amp; Setup')
+      // Onboarding and code of conduct
+      + '<div class="settings-section-card">'
         + '<div class="settings-row">'
-          + '<div style="flex:1;">'
+          + '<div class="settings-row-copy">'
             + '<div class="settings-row-label">Portal Onboarding &amp; Code of Conduct</div>'
             + '<div class="settings-row-desc">Review community conduct rules, test device pop-up alerts, or reconfigure setup</div>'
           + '</div>'
-          + '<button type="button" class="portal-btn" onclick="closeSettingsModal();launchOnboardingWizard({isReview:true});" style="font-size:12px;padding:6px 14px;font-weight:600;display:inline-flex;align-items:center;gap:6px;">'
+          + '<button type="button" class="portal-btn" onclick="leaveSettingsPage();launchOnboardingWizard({isReview:true});" style="font-size:12px;padding:6px 14px;font-weight:600;display:inline-flex;align-items:center;gap:6px;">'
             + '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>'
             + '<span>Relaunch Wizard</span>'
           + '</button>'
         + '</div>'
       + '</div>'
-
       // Section 5b: App Version & Updates
-      + '<div class="settings-section-card" style="margin-top:14px;">'
-        + '<div class="settings-section-title">'
+      + '<div class="settings-section-card">'
+        + '<h3 class="settings-section-title">'
           + '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>'
           + '<span>App Version &amp; Updates</span>'
-        + '</div>'
+        + '</h3>'
         + '<div class="settings-row">'
-          + '<div style="flex:1;">'
+          + '<div class="settings-row-copy">'
             + '<div class="settings-row-label" id="settings-app-version-status">' + (typeof escapeHtml === 'function' ? escapeHtml(currentVerDisplay) : currentVerDisplay) + '</div>'
             + '<div class="settings-row-desc">Updates install directly inside the app whenever a new release ships</div>'
           + '</div>'
@@ -7408,41 +7440,68 @@ function openSettingsModal() {
         + '</div>'
       + '</div>'
 
-      // Section 6: Account Session & Sign Out
-      + '<div class="settings-section-card" style="margin-top:14px;border:1px solid rgba(239,68,68,0.25);background:rgba(239,68,68,0.04);">'
-        + '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">'
-          + '<div>'
-            + '<div style="font-size:13px;font-weight:700;color:#ef4444;display:flex;align-items:center;gap:6px;">'
-              + '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>'
-              + '<span>Log Out</span>'
-            + '</div>'
-            + '<div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">Sign out of your account on this device</div>'
-          + '</div>'
-          + '<button type="button" class="portal-btn settings-logout-btn" onclick="closeSettingsModal(); if(typeof logoutMember===\'function\') logoutMember();" style="padding:7px 16px;background:#ef4444;color:#ffffff;border:none;font-weight:600;font-size:12px;border-radius:var(--radius-md);cursor:pointer;display:inline-flex;align-items:center;gap:6px;">'
-            + '<svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>'
-            + '<span>Log Out</span>'
-          + '</button>'
-        + '</div>'
-      + '</div>'
+      + '</div></section>'
 
     + '</div>';
 
-  modal.innerHTML = modalHtml;
-  modal.style.display = 'flex';
+  page.innerHTML = pageHtml;
+  main.appendChild(page);
 
   var previewWrap = document.getElementById('settings-pfp-preview-wrap');
   if (previewWrap) {
     if (typeof applyAvatarOutlineElement === 'function') applyAvatarOutlineElement(previewWrap, outline.style);
     if (typeof applyMemberCosmeticElement === 'function') applyMemberCosmeticElement(previewWrap, cosmetic.id, 'cosmetic-md');
   }
+  return page;
 }
 
-function closeSettingsModal() {
-  if (typeof document === 'undefined') return;
-  var modal = document.getElementById('settings-modal');
-  if (modal) {
-    modal.style.display = 'none';
+function bindSettingsTabs(page) {
+  var tablist = page.querySelector('.settings-tabs');
+  var tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+  var panels = Array.from(page.querySelectorAll('[role="tabpanel"]'));
+
+  function selectTab(tab) {
+    tabs.forEach(function(button, index) {
+      var selected = button === tab;
+      button.setAttribute('aria-selected', String(selected));
+      button.tabIndex = selected ? 0 : -1;
+      panels[index].hidden = !selected;
+    });
+    tab.focus();
   }
+
+  var narrow = window.matchMedia('(max-width: 760px)');
+  function syncOrientation() {
+    tablist.setAttribute('aria-orientation', narrow.matches ? 'horizontal' : 'vertical');
+  }
+  syncOrientation();
+  var observer = new ResizeObserver(function() {
+    if (page.isConnected) syncOrientation();
+    else observer.disconnect();
+  });
+  observer.observe(page);
+  tablist.addEventListener('click', function(event) {
+    var tab = event.target.closest('[role="tab"]');
+    if (tab) selectTab(tab);
+  });
+  tablist.addEventListener('keydown', function(event) {
+    var index = tabs.indexOf(event.target);
+    if (index < 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    var preceding = narrow.matches ? 'ArrowLeft' : 'ArrowUp';
+    var following = narrow.matches ? 'ArrowRight' : 'ArrowDown';
+    if (event.key === 'Home') index = 0;
+    else if (event.key === 'End') index = tabs.length - 1;
+    else if (event.key === preceding) index = (index + tabs.length - 1) % tabs.length;
+    else if (event.key === following) index = (index + 1) % tabs.length;
+    else return;
+    event.preventDefault();
+    selectTab(tabs[index]);
+  });
+}
+
+function leaveSettingsPage() {
+  if (window.history.state?.fromPortalTab) window.history.back();
+  else switchTabNav('home');
 }
 
 // ── Portal Onboarding & Welcome Wizard System ──────────────────────────────
@@ -8351,8 +8410,9 @@ if (typeof window !== 'undefined') {
   window._cosmeticShopPreviewId       = _cosmeticShopPreviewId;
   window.renderCosmeticShopCards      = renderCosmeticShopCards;
   window.openResetModal                 = openResetModal;
-  window.openSettingsModal              = openSettingsModal;
-  window.closeSettingsModal             = closeSettingsModal;
+  window.renderSettingsPage             = renderSettingsPage;
+  window.bindSettingsTabs               = bindSettingsTabs;
+  window.leaveSettingsPage              = leaveSettingsPage;
   window.handleSettingsAvatarUpload     = handleSettingsAvatarUpload;
   window.handleSettingsAvatarRemove     = handleSettingsAvatarRemove;
   window.handleSettingsThemeToggle      = handleSettingsThemeToggle;
@@ -8484,8 +8544,7 @@ if (typeof module !== 'undefined' && module.exports) {
     renderCosmeticLivePreview,
     renderCosmeticShopCards,
     openResetModal,
-    openSettingsModal,
-    closeSettingsModal,
+    renderSettingsPage,
     handleSettingsAvatarUpload,
     handleSettingsAvatarRemove,
     handleSettingsThemeToggle,
