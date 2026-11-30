@@ -16538,6 +16538,7 @@ body.light-theme .tb-mention-pill,
   }
 
   .settings-rail {
+    container: settings-nav / inline-size;
     min-width: 0;
     padding: 6px;
     border-inline-end: 0;
@@ -16546,10 +16547,8 @@ body.light-theme .tb-mention-pill,
   }
 
   .settings-tabs {
-    flex-direction: row;
-    gap: 2px;
-    overflow-x: auto;
-    scrollbar-width: thin;
+    flex-flow: row wrap;
+    gap: 4px;
   }
 
   .settings-tab {
@@ -16557,10 +16556,18 @@ body.light-theme .tb-mention-pill,
     flex-direction: column;
     justify-content: center;
     gap: 4px;
+    min-width: var(--min-touch-target);
     min-height: 52px;
-    padding-inline: 4px;
+    padding-inline: 2px;
     font-size: 0.67rem;
     text-align: center;
+    white-space: normal;
+  }
+
+  @container settings-nav (max-width: 310px) {
+    .settings-tab {
+      flex-basis: 30%;
+    }
   }
 
   .settings-panel h2 {

@@ -792,7 +792,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261130b'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261130c'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -807,7 +807,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261130b'
+          remotePortalVersion: '20261130c'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -838,7 +838,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261130b',
+      portalVersion: '20261130c',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -927,7 +927,7 @@ async function getJson(url) {
     }, JSON.stringify(settingsReview.exceptionDetails));
     console.log('  ✔ Settings route, keyboard navigation, appearance, notification preference, updates, and session cleanup verified');
 
-    for (const width of [360, 768]) {
+    for (const width of [320, 360, 390, 768]) {
       await sendCmd('Emulation.setDeviceMetricsOverride', {width, height: 820, deviceScaleFactor: 1, mobile: true});
       const layoutReview = await sendCmd('Runtime.evaluate', {
         expression: `(async () => {
@@ -967,12 +967,23 @@ async function getJson(url) {
                   root.scrollWidth <= root.clientWidth;
               });
             });
+            // Verify the tab strip itself. A fitting page can still contain a horizontally scrolling strip.
+            window.scrollTo({top:0, behavior:'instant'});
+            rail.scrollLeft = 0;
             const geometry = rail.getBoundingClientRect();
+            const tabsFit = rail.scrollWidth === rail.clientWidth && tabs.every(tab => {
+              const box = tab.getBoundingClientRect();
+              const text = tab.querySelector('span').getBoundingClientRect();
+              return box.width >= 44 && box.height >= 44 && box.left >= geometry.left && box.right <= geometry.right &&
+                text.left >= box.left && text.right <= box.right;
+            });
+            rail.scrollLeft = 100;
             return {
               moreOpensSettings: menuOpens && !more.classList.contains('open') && !document.getElementById('app-main').inert,
               tabOrientation: rail.getAttribute('aria-orientation'),
               tabsReachable: tabs.every(tab => tab.getBoundingClientRect().height >= 44) &&
                 (rail.getAttribute('aria-orientation') === 'vertical' || geometry.top <= page.querySelector('[role="tabpanel"]:not([hidden])').getBoundingClientRect().top),
+              tabsFit: tabsFit && rail.scrollLeft === 0,
               panelsFit
             };
           } finally {
@@ -989,11 +1000,11 @@ async function getJson(url) {
         returnByValue: true
       });
       assert.deepStrictEqual(layoutReview.result.value, {
-        moreOpensSettings: true, tabOrientation: width <= 760 ? 'horizontal' : 'vertical', tabsReachable: true, panelsFit: true
+        moreOpensSettings: true, tabOrientation: width <= 760 ? 'horizontal' : 'vertical', tabsReachable: true, tabsFit: true, panelsFit: true
       }, 'Settings at ' + width + 'px ' + JSON.stringify(layoutReview.exceptionDetails));
     }
     await sendCmd('Emulation.clearDeviceMetricsOverride', {});
-    console.log('  ✔ Settings fits mobile and tablet in both themes with the bottom bar visible');
+    console.log('  ✔ Settings tabs and panels fit without horizontal scrolling at 320px, 360px, 390px, and 768px');
 
     assert.notStrictEqual(
       pnInfo.trackWillChange,
