@@ -57,6 +57,6 @@ jobs:
           if (result.dryRun) {
             console.log('Reminder configuration verified: ' + result.recipients + ' total eligible recipients (overdue: ' + (result.overdueRecipients ?? 0) + ', due soon: ' + (result.dueSoonRecipients ?? 0) + ').');
           } else {
-            console.log('Task reminders sent: Android ' + result.fcmSent + ', iPhone/iPad ' + result.sent + ' (overdue: ' + (result.overdueSent ?? 0) + ', due soon: ' + (result.dueSoonSent ?? 0) + ').');
+            console.log('Task reminders sent: Android ' + result.fcmSent + ', Web Push ' + result.sent + ' (overdue: ' + (result.overdueSent ?? 0) + ', due soon: ' + (result.dueSoonSent ?? 0) + ').');
           }
           NODE

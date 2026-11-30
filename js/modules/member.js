@@ -6985,7 +6985,7 @@ function handleSettingsNotificationToggle(type) {
     } else if (type === 'system') {
       var sysEl = document.getElementById('settings-toggle-sysnotif');
       var sysEnabled = sysEl ? sysEl.checked : true;
-      if (typeof window !== 'undefined' && window.PortalWebPush?.isIOS()) {
+      if (typeof window !== 'undefined' && (window.PortalWebPush?.isIOS() || window.PortalWebPush?.supportsBackgroundPush?.())) {
         if (sysEl) sysEl.disabled = true;
         var operation = sysEnabled
           ? window.requestNotificationPermission({ userGesture: true })
@@ -7161,7 +7161,7 @@ function renderSettingsPage() {
     sysNotifEnabled = typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.()
       ? systemPreference === 'true'
       : systemPreference !== 'false';
-    if (typeof window !== 'undefined' && window.PortalWebPush?.isIOS()) sysNotifEnabled = window.PortalWebPush.isEnabled();
+    if (typeof window !== 'undefined' && (window.PortalWebPush?.isIOS() || window.PortalWebPush?.supportsBackgroundPush?.())) sysNotifEnabled = window.PortalWebPush.isEnabled();
     localStorage.removeItem('bb_default_tab');
   } catch (_) {}
 
@@ -7791,7 +7791,7 @@ function renderStep2NotificationsHtml() {
   var perm = (typeof window !== 'undefined' && 'Notification' in window) ? Notification.permission : 'default';
   if (nativeApp) perm = localStorage.getItem('bb_notif_system_enabled') === 'true' ? 'granted' : 'default';
   var isIOS = typeof window !== 'undefined' && window.PortalWebPush?.isIOS();
-  if (isIOS && perm !== 'denied') perm = window.PortalWebPush.isEnabled() ? 'granted' : 'default';
+  if ((isIOS || window.PortalWebPush?.supportsBackgroundPush?.()) && perm !== 'denied') perm = window.PortalWebPush.isEnabled() ? 'granted' : 'default';
   var statusBadge = '';
   if (perm === 'granted') {
     statusBadge = '<span class="onboarding-status-pill granted"><svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Device Notifications Active</span>';
@@ -7887,7 +7887,7 @@ function renderStep2NotificationsHtml() {
 }
 
 function handleOnboardingEnableNotifications() {
-  if (typeof window !== 'undefined' && window.PortalWebPush?.isIOS()) {
+  if (typeof window !== 'undefined' && (window.PortalWebPush?.isIOS() || window.PortalWebPush?.supportsBackgroundPush?.())) {
     return window.requestNotificationPermission({ userGesture: true }).then(renderOnboardingWizardDom);
   }
   if (typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.()) {
@@ -7915,7 +7915,7 @@ function handleOnboardingEnableNotifications() {
 }
 
 function handleOnboardingTestNotification() {
-  if (typeof window !== 'undefined' && (window.Capacitor?.isNativePlatform?.() || window.PortalWebPush?.isIOS())) {
+  if (typeof window !== 'undefined' && (window.Capacitor?.isNativePlatform?.() || window.PortalWebPush?.isIOS() || window.PortalWebPush?.supportsBackgroundPush?.())) {
     return window.testNotificationPopup().then(renderOnboardingWizardDom);
   }
   if (typeof triggerPortalSystemNotification === 'function') {

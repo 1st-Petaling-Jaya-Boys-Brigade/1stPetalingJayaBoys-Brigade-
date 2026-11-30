@@ -20,7 +20,8 @@ function launch(options = {}) {
       style: {},
       focus() {},
       setAttribute() {},
-      appendChild(child) { this.child = child; child.parentNode = this; },
+      children: [],
+      appendChild(child) { this.child = child; this.children.push(child); child.parentNode = this; },
       addEventListener(type, fn) { handlers[type] = fn; },
       click() {
         clicked = true;
@@ -63,12 +64,13 @@ function launch(options = {}) {
     location: { protocol: 'https:' },
     matchMedia: () => ({ matches: Boolean(options.installed) }),
     Capacitor: options.native ? { isNativePlatform: () => true, getPlatform: () => 'android' } : undefined,
-    PortalWebPush: options.ios ? {
-      isIOS: () => true,
+    PortalWebPush: options.ios || options.backgroundPush ? {
+      isIOS: () => Boolean(options.ios),
+      supportsBackgroundPush: () => Boolean(options.backgroundPush),
       isEnabled: () => Boolean(options.enabled),
-      readyForSetup: () => Promise.resolve(Boolean(options.installed) && options.ready !== false),
+      readyForSetup: () => Promise.resolve((options.backgroundPush || Boolean(options.installed)) && options.ready !== false),
       enable: () => {
-        gestures.push(['ios', clicked]);
+        gestures.push([options.ios ? 'ios' : 'web-push', clicked]);
         return Promise.resolve();
       }
     } : undefined
@@ -151,4 +153,20 @@ test('installing after a browser deferral gives the app its own setup opportunit
   app.click('#portal-modal-ok');
   await appOffer;
   assert.deepEqual(app.gestures, [['browser', true]]);
+});
+
+
+test('previously opted-in desktop devices are offered background registration from a button click', async () => {
+  const portal = launch({
+    backgroundPush: true,
+    permission: 'granted',
+    preferences: new Map([['bb_notif_setup_offered_browser', 'true'], ['bb_notif_system_enabled', 'true']])
+  });
+  const offered = portal.window.maybeOfferNotificationSetup();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(portal.gestures, []);
+  portal.click('#portal-modal-ok');
+  assert.deepEqual(portal.gestures, [['web-push', true]]);
+  await offered;
+  assert.equal(portal.preferences.get('bb_notif_setup_offered_browser_background'), 'true');
 });

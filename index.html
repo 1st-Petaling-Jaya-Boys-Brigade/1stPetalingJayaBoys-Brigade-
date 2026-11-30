@@ -25,17 +25,17 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta http-equiv="X-Frame-Options" content="DENY">
-<script src="js/core/theme.js?v=20261130c"></script>
+<script src="js/core/theme.js?v=20261130d"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin="anonymous" referrerpolicy="no-referrer">
 <!-- Modular Stylesheets -->
-<link rel="stylesheet" href="css/variables.css?v=20261130c">
-<link rel="stylesheet" href="css/base.css?v=20261130c">
-<link rel="stylesheet" href="css/nav.css?v=20261130c">
-<link rel="stylesheet" href="css/components.css?v=20261130c">
-<link rel="stylesheet" href="css/admin.css?v=20261130c">
+<link rel="stylesheet" href="css/variables.css?v=20261130d">
+<link rel="stylesheet" href="css/base.css?v=20261130d">
+<link rel="stylesheet" href="css/nav.css?v=20261130d">
+<link rel="stylesheet" href="css/components.css?v=20261130d">
+<link rel="stylesheet" href="css/admin.css?v=20261130d">
 <style>
 /* ── Guaranteed Critical Pre-Auth Shield (Prevents Any Flash of Home/Header/Sidebar Before Login) ── */
 :root.auth-screen-active #site-header,
@@ -3296,31 +3296,31 @@
   </section>
 </dialog>
 
-<script src="js/config.js?v=20261130c"></script>
+<script src="js/config.js?v=20261130d"></script>
 <script src="assets/vendor/qrcode-generator.js?v=2.0.4" defer></script>
-<script src="js/core/install.js?v=20261130c" defer></script>
-<script src="js/api/supabase.js?v=20261130c"></script>
-<script src="js/api/web-push.js?v=20261130c"></script>
-<script src="js/api/fcm.js?v=20261130c"></script>
-<script src="js/core/session.js?v=20261130c"></script>
-<script src="js/core/rbac.js?v=20261130c"></script>
-<script src="js/core/utils.js?v=20261130c"></script>
-<script src="js/core/ui.js?v=20261130c"></script>
-<script src="js/core/loading.js?v=20261130c"></script>
-<script src="js/modules/member.js?v=20261130c"></script>
-<script src="js/api/sheets.js?v=20261130c"></script>
-<script src="js/modules/attendance.js?v=20261130c"></script>
-<script src="js/modules/announcements.js?v=20261130c"></script>
-<script src="js/modules/gallery.js?v=20261130c"></script>
-<script src="js/modules/resources.js?v=20261130c"></script>
-<script src="js/modules/calendar.js?v=20261130c"></script>
-<script src="js/modules/orders.js?v=20261130c"></script>
-<script src="js/modules/forms.js?v=20261130c"></script>
-<script src="js/modules/badges.js?v=20261130c"></script>
-<script src="js/modules/tasks.js?v=20261130c"></script>
-<script src="js/modules/admin.js?v=20261130c"></script>
-<script src="js/modules/forum.js?v=20261130c"></script>
-<script src="js/modules/arcade.js?v=20261130c"></script>
+<script src="js/core/install.js?v=20261130d" defer></script>
+<script src="js/api/supabase.js?v=20261130d"></script>
+<script src="js/api/web-push.js?v=20261130d"></script>
+<script src="js/api/fcm.js?v=20261130d"></script>
+<script src="js/core/session.js?v=20261130d"></script>
+<script src="js/core/rbac.js?v=20261130d"></script>
+<script src="js/core/utils.js?v=20261130d"></script>
+<script src="js/core/ui.js?v=20261130d"></script>
+<script src="js/core/loading.js?v=20261130d"></script>
+<script src="js/modules/member.js?v=20261130d"></script>
+<script src="js/api/sheets.js?v=20261130d"></script>
+<script src="js/modules/attendance.js?v=20261130d"></script>
+<script src="js/modules/announcements.js?v=20261130d"></script>
+<script src="js/modules/gallery.js?v=20261130d"></script>
+<script src="js/modules/resources.js?v=20261130d"></script>
+<script src="js/modules/calendar.js?v=20261130d"></script>
+<script src="js/modules/orders.js?v=20261130d"></script>
+<script src="js/modules/forms.js?v=20261130d"></script>
+<script src="js/modules/badges.js?v=20261130d"></script>
+<script src="js/modules/tasks.js?v=20261130d"></script>
+<script src="js/modules/admin.js?v=20261130d"></script>
+<script src="js/modules/forum.js?v=20261130d"></script>
+<script src="js/modules/arcade.js?v=20261130d"></script>
 
 <script>
 
@@ -4692,7 +4692,7 @@ async function openDeepLinkedTask(targetId, category) {
 
   if (typeof openTaskDetail === 'function') {
     openTaskDetail(resolvedId);
-    if (category === 'task_comment' || category === 'mention') {
+    if (category === 'task_comment') {
       if (typeof fetchRemoteTaskComments === 'function') {
         fetchRemoteTaskComments(resolvedId).catch(function() {});
       }
@@ -4897,7 +4897,7 @@ function persistPortalInboxNotifications() {
     var dismissed = getDismissedNotifIds();
     var toStore = _allPortalNotifications
       .filter(function(n) {
-        return n && n.id && n.unread !== false && dismissed.indexOf(n.id) === -1 &&
+        return n && n.id && !isGalleryHighlightNotification(n) && n.unread !== false && dismissed.indexOf(n.id) === -1 &&
           n.id !== 'notif-parade' && n.id !== 'notif-band' && n.id !== 'notif-orders' && n.id !== 'notif-leaderboard';
       })
       .slice(0, 150)
@@ -4925,7 +4925,7 @@ function hydratePersistedInboxNotifications() {
     var dismissed = getDismissedNotifIds();
     var accTs = (typeof getAccountCreationTimestamp === 'function') ? getAccountCreationTimestamp() : 0;
     parsed.forEach(function(item) {
-      if (!item || !item.id || dismissed.indexOf(item.id) !== -1) return;
+      if (!item || !item.id || isGalleryHighlightNotification(item) || dismissed.indexOf(item.id) !== -1) return;
       if (accTs > 0 && item.timestamp && item.timestamp < (accTs - 60000)) return;
       if (_allPortalNotifications.some(function(existing) { return existing && existing.id === item.id; })) return;
       var notifCopy = Object.assign({}, item, {
@@ -4963,8 +4963,12 @@ function markNotifSeen(id) {
   } catch (_) {}
 }
 
+function isGalleryHighlightNotification(item) {
+  return item.routeCategory === 'highlight' || String(item.id).startsWith('notif-highlight-');
+}
+
 function pushPortalNotification(notif, isSilent, isLive) {
-  if (!notif || !notif.id) return false;
+  if (!notif || !notif.id || isGalleryHighlightNotification(notif)) return false;
   var accTs = (typeof getAccountCreationTimestamp === 'function') ? getAccountCreationTimestamp() : 0;
   if (accTs > 0 && notif.timestamp && notif.timestamp < (accTs - 60000)) {
     return false;
@@ -5443,7 +5447,7 @@ function syncTaskNotifications(tasks, isSilent) {
     }
   });
 
-  // 3B. Mentions in Task Comments
+  // 3B. Task comment recipients and mentions
   var getCommentsFn = (typeof getTaskComments === 'function')
     ? getTaskComments
     : (typeof window !== 'undefined' && typeof window.getTaskComments === 'function' ? window.getTaskComments : null);
@@ -5457,14 +5461,19 @@ function syncTaskNotifications(tasks, isSilent) {
         var notifId = 'notif-mention-' + c.id;
         if (dismissed.indexOf(notifId) !== -1) return;
 
-        var isSelfComment = (myEmail && c.author_email && c.author_email.toLowerCase().trim() === myEmail.toLowerCase().trim())
-          || (myName && c.author_name && c.author_name.toLowerCase().trim() === myName.toLowerCase().trim());
+        var isSelfComment = myEmail && c.author_email
+          ? c.author_email.toLowerCase().trim() === myEmail.toLowerCase().trim()
+          : myName && c.author_name && c.author_name.toLowerCase().trim() === myName.toLowerCase().trim();
+        var isCommentAssignee = !isSelfComment && Array.isArray(c.assignee_notification) &&
+          [myIc, myName, myEmail].some(function(identity) {
+            return identity && c.assignee_notification.includes(String(identity).trim().toLowerCase());
+          });
         if (isSelfComment && !isExplicitSelfMention(c.text, myName, myEmail)) return;
 
         var cMeta = getTaskNotifDateMeta(c.edited_at || c.created_at);
 
         var isMentioned = checkFn ? checkFn(c.text, c.author_email, c.author_name, myName, myEmail, myDept, myRank) : false;
-        if (isMentioned) {
+        if (isMentioned || isCommentAssignee) {
           var existing = _allPortalNotifications.find(function(n) { return n.id === notifId; });
           if (!existing) {
             var cSnippet = (c.text || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -5478,7 +5487,9 @@ function syncTaskNotifications(tasks, isSilent) {
               group: cMeta.group,
               timestamp: cMeta.timestamp,
               icon: '<svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--accent);"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
-              title: (c.author_name ? (c.author_name + ' mentioned you in a task') : 'You were mentioned in a task'),
+              title: isMentioned
+                ? (c.author_name ? c.author_name + ' mentioned you in a task' : 'You were mentioned in a task')
+                : (c.author_name || 'A member') + ' commented on your task',
               snippet: cSnippet,
               time: cMeta.time,
               unread: true,
@@ -5584,7 +5595,7 @@ function syncFormNotifications(formsList, isSilent) {
   var dismissed = getDismissedNotifIds();
 
   list.forEach(function(f) {
-    if (!f || !f.id) return;
+    if (!f || !f.id || (!f.published_at && (f.status === 'paused' || f.active === false))) return;
     var notifId = 'notif-form-' + f.id;
     if (dismissed.indexOf(notifId) !== -1) return;
     var existing = _allPortalNotifications.find(function(n) { return n.id === notifId; });
@@ -5595,47 +5606,14 @@ function syncFormNotifications(formsList, isSilent) {
         tab: 'order',
         targetId: String(f.id),
         routeCategory: 'form',
-        timestamp: getPortalNotificationTimestamp(f),
+        timestamp: getPortalNotificationTimestamp({ ...f, created_at: f.published_at || f.created_at }),
         group: 'Today',
         icon: '<svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
-        title: 'New Form Available: ' + (f.title || 'Portal Form'),
-        snippet: (f.description || 'Open to submit response online.').slice(0, 70),
+        title: 'New Form Available: ' + (f.name || f.title || 'Portal Form'),
+        snippet: (f.desc || f.description || 'Open to submit response online.').slice(0, 70),
         time: 'Today',
         unread: true,
         action: function() { handlePortalNotificationDeepLink({ tab: 'order', targetId: String(f.id), category: 'form', notifId: notifId }); }
-      }, isSilent);
-    }
-  });
-
-  renderNotifications();
-}
-
-function syncHighlightNotifications(highlightsList, isSilent) {
-  var list = Array.isArray(highlightsList) ? highlightsList : (typeof storyHighlights !== 'undefined' ? storyHighlights : []);
-  if (!Array.isArray(list) || !list.length) return;
-  var dismissed = getDismissedNotifIds();
-
-  list.forEach(function(h) {
-    if (!h || (!h.id && !h.title)) return;
-    var hKey = h.id || h.title;
-    var notifId = 'notif-highlight-' + hKey;
-    if (dismissed.indexOf(notifId) !== -1) return;
-    var existing = _allPortalNotifications.find(function(n) { return n.id === notifId; });
-    if (!existing) {
-      pushPortalNotification({
-        id: notifId,
-        category: 'announcements',
-        tab: 'gallery',
-        targetId: String(hKey),
-        routeCategory: 'highlight',
-        timestamp: getPortalNotificationTimestamp(h),
-        group: 'Today',
-        icon: '<svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/></svg>',
-        title: 'New Story Highlight: ' + (h.title || 'Gallery Highlight'),
-        snippet: 'Explore latest photos in ' + (h.title || 'company gallery') + '!',
-        time: 'Today',
-        unread: true,
-        action: function() { handlePortalNotificationDeepLink({ tab: 'gallery', targetId: String(hKey), category: 'highlight', notifId: notifId }); }
       }, isSilent);
     }
   });
@@ -5823,9 +5801,6 @@ function syncAllPortalNotifications(isSilent) {
   if (typeof syncFormNotifications === 'function') {
     syncFormNotifications(null, isSilent);
   }
-  if (typeof syncHighlightNotifications === 'function') {
-    syncHighlightNotifications(null, isSilent);
-  }
   if (typeof loadForumPosts === 'function') {
     promises.push(loadForumPosts(isSilent).then(function(posts) {
       if (typeof syncForumNotifications === 'function') syncForumNotifications(posts, isSilent);
@@ -5850,7 +5825,7 @@ function renderNotifications() {
   var accTs = (typeof getAccountCreationTimestamp === 'function') ? getAccountCreationTimestamp() : 0;
   // Filter out any dismissed notifications so they never show up again
   var activeList = _allPortalNotifications.filter(function(n) {
-    if (dismissed.indexOf(n.id) !== -1) return false;
+    if (dismissed.indexOf(n.id) !== -1 || isGalleryHighlightNotification(n)) return false;
     // Strip legacy mock notifications
     if (n.id === 'notif-parade' || n.id === 'notif-band' || n.id === 'notif-orders' || n.id === 'notif-leaderboard') {
       return false;
@@ -6465,7 +6440,6 @@ window.parseNotificationRouteFromLocation = parseNotificationRouteFromLocation;
 window.handlePortalNotificationDeepLink = handlePortalNotificationDeepLink;
 window.syncAnnouncementNotifications = syncAnnouncementNotifications;
 window.syncFormNotifications      = syncFormNotifications;
-window.syncHighlightNotifications = syncHighlightNotifications;
 window.syncResourceNotifications  = syncResourceNotifications;
 window.syncForumNotifications     = syncForumNotifications;
 window.syncAllPortalNotifications = syncAllPortalNotifications;

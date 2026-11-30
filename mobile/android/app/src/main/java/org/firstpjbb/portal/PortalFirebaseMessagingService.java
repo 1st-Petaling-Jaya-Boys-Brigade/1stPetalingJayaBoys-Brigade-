@@ -129,10 +129,17 @@ public class PortalFirebaseMessagingService extends FirebaseMessagingService {
                 }
             }
 
-            // Deterministic notification tag and ID so repeated/overlapping updates never create stacked duplicate cards
-            String notifTag = "portal_" + (targetId != null && !targetId.trim().isEmpty() ? targetId.trim() : (category + "_" + Math.abs((title + ":" + body).hashCode() % 100000)));
+            // Deduplicate copies of one comment without swallowing distinct comments on the same task.
+            String eventId = data != null ? data.get("notifId") : null;
+            boolean hasCommentEvent = "task_comment".equals(category) && eventId != null
+                && eventId.matches("notif-mention-[A-Za-z0-9_-]{1,80}");
+            String notifTag = hasCommentEvent ? eventId
+                : "portal_" + (targetId != null && !targetId.trim().isEmpty() ? targetId.trim()
+                : (category + "_" + Math.abs((title + ":" + body).hashCode() % 100000)));
             int notifId;
-            if (targetId != null && !targetId.trim().isEmpty()) {
+            if (hasCommentEvent) {
+                notifId = Math.abs(eventId.hashCode() % 100000) + 1000;
+            } else if (targetId != null && !targetId.trim().isEmpty()) {
                 notifId = Math.abs(targetId.trim().hashCode() % 100000) + 1000;
             } else {
                 notifId = Math.abs((title + ":" + category).hashCode() % 100000) + 1000;

@@ -5044,6 +5044,30 @@ function queueTaskBriefEdit(el, field, event) {
   paintTaskBriefDraftStatus(id);
 }
 
+function dispatchTaskBriefMentions(id, title, text, previousText) {
+  if (typeof resolveMentionTargets !== 'function' || typeof sendPortalPushNotification !== 'function' || !text?.includes('@')) return;
+  var previous = resolveMentionTargets(previousText || '');
+  var current = resolveMentionTargets(text);
+  var session = typeof sessionGet === 'function' ? sessionGet : function() { return ''; };
+  var authorKeys = [session('name'), session('email'), session('ic')].flatMap(taskAssigneeTokens);
+  var priorKeys = (previous.targetUsers || []).flatMap(taskAssigneeTokens);
+  var users = (current.targetUsers || []).filter(function(value) {
+    var key = value.trim().toLowerCase();
+    return !authorKeys.includes(key) && !priorKeys.includes(key);
+  });
+  var topics = (current.topics || []).filter(function(topic) { return !(previous.topics || []).includes(topic); });
+  if (!users.length && !topics.length) return;
+  sendPortalPushNotification({
+    type: 'mention',
+    title: (session('name') || 'A teammate') + ' mentioned you in a task brief',
+    body: (title || 'Task Brief') + ': ' + (typeof cleanSnippet === 'function' ? cleanSnippet(text, 140) : text.slice(0, 140)),
+    targetUsers: users,
+    targetTopics: topics,
+    tab: 'tasks',
+    targetId: id
+  }).catch(function() {});
+}
+
 async function flushTaskBriefDraft(draft) {
   if (!draft || draft.saving || draft.problem) return;
   clearTimeout(draft.timer);
@@ -5072,47 +5096,8 @@ async function flushTaskBriefDraft(draft) {
       else storeTaskBriefDraft(draft);
       broadcastTaskBriefSaved(id);
 
-      // Dispatch push notification for newly added @mentions in task brief description
-      if (field === 'description' && typeof resolveMentionTargets === 'function') {
-        var briefDispatcher = (typeof sendPortalPushNotification === 'function')
-          ? sendPortalPushNotification
-          : (typeof window !== 'undefined' && typeof window.sendPortalPushNotification === 'function' ? window.sendPortalPushNotification : null);
-        if (briefDispatcher) {
-          var prevMentions = resolveMentionTargets(getTaskBriefBody(base) || '');
-          var nextMentions = resolveMentionTargets(value || '');
-          var myNameLower = (typeof sessionGet === 'function' ? (sessionGet('name') || '') : '').toLowerCase().trim();
-          var myEmailLower = (typeof sessionGet === 'function' ? (sessionGet('email') || '') : '').toLowerCase().trim();
-          var prevUserSet = new Set((prevMentions.targetUsers || []).map(function(u) { return String(u).toLowerCase().trim(); }));
-          var newUsers = (nextMentions.targetUsers || []).filter(function(u) {
-            var lu = String(u || '').toLowerCase().trim();
-            return lu && !prevUserSet.has(lu) && lu !== myNameLower && lu !== myEmailLower;
-          });
-          var prevTopicSet = new Set(prevMentions.topics || []);
-          var newTopics = (nextMentions.topics || []).filter(function(tp) { return tp && !prevTopicSet.has(tp); });
-          var authorLabel = (typeof sessionGet === 'function' ? sessionGet('name') : '') || 'A teammate';
-          var taskLabel = (result.task && result.task.title) || (task && task.title) || 'Task Brief';
-          var cleanBriefSnippet = (typeof cleanSnippet === 'function') ? cleanSnippet(value, 140) : String(value || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
-          if (newUsers.length > 0) {
-            briefDispatcher({
-              type: 'mention',
-              title: authorLabel + ' mentioned you in a task brief',
-              body: taskLabel + ': ' + cleanBriefSnippet,
-              targetUsers: newUsers,
-              tab: 'tasks',
-              targetId: id
-            }).catch(function() {});
-          }
-          newTopics.forEach(function(deptTopic) {
-            briefDispatcher({
-              type: 'mention',
-              title: authorLabel + ' mentioned you in a task brief',
-              body: taskLabel + ': ' + cleanBriefSnippet,
-              targetTopic: deptTopic,
-              tab: 'tasks',
-              targetId: id
-            }).catch(function() {});
-          });
-        }
+      if (field === 'description' && result.saved) {
+        dispatchTaskBriefMentions(id, result.task.title || task.title, value, getTaskBriefBody(base));
       }
     } else {
       draft.problem = 'conflict';
@@ -6226,6 +6211,7 @@ async function saveEditTaskComment(taskId, commentId) {
     await withSmartButtonLock(saveButton, async function() {
       var edited = { id: targetComment.id, text: updatedText, edited_at: new Date().toISOString() };
       var saved = await saveTaskComments(tid, comments, { editedComment: edited });
+      if (saved) dispatchTaskCommentNotification(findManagedTask(tid), Object.assign({}, targetComment, edited), targetComment.text);
       if (!editor.isConnected) return;
       if (!saved) {
         showToast('Could not save the comment. Your edit is still here.', 'warning');
@@ -6369,6 +6355,36 @@ function isUserMentionedInComment(text, authorEmail, authorName, myName, myEmail
   return false;
 }
 
+function dispatchTaskCommentNotification(task, comment, previousText) {
+  if (!task || typeof sendPortalPushNotification !== 'function') return;
+  var resolve = typeof resolveMentionTargets === 'function' ? resolveMentionTargets : function() { return {}; };
+  var resolved = resolve(comment.text, undefined, true);
+  var edited = previousText !== undefined;
+  var previous = edited ? resolve(previousText, undefined, true) : {};
+  var authorKeys = [comment.author_email, comment.author_name, typeof sessionGet === 'function' && sessionGet('ic')]
+    .flatMap(taskAssigneeTokens);
+  var assignees = comment.assignee_notification || [];
+  var mentioned = (resolved.targetUsers || []).filter(function(key) {
+    return !(previous.targetUsers || []).includes(key) && (!edited || !assignees.includes(key.toLowerCase()));
+  });
+  var topics = (resolved.topics || []).filter(function(topic) { return !(previous.topics || []).includes(topic); });
+  var recipients = edited ? mentioned : assignees.concat(mentioned);
+  var users = Array.from(new Set(recipients.flatMap(taskAssigneeTokens).filter(function(key) {
+    return key !== 'unassigned' && !authorKeys.includes(key);
+  })));
+  if (!users.length && !topics.length) return;
+  sendPortalPushNotification({
+    type: 'task_comment',
+    title: (comment.author_name || 'A member') + (edited ? ' mentioned you in a task comment' : ' commented on a task'),
+    body: (task.title || 'Task') + ': ' + (typeof cleanSnippet === 'function' ? cleanSnippet(comment.text, 140) : comment.text.slice(0, 140)),
+    targetUsers: users,
+    targetTopics: topics,
+    tab: 'tasks',
+    targetId: task.id,
+    eventId: 'notif-mention-' + comment.id
+  }).catch(function() {});
+}
+
 var _isSubmittingComment = false;
 
 /**
@@ -6393,7 +6409,8 @@ async function handleTaskCommentSubmit(input) {
     return;
   }
   var tid = (input && input.dataset && input.dataset.taskId) || (typeof window !== 'undefined' && window._activeDetailTaskId) || (typeof global !== 'undefined' && global._activeDetailTaskId) || _activeDetailTaskId;
-  if (!tid || !findManagedTask(tid)) return;
+  var task = tid && findManagedTask(tid);
+  if (!task) return;
   var authorName = (typeof sessionGet === 'function' ? sessionGet('name') : '') || 'Member';
   var authorEmail = (typeof sessionGet === 'function' ? sessionGet('email') : '') || '';
   if (!authorEmail) return;
@@ -6403,7 +6420,9 @@ async function handleTaskCommentSubmit(input) {
     input.value = '';
     if (input.tagName === 'DIV') input.innerHTML = '';
 
+    var assigneeKeys = getTaskAssigneeKeys(task);
     var newComment = {
+      assignee_notification: assigneeKeys.length ? assigneeKeys : taskAssigneeTokens(task.assignee_name || task.assignee),
       id: 'cmt_' + crypto.randomUUID(),
       task_id: tid,
       author_name: authorName,
@@ -6429,65 +6448,7 @@ async function handleTaskCommentSubmit(input) {
       showToast(saved ? 'Comment posted successfully!' : 'Comment saved on this device. Sync failed.', saved ? 'success' : 'warning', 1500);
     }
 
-    // Real-time WhatsApp-style FCM push notification for task comments & mentions
-    var commentDispatcher = (typeof sendPortalPushNotification === 'function')
-      ? sendPortalPushNotification
-      : (typeof window !== 'undefined' && typeof window.sendPortalPushNotification === 'function' ? window.sendPortalPushNotification : null);
-    if (commentDispatcher) {
-      var taskObj = findManagedTask(tid);
-      var targetUsers = [];
-      if (taskObj) {
-        if (taskObj.assignee_ic) {
-          taskObj.assignee_ic.split(',').forEach(function(ic) {
-            var trimmed = ic.trim();
-            if (trimmed && trimmed.toLowerCase() !== authorEmail.toLowerCase()) targetUsers.push(trimmed);
-          });
-        }
-        if (taskObj.creator_email && taskObj.creator_email.toLowerCase() !== authorEmail.toLowerCase()) {
-          targetUsers.push(taskObj.creator_email.trim());
-        }
-      }
-      var mentionRes = (typeof resolveMentionTargets === 'function')
-        ? resolveMentionTargets(commentText)
-        : ((typeof window !== 'undefined' && typeof window.resolveMentionTargets === 'function')
-          ? window.resolveMentionTargets(commentText)
-          : { targetUsers: [], topics: [] });
-      if (Array.isArray(mentionRes.targetUsers)) {
-        mentionRes.targetUsers.forEach(function(u) {
-          if (u && targetUsers.indexOf(u) === -1) targetUsers.push(u);
-        });
-      }
-      var isAllMention = hasPortalMention(commentText, ['all', 'everyone', 'everybody']);
-      var cleanCommentText = (typeof cleanSnippet === 'function')
-        ? cleanSnippet(commentText, 140)
-        : (commentText || '').replace(/&nbsp;/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
-      commentDispatcher({
-        type: 'task_comment',
-        title: authorName + ' commented on a task',
-        body: (taskObj ? taskObj.title + ': ' : '') + cleanCommentText,
-        targetTopic: isAllMention ? 'announcements' : null,
-        targetUsers: targetUsers,
-        tab: 'tasks',
-        targetId: tid
-      }).catch(function(err) {
-        console.warn('Task comment FCM push error:', err);
-      });
-
-      if (Array.isArray(mentionRes.topics)) {
-        mentionRes.topics.forEach(function(deptTopic) {
-          if (deptTopic && deptTopic !== 'announcements') {
-            commentDispatcher({
-              type: 'task_comment',
-              title: authorName + ' mentioned department in task comment',
-              body: (taskObj ? taskObj.title + ': ' : '') + cleanCommentText,
-              targetTopic: deptTopic,
-              tab: 'tasks',
-              targetId: tid
-            }).catch(function() {});
-          }
-        });
-      }
-    }
+    if (saved) dispatchTaskCommentNotification(task, newComment);
   };
   try {
     if (button && typeof withSmartButtonLock === 'function') await withSmartButtonLock(button, submit);
@@ -9112,6 +9073,7 @@ async function handleCreateTaskSubmit(e) {
           }
           if (assigneeName) publishTaskAssignment(localTask);
           if (localTask.due_date) notifyTaskDueUrgency(localTask);
+          dispatchTaskBriefMentions(saved.id, localTask.title, getTaskBriefBody(localTask.description));
           return saved.id;
         } else if (!inserted) {
           throw new Error('Server returned empty task response');
@@ -9145,6 +9107,8 @@ async function handleCreateTaskSubmit(e) {
             window.PortalRealtime.broadcast('tasks', 'create', localTask);
           }
           if (assigneeName) publishTaskAssignment(localTask);
+          if (localTask.due_date) notifyTaskDueUrgency(localTask);
+          dispatchTaskBriefMentions(doubleCheckRow.id, localTask.title, getTaskBriefBody(localTask.description));
           return doubleCheckRow.id;
         }
 
