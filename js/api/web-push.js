@@ -22,6 +22,12 @@
     return isIOS() && (navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches);
   }
 
+  function supportsBackgroundPush() {
+    return !window.Capacitor?.isNativePlatform?.() && !window.AndroidFCM &&
+      window.isSecureContext !== false && window.location?.protocol !== 'file:' &&
+      'PushManager' in window && 'serviceWorker' in navigator && (!isIOS() || isInstalled());
+  }
+
   function read(storage, key) {
     try { return JSON.parse(storage.getItem(key)); } catch (_) { return null; }
   }
@@ -85,7 +91,7 @@
   }
 
   function prepare() {
-    if (!pendingKey && endpoint && isInstalled() && 'PushManager' in window && 'serviceWorker' in navigator) {
+    if (!pendingKey && endpoint && supportsBackgroundPush()) {
       pendingKey = Promise.all([
         navigator.serviceWorker.ready,
         fetch(endpoint, { credentials: 'omit', signal: AbortSignal.timeout(8000) }).then(response => {
@@ -107,20 +113,22 @@
   }
 
   function readyForSetup() {
-    if (!isInstalled() || !window.Notification || window.Notification.permission === 'denied') return false;
+    if (!supportsBackgroundPush() || !window.Notification || window.Notification.permission === 'denied') return false;
     return prepare() || false;
   }
 
   function isEnabled() {
     const device = read(localStorage, deviceRecordKey);
-    return Boolean(isInstalled() && member() && device?.member === member() && window.Notification?.permission === 'granted');
+    return Boolean(supportsBackgroundPush() && member() && device?.member === member() && window.Notification?.permission === 'granted');
   }
 
   async function subscribe() {
-    if (!isInstalled()) throw new Error('Open the portal from its Home Screen icon to enable notifications.');
-    if (!('PushManager' in window) || !window.Notification) throw new Error('Home Screen notifications require iOS or iPadOS 16.4 or newer.');
+    if (isIOS() && !isInstalled()) throw new Error('Open the portal from its Home Screen icon to enable notifications.');
+    if (!supportsBackgroundPush() || !window.Notification) {
+      throw new Error(isIOS() ? 'Home Screen notifications require iOS or iPadOS 16.4 or newer.' : 'Background notifications are unavailable in this browser.');
+    }
     if (!member() || !email()) throw new Error('Sign in to the portal to enable notifications.');
-    if (window.Notification.permission === 'denied') throw new Error('Allow notifications for the portal in iPhone or iPad Settings.');
+    if (window.Notification.permission === 'denied') throw new Error('Allow portal notifications in your device or browser settings.');
     if (!registration || !applicationKey) {
       prepare();
       throw new Error('Notifications are getting ready. Try again in a moment.');
@@ -134,8 +142,8 @@
     try {
       subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: applicationKey });
     } catch (error) {
-      if (error.name === 'NotAllowedError') throw new Error('Allow notifications for the portal in iPhone or iPad Settings, then try again.');
-      throw new Error('This device could not subscribe. Open the portal from the Home Screen and try again.');
+      if (error.name === 'NotAllowedError') throw new Error('Allow portal notifications in your device or browser settings, then try again.');
+      throw new Error('This device could not subscribe to background notifications. Try again from Settings.');
     }
     if (version !== sessionVersion || currentMember !== member()) {
       await subscription.unsubscribe();
@@ -177,11 +185,11 @@
     return changeInProgress;
   }
 
-  async function disable() {
+  async function disable(keepPreference) {
     const version = ++sessionVersion;
     const device = read(localStorage, deviceRecordKey);
     localStorage.removeItem(deviceRecordKey);
-    if (isInstalled()) localStorage.setItem('bb_notif_system_enabled', 'false');
+    if (!keepPreference && (device || supportsBackgroundPush())) localStorage.setItem('bb_notif_system_enabled', 'false');
     if (!device) return;
     const remove = request('unregister', { endpoint: device.endpoint, deviceKey: device.deviceKey });
     const unsubscribe = (async () => {
@@ -204,7 +212,7 @@
     const token = savedSignIn()?.token;
     sessionStorage.removeItem(signInKey);
     localStorage.removeItem(signInKey);
-    return Promise.allSettled([disable(), token && request('signout', { token })]);
+    return Promise.allSettled([disable(true), token && request('signout', { token })]);
   }
 
   async function test() {
@@ -221,6 +229,7 @@
       if (typeof meta.title === 'string' && meta.title) payload.title = meta.title.slice(0, 80);
       if (typeof meta.body === 'string' && meta.body) payload.body = meta.body.slice(0, 160);
       if (typeof meta.tab === 'string' && meta.tab) payload.tab = meta.tab.slice(0, 32);
+      if (typeof meta.eventId === 'string') payload.eventId = meta.eventId.slice(0, 100);
     }
     return request('notify', payload, 25000)
       .then(result => Boolean(result && ((result.sent || 0) > 0 || (result.fcmSent || 0) > 0))).catch(() => false);
@@ -269,6 +278,6 @@
     return request('payment_proof_delete', { order, token: adminToken });
   }
 
-  window.PortalWebPush = { isIOS, isEnabled, readyForSetup, authorize, saveSession, enable, disable, signOut, test, notify, uploadPaymentProof, viewPaymentProof, deletePaymentProof };
+  window.PortalWebPush = { isIOS, supportsBackgroundPush, isEnabled, readyForSetup, authorize, saveSession, enable, disable, signOut, test, notify, uploadPaymentProof, viewPaymentProof, deletePaymentProof };
   prepare();
 })();

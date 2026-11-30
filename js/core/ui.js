@@ -1621,6 +1621,16 @@
             };
             if (!notifOpts.silent) notifOpts.vibrate = [200, 100, 200, 100, 200];
 
+            // Match the server push's task comment tag within the same worker registration.
+            if (routeMeta.category === 'task_comment' && window.PortalWebPush?.isEnabled?.() &&
+                typeof navigator !== 'undefined' && navigator.serviceWorker?.ready) {
+              notifOpts.renotify = false;
+              navigator.serviceWorker.ready.then(function(registration) {
+                if (Date.now() - now < 1000) return registration.showNotification(notifTitle, notifOpts);
+              }).catch(function() {});
+              return null;
+            }
+
             // Directly spawn native desktop OS notification (Windows Action Center Toast)
             try {
               var notif = new Notification(notifTitle, notifOpts);
@@ -1679,11 +1689,11 @@
         return 'error';
       }
     }
-    if (typeof window !== 'undefined' && window.PortalWebPush?.isIOS()) {
+    if (typeof window !== 'undefined' && (window.PortalWebPush?.isIOS() || window.PortalWebPush?.supportsBackgroundPush?.())) {
       if (!options?.userGesture) return 'default';
       try {
         await window.PortalWebPush.enable();
-        showToast('iPhone or iPad notifications enabled.', 'success', 2500, { silent: true });
+        showToast('Background notifications enabled on this device.', 'success', 2500, { silent: true });
         return 'granted';
       } catch (error) {
         showToast(error.message, 'warning', 5000, { silent: true });
@@ -1738,21 +1748,23 @@
     var member = typeof sessionGet === 'function' && sessionGet('ic');
     if (!member) return;
 
-    var iosPush = window.PortalWebPush?.isIOS() ? window.PortalWebPush : null;
-    var setupKey = notificationSetupKey();
+    var webPush = window.PortalWebPush;
+    var supportsBackground = webPush?.supportsBackgroundPush?.();
+    var backgroundPush = webPush?.isIOS() || supportsBackground ? webPush : null;
+    var setupKey = notificationSetupKey() + (supportsBackground && !webPush.isIOS() ? '_background' : '');
 
     function canOffer() {
       var preference = localStorage.getItem('bb_notif_system_enabled');
       var permission = window.Notification?.permission;
       if (notificationSetupOffered || sessionGet('ic') !== member || document.querySelector('.portal-onboarding-overlay') ||
           localStorage.getItem(setupKey) || preference === 'false' || !permission || permission === 'denied') return false;
-      if (iosPush) return !iosPush.isEnabled();
+      if (backgroundPush) return !backgroundPush.isEnabled();
       return permission === 'default' || (setupKey === 'bb_notif_setup_offered_installed' && permission === 'granted');
     }
 
     try {
       if (!canOffer()) return;
-      if (iosPush && (!await iosPush.readyForSetup() || !canOffer())) return;
+      if (backgroundPush && (!await backgroundPush.readyForSetup() || !canOffer())) return;
       notificationSetupOffered = true;
       var permission = await showConfirmModal(
         'Get pop-up alerts for company updates, tasks, and reminders. You can change notifications and sound in Settings.',
@@ -1775,11 +1787,11 @@
 
   async function testNotificationPopup() {
     if (typeof window === 'undefined') return;
-    if (window.PortalWebPush?.isIOS()) {
+    if ((window.PortalWebPush?.isIOS() || window.PortalWebPush?.supportsBackgroundPush?.())) {
       try {
         await window.PortalWebPush.test();
-        var iosToggle = document.getElementById('settings-toggle-sysnotif');
-        if (iosToggle) iosToggle.checked = true;
+        var webPushToggle = document.getElementById('settings-toggle-sysnotif');
+        if (webPushToggle) webPushToggle.checked = true;
         showToast('Test push sent. Check your banner or Notification Center.', 'success', 3500, { silent: true });
       } catch (error) {
         showToast(error.message, 'warning', 5000, { silent: true });

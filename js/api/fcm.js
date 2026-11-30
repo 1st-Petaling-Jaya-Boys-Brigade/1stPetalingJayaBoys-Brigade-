@@ -109,7 +109,7 @@
    * @param {Array<Object>} [memberDirectory]
    * @returns {{ targetUsers: Array<string>, topics: Array<string> }}
    */
-  function resolveMentionTargets(text, memberDirectory) {
+  function resolveMentionTargets(text, memberDirectory, useMemberKeys) {
     if (typeof text !== 'string' || !text.includes('@')) return { targetUsers: [], topics: [] };
     var targetUsers = new Set();
     var topics = new Set();
@@ -118,7 +118,9 @@
     var membersByMention = new Map();
     directory.forEach(function(member) {
       [member.name, member.email, member.ic].map(normalizeMentionName).filter(Boolean).forEach(function(name) {
-        if (!membersByMention.has(name)) membersByMention.set(name, member.name.trim());
+        var identifier = String(useMemberKeys ? member.email || member.ic || member.name : member.name).trim();
+        if (!membersByMention.has(name)) membersByMention.set(name, identifier);
+        else if (useMemberKeys && membersByMention.get(name) !== identifier) membersByMention.set(name, null);
       });
     });
     var groupTopics = {
@@ -131,7 +133,8 @@
     for (var match of plainText.matchAll(matcher)) {
       var mention = normalizeMentionName(match[2]);
       if (Object.hasOwn(groupTopics, mention)) topics.add(groupTopics[mention]);
-      if (membersByMention.has(mention)) targetUsers.add(membersByMention.get(mention));
+      var identifier = membersByMention.get(mention);
+      if (identifier) targetUsers.add(identifier);
     }
 
     return {
@@ -342,7 +345,7 @@
    * - 'announcement': Broadcasts to topic "announcements" + personal mentions
    * - 'task_assigned': Sends to assigned member's personal topics or department topic
    * - 'mention': Sends to mentioned members' personal topics
-   * - 'task_comment': Sends to creator, assignees, and mentioned members
+   * - 'task_comment': Sends to assignees and mentioned members
    * - 'resource': Sends to announcements, NCO, or Officer topic based on visibility
    * - 'order_status': Sends to customer's personal topic
    * - 'forum_reply': Sends to post author's and mentioned members' personal topics
@@ -352,6 +355,8 @@
    * @param {string} params.title - Display title
    * @param {string} params.body - Message or description text
    * @param {string} [params.targetTopic] - Explicit target topic
+   * @param {Array<string>} [params.targetTopics] - Explicit mention topics
+   * @param {string} [params.eventId] - Stable ID for a notification raised by a saved event
    * @param {Array<string>} [params.targetUsers] - Identifiers (emails/ICs/names) of target recipients
    * @param {string} [params.targetDept] - Department name (e.g. "logistics")
    * @param {string} [params.tab] - Navigation tab ("home", "tasks", "orders", "forum", "resources")
@@ -376,6 +381,8 @@
     if (params.targetTopic) {
       sendTopic(params.targetTopic);
     }
+
+    if (Array.isArray(params.targetTopics)) params.targetTopics.forEach(sendTopic);
 
     // 2. Announcements broadcast
     var isBroadcast = (type === 'announcement' && !params.targetTopic);
@@ -421,10 +428,12 @@
         }
 
         if (matched) {
-          var memberId = (matched.name || matched.email || matched.ic || '').toLowerCase();
+          var memberId = (matched.email || matched.ic || matched.name || '').toLowerCase();
           if (seenMemberKeys.has(memberId)) return;
           seenMemberKeys.add(memberId);
-          var canonicalName = matched.name ? matched.name.trim() : (matched.email ? matched.email.trim() : matched.ic);
+          var canonicalName = type === 'task_comment'
+            ? matched.email || matched.ic || matched.name
+            : matched.name || matched.email || matched.ic;
           var canonicalTopic = getUserTopic(canonicalName);
           if (canonicalTopic && canonicalTopic !== 'user_general') {
             uniqueTopics.add(canonicalTopic);
@@ -456,7 +465,8 @@
       return await pushClient.notify(type, topicList, String(targetId || ''), {
         title: title,
         body: cleanSnippet(body, 160),
-        tab: tab
+        tab: tab,
+        ...(params.eventId ? { eventId: params.eventId } : {})
       });
     } catch (_) {
       return false;

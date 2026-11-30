@@ -22,8 +22,9 @@ const proofOrderPattern = /^BB-(?:[0-9]{4}(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep
 const MESSAGES: Record<string, [string, string, string]> = {
   announcement: ['Company announcement', 'A new announcement is available in the portal.', 'home'],
   task_assigned: ['Task assigned', 'Open the portal to view your task.', 'tasks'],
-  task_comment: ['Task activity', 'There is a new update on a task you follow.', 'tasks'],
+  task_comment: ['New task comment', 'Open the portal to view the comment.', 'tasks'],
   mention: ['New mention', 'You were mentioned in the portal.', 'tasks'],
+  form: ['New form', 'A form is available in the portal.', 'order'],
   resource: ['New resource', 'A resource is available in the portal.', 'resources'],
   order_status: ['Order update', 'Open the portal to view your order status.', 'member'],
   forum_reply: ['Forum activity', 'There is a new reply or mention in the portal.', 'forum'],
@@ -37,7 +38,7 @@ type Device = { endpoint: string; member_ic: string; device_hash: string; p256dh
 type ReminderAssignment = { assignee_ic?: string; assignee_email?: string; assignee_name?: string; reminder_kind?: string; due_day?: string };
 type SignIn = { email: string; expires_at: string };
 type FcmServiceAccount = { project_id: string; client_email: string; private_key: string };
-type PushMeta = { title?: string; body?: string; tab?: string };
+type PushMeta = { title?: string; body?: string; tab?: string; eventId?: string };
 
 const ALLOWED_TABS = new Set(['home', 'parade', 'tasks', 'resources', 'member', 'forum', 'orders', 'order', 'calendar', 'gallery', 'attendance', 'badges', 'admin']);
 let fcmAccountCache: FcmServiceAccount | null | undefined;
@@ -152,7 +153,7 @@ async function sendFcmTopic(account: FcmServiceAccount, accessToken: string, top
   const body = cleanPushText(meta?.body, 160) || defaultBody;
   const rawTab = typeof meta?.tab === 'string' ? meta.tab.trim().toLowerCase() : '';
   const tab = ALLOWED_TABS.has(rawTab) ? rawTab : defaultTab;
-  const notifTag = tagOverride || ('portal_' + String(targetId || category || 'general'));
+  const notifTag = tagOverride || meta?.eventId || ('portal_' + String(targetId || category || 'general'));
   const fcmUrl = 'https://fcm.googleapis.com/v1/projects/' + encodeURIComponent(account.project_id) + '/messages:send';
   const payload = {
     message: {
@@ -165,6 +166,7 @@ async function sendFcmTopic(account: FcmServiceAccount, accessToken: string, top
         category,
         tab,
         targetId,
+        ...(meta?.eventId ? { notifId: meta.eventId } : {}),
       },
       android: {
         priority: 'HIGH',
@@ -338,11 +340,17 @@ async function issueSession(input: Record<string, unknown>, request: Request) {
   return { token, expiresAt };
 }
 
-function appleEndpoint(value: unknown) {
-  if (typeof value !== 'string' || value.length > 1024) return '';
+function webPushEndpoint(value: unknown) {
+  if (typeof value !== 'string' || value.length > 2048) return '';
   try {
     const url = new URL(value);
-    return url.protocol === 'https:' && url.hostname.endsWith('.push.apple.com') && !url.port && !url.username && !url.password && !url.hash && url.pathname !== '/' ? url.href : '';
+    if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash || url.pathname === '/') return '';
+    const host = url.hostname;
+    const supported = host.endsWith('.push.apple.com')
+      || (host === 'fcm.googleapis.com' && url.pathname.startsWith('/fcm/send/'))
+      || (host === 'updates.push.services.mozilla.com' && url.pathname.startsWith('/wpush/'))
+      || host.endsWith('.notify.windows.com');
+    return supported ? url.href : '';
   } catch { return ''; }
 }
 
@@ -446,7 +454,7 @@ async function recipients(topics: string[]) {
 }
 
 async function deliver(device: Device, type: string, target: string, targetId = '', meta?: PushMeta) {
-  const endpoint = appleEndpoint(device.endpoint);
+  const endpoint = webPushEndpoint(device.endpoint);
   if (!endpoint) return false;
   const [defaultTitle, defaultBody, defaultTab] = MESSAGES[type];
   const title = cleanPushText(meta?.title, 80) || defaultTitle;
@@ -455,10 +463,12 @@ async function deliver(device: Device, type: string, target: string, targetId = 
   const tab = ALLOWED_TABS.has(rawTab) ? rawTab : defaultTab;
   const params = new URLSearchParams({ notif_tab: tab, notif_cat: type });
   if (targetId) params.set('notif_target', targetId);
+  if (meta?.eventId) params.set('notif_id', meta.eventId);
   const url = './index.html?' + params.toString() + '#' + tab;
   const isReminder = type === 'task_overdue' || type === 'task_due_soon';
   const details = webPush.generateRequestDetails({ endpoint, keys: { p256dh: device.p256dh, auth: device.auth_key } }, JSON.stringify({
-    title, body, tab, category: type, targetId, tag: 'portal-web-' + type + '-' + target, url,
+    title, body, tab, category: type, targetId, tag: meta?.eventId || 'portal-web-' + type + '-' + target,
+    notifId: meta?.eventId, url,
   }), { TTL: isReminder ? 43_200 : 3_600, urgency: 'high', vapidDetails: { subject: SITE, publicKey: PUBLIC_KEY, privateKey: PRIVATE_KEY } });
   const response = await fetch(endpoint, {
     method: 'POST', headers: details.headers as HeadersInit, body: new Uint8Array(details.body!),
@@ -695,7 +705,7 @@ Deno.serve(async request => {
       return json({ url: url.href, contentType });
     }
     const deviceKey = typeof data.deviceKey === 'string' ? data.deviceKey : '';
-    const endpoint = appleEndpoint(data.subscription?.endpoint || data.endpoint);
+    const endpoint = webPushEndpoint(data.subscription?.endpoint || data.endpoint);
     if (action === 'unregister' && endpoint && tokenPattern.test(deviceKey)) {
       await db('bb_portal_push_devices?' + filter('endpoint', endpoint) + '&' + filter('device_hash', await hash(deviceKey)), 'DELETE');
       return json({ ok: true });
@@ -737,7 +747,7 @@ Deno.serve(async request => {
       const p256dh = data.subscription?.keys?.p256dh;
       const authKey = data.subscription?.keys?.auth;
       if (!endpoint || !tokenPattern.test(deviceKey) || typeof p256dh !== 'string' || !/^[\w-]{87}$/.test(p256dh)
-          || typeof authKey !== 'string' || !/^[\w-]{22}$/.test(authKey)) return json({ error: 'Invalid iPhone subscription' }, 400);
+          || typeof authKey !== 'string' || !/^[\w-]{22}$/.test(authKey)) return json({ error: 'Invalid Web Push subscription' }, 400);
       if (!await budget('register:' + await hash(session.email), 15, 900)) return json({ error: 'Too many registration attempts' }, 429);
       const deviceHash = await hash(deviceKey);
       const record = { endpoint, member_ic: actor.ic, device_hash: deviceHash, p256dh, auth_key: authKey };
@@ -760,13 +770,13 @@ Deno.serve(async request => {
         || data.category === 'test') return json({ error: 'Invalid notification' }, 400);
     if (!await budget('notify:' + await hash(session.email), 20, 60)) return json({ error: 'Too many notifications' }, 429);
     const category: string = data.category;
-    const privileged = ['announcement', 'order_status', 'resource'].includes(category) || topics.some(topic => !topic.startsWith('user_'));
+    const privileged = ['announcement', 'order_status', 'resource', 'form'].includes(category) || topics.some(topic => !topic.startsWith('user_'));
     let staff = officer(actor);
     if (privileged && !staff) {
       const role = await db<{ role?: string }>('rpc/rpc_get_user_role', 'POST', { p_email: session.email });
       staff = ['admin', 'super_admin'].includes(role?.role || '');
     }
-    if (['announcement', 'order_status', 'resource'].includes(category) && !staff) return json({ error: 'Notification audience restricted' }, 403);
+    if (['announcement', 'order_status', 'resource', 'form'].includes(category) && !staff) return json({ error: 'Notification audience restricted' }, 403);
     if (['task_assigned', 'task_comment', 'task_due_soon', 'task_overdue', 'mention'].includes(category) && !staff && !nco(actor) && !departmentTopic(actor)) {
       return json({ error: 'Task access required' }, 403);
     }
@@ -778,9 +788,12 @@ Deno.serve(async request => {
       title: typeof data.title === 'string' ? data.title : undefined,
       body: typeof data.body === 'string' ? data.body : undefined,
       tab: typeof data.tab === 'string' ? data.tab : undefined,
+      eventId: category === 'task_comment' && typeof data.eventId === 'string' && /^notif-mention-[\w-]{1,80}$/.test(data.eventId)
+        ? data.eventId : undefined,
     };
     const [webResult, fcmResult] = await Promise.all([
-      hasWebPush ? fanout(await recipients(permitted), category, target, targetId, meta, false) : Promise.resolve({ sent: 0, failed: 0 }),
+      hasWebPush ? recipients(permitted).then(devices => fanout(devices, category, target, targetId, meta, false))
+        .catch(() => ({ sent: 0, failed: 1 })) : Promise.resolve({ sent: 0, failed: 0 }),
       hasFcm ? fanoutFcm(permitted, category, target, targetId, meta, false) : Promise.resolve({ sent: 0, failed: 0 }),
     ]);
     const combined = {

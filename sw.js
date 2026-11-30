@@ -12,7 +12,7 @@ if (typeof importScripts === 'function') {
   } catch (_) {}
 }
 
-const CACHE_VERSION = '20261130c';
+const CACHE_VERSION = '20261130d';
 const STATIC_CACHE_NAME = 'bb-portal-static-' + CACHE_VERSION;
 const DATA_CACHE_NAME = 'bb-portal-data-' + CACHE_VERSION;
 
@@ -313,7 +313,7 @@ if (typeof self !== 'undefined' && 'addEventListener' in self) {
       icon: iconUrl,
       badge: badgeUrl,
       tag: tag,
-      renotify: true,
+      renotify: !(rawCategory === 'task_comment' && payload.notifId),
       requireInteraction: false,
       vibrate: [200, 100, 200, 100, 200],
       sound: soundUrl,

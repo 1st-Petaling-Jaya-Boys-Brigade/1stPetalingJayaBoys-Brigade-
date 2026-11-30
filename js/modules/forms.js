@@ -96,6 +96,18 @@ async function saveCustomForms(nextForms) {
   try {
     if (!client) throw new Error('Database unavailable');
     var payload = JSON.parse(JSON.stringify(nextForms || _customForms));
+    var existingById = new Map(_customForms.map(function(form) { return [String(form.id), form]; }));
+    var published = new Set();
+    var publishedAt = new Date().toISOString();
+    payload.forEach(function(form) {
+      var previous = existingById.get(String(form.id));
+      if (previous?.published_at) form.published_at = previous.published_at;
+      var alreadyPublished = previous && (previous.published_at || (previous.status !== 'paused' && previous.active !== false));
+      if (!alreadyPublished && form.status !== 'paused' && form.active !== false) {
+        form.published_at = publishedAt;
+        published.add(String(form.id));
+      }
+    });
     if (typeof client.safeConfigUpdate === 'function') {
       payload = await client.safeConfigUpdate('bb_custom_forms', payload, { idProp: 'id' });
       if (!Array.isArray(payload)) throw new Error('Form catalog was not confirmed');
@@ -111,6 +123,20 @@ async function saveCustomForms(nextForms) {
       try { window.PortalRealtime.broadcast('forms', 'update', { count: payload.length }); } catch (_) {}
     } else if (typeof global !== 'undefined' && global.PortalRealtime && typeof global.PortalRealtime.broadcast === 'function') {
       try { global.PortalRealtime.broadcast('forms', 'update', { count: payload.length }); } catch (_) {}
+    }
+    var dispatcher = typeof window !== 'undefined' && window.sendPortalPushNotification;
+    if (typeof dispatcher === 'function') {
+      payload.filter(function(form) { return published.has(String(form.id)) && form.published_at === publishedAt; })
+        .forEach(function(form) {
+          dispatcher({
+            type: 'form',
+            title: 'New Form Available: ' + (form.name || form.title || 'Portal Form'),
+            body: form.desc || form.description || 'Open the portal to view the form.',
+            targetTopic: 'announcements',
+            targetId: form.id,
+            tab: 'order'
+          }).catch(function() {});
+        });
     }
     return true;
   } catch (_) {

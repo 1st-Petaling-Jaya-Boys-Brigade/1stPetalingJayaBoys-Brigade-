@@ -792,7 +792,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261130c'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261130d'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -807,7 +807,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261130c'
+          remotePortalVersion: '20261130d'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -838,7 +838,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261130c',
+      portalVersion: '20261130d',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -4700,15 +4700,15 @@ async function getJson(url) {
           const now = new Date().toISOString();
           syncAnnouncementNotifications([{ id: 'fresh-ann', title: 'Fresh announcement', created_at: now }]);
           syncFormNotifications([{ id: 'fresh-form', title: 'Fresh form', created_at: now }]);
-          syncHighlightNotifications([{ id: 'fresh-highlight', title: 'Fresh highlight', created_at: now }]);
+          const highlightSkipped = !pushPortalNotification({ id: 'notif-highlight-fresh-highlight', routeCategory: 'highlight', timestamp: Date.now() });
           syncResourceNotifications([{ id: 'fresh-resource', title: 'Fresh resource', created_at: now }]);
           syncForumNotifications([{ id: 'fresh-forum', authorEmail: sessionGet('email'), title: 'Forum update',
             replies: [{ id: 'fresh-reply', authorEmail: 'other@example.test', content: 'A reply', created_at: now }] }]);
           notifyPortalOrderStatus({ order_number: 'fixture-order', status: 'ready' }, now, 'Ready');
           _taskCommentsMap['fresh-mention-task'] = [{ id: 'fresh-mention', author_email: 'other@example.test', text: '@' + sessionGet('name'), created_at: now }];
           syncTaskNotifications([{ id: 'fresh-mention-task', title: 'Mention task', created_at: now }]);
-          const otherTriggers = chimes === before + 7 && ['notif-announcement-fresh-ann', 'notif-form-fresh-form',
-            'notif-highlight-fresh-highlight', 'notif-resource-fresh-resource', 'notif-forum-reply-fresh-reply',
+          const otherTriggers = highlightSkipped && chimes === before + 6 && ['notif-announcement-fresh-ann', 'notif-form-fresh-form',
+            'notif-resource-fresh-resource', 'notif-forum-reply-fresh-reply',
             'notif-order-status-fixture-order-ready', 'notif-mention-fresh-mention'].every(id => _allPortalNotifications.some(n => n.id === id));
           return { highlightsWhileEditing, preservesDraftOnFailure, savesAndCloses, cancelCloses, inboxImmediate, singleAlert, respectsMute, historyStaysQuiet, otherTriggers };
         } finally {
@@ -4739,6 +4739,84 @@ async function getJson(url) {
     }, 'Comment editing and self-assignment inbox alerts work through their normal entry points');
     console.log('  ✔ Comment 3-dots options menu, edit/delete actions, and author mention exclusion verified in browser');
 
+
+
+    const taskCommentDelivery = await sendCmd('Runtime.evaluate', {
+      expression: `(async () => {
+        const taskId = 'comment-delivery-fixture';
+        const task = { id: taskId, title: 'Comment delivery check', department: 'HQ', assignee_email: 'assignee@example.test', creator_email: 'creator@example.test' };
+        const original = { client: getSupaClient, dispatch: sendPortalPushNotification, resolver: resolveMentionTargets, session: sessionGet,
+          broadcast: PortalRealtime.broadcast, inbox: _allPortalNotifications, active: _activeDetailTaskId };
+        const input = document.createElement('textarea');
+        input.dataset.taskId = taskId;
+        const requests = [];
+        const posts = [];
+        let fail = false;
+        try {
+          _taskMap[taskId] = task;
+          PortalRealtime.broadcast = () => {};
+          sendPortalPushNotification = async data => { requests.push(data); return true; };
+          resolveMentionTargets = (text, directory, keys) => original.resolver(text, [
+            { name: 'Assignee Name', email: 'assignee@example.test' },
+            { name: 'Mentioned Member', email: 'mentioned@example.test' }
+          ], keys);
+          sessionGet = key => ({name:'Comment Author', email:'author@example.test'}[key] || original.session(key));
+          getSupaClient = () => ({get: async () => [], upsert: async (table, payload) => {
+            if (fail) throw new Error('Fixture write failed');
+            posts.push(JSON.parse(payload.value).at(-1));
+          }});
+          input.value = 'Plain comment';
+          await handleTaskCommentSubmit(input);
+          input.value = '@Assignee Name and @Mentioned Member';
+          await handleTaskCommentSubmit(input);
+          fail = true;
+          input.value = 'This comment was never saved';
+          await handleTaskCommentSubmit(input);
+          _taskCommentsMap[taskId] = posts;
+          function currentInbox(email, name) {
+            _allPortalNotifications = [];
+            sessionGet = key => ({email, name, ic: email}[key] || original.session(key));
+            syncTaskNotifications([task], true);
+            return _allPortalNotifications.filter(item => item.routeCategory === 'task_comment' && item.targetId === taskId);
+          }
+          const forAssignee = currentInbox('assignee@example.test', 'Assignee Name');
+          const forMentioned = currentInbox('mentioned@example.test', 'Mentioned Member');
+          const forCreator = currentInbox('creator@example.test', 'Task Creator');
+          const forAuthor = currentInbox('author@example.test', 'Comment Author');
+          return {
+            deliveredToAssignee: requests[0]?.targetUsers.join(',') === 'assignee@example.test',
+            deliveredToMentionedOnce: requests[1]?.targetUsers.join(',') === 'assignee@example.test,mentioned@example.test',
+            suppressesFailedSave: requests.length === 2 && posts.length === 2,
+            routedToTask: requests.every((event, index) => event.targetId === taskId && event.eventId === 'notif-mention-' + posts[index]?.id),
+            assigneeInbox: forAssignee.length === 2 && forAssignee.some(item => item.title.includes('commented on your task')),
+            mentionedInbox: forMentioned.length === 1 && forMentioned[0].title.includes('mentioned you'),
+            ignoresCreatorAndAuthor: !forCreator.length && !forAuthor.length
+          };
+        } finally {
+          getSupaClient = original.client;
+          sendPortalPushNotification = original.dispatch;
+          resolveMentionTargets = original.resolver;
+          sessionGet = original.session;
+          PortalRealtime.broadcast = original.broadcast;
+          _allPortalNotifications = original.inbox;
+          _activeDetailTaskId = original.active;
+          delete _taskMap[taskId];
+          delete _taskCommentsMap[taskId];
+          localStorage.removeItem('bb_task_comments_' + taskId);
+          for (const email of ['assignee@example.test', 'mentioned@example.test', 'creator@example.test', 'author@example.test']) {
+            localStorage.removeItem('bb_portal_inbox_notifs_' + encodeURIComponent(email));
+          }
+          renderNotifications();
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    assert.deepStrictEqual(taskCommentDelivery.result.value, {
+      deliveredToAssignee: true, deliveredToMentionedOnce: true, suppressesFailedSave: true, routedToTask: true,
+      assigneeInbox: true, mentionedInbox: true, ignoresCreatorAndAuthor: true
+    }, JSON.stringify(taskCommentDelivery.exceptionDetails));
+    console.log('  ✔ Saved task comments notify assignees and confirmed mentions once, without alerting the creator or author');
 
     // ── AI Support Helper Agent ("Ask Stedfast") & Bug Forum Browser Verification ──
     const forumAgentDiag = await sendCmd('Runtime.evaluate', {
