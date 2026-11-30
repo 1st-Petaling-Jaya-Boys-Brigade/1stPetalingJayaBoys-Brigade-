@@ -71,7 +71,7 @@ function launch(options = {}) {
       readyForSetup: () => Promise.resolve((options.backgroundPush || Boolean(options.installed)) && options.ready !== false),
       enable: () => {
         gestures.push([options.ios ? 'ios' : 'web-push', clicked]);
-        return Promise.resolve();
+        return options.enable ? options.enable() : Promise.resolve();
       }
     } : undefined
   };
@@ -141,32 +141,53 @@ test('Not now persists on relaunch, and guests, installed Android, and Safari ta
   }
 });
 
-test('installing after a browser deferral gives the app its own setup opportunity', async () => {
+test('an answer in the browser also suppresses the installed prompt when storage is shared', async () => {
   const portal = launch();
-  const browserOffer = portal.window.maybeOfferNotificationSetup();
+  const firstOffer = portal.window.maybeOfferNotificationSetup();
   portal.click('#portal-modal-cancel');
-  await browserOffer;
 
   const app = launch({ installed: true, preferences: portal.preferences });
-  const appOffer = app.window.maybeOfferNotificationSetup();
-  await app.window.maybeOfferNotificationSetup();
-  app.click('#portal-modal-ok');
-  await appOffer;
-  assert.deepEqual(app.gestures, [['browser', true]]);
+  const reopen = app.window.maybeOfferNotificationSetup();
+  assert.equal(app.dialog(), undefined, 'Not now is remembered before the close animation finishes');
+  await firstOffer;
+  await reopen;
+  assert.deepEqual(app.gestures, []);
 });
 
+test('answers from earlier browser and installed versions suppress the background prompt', async () => {
+  for (const key of ['bb_notif_setup_offered_browser', 'bb_notif_setup_offered_installed',
+    'bb_notif_setup_offered_browser_background', 'bb_notif_setup_offered_installed_background']) {
+    const portal = launch({ backgroundPush: true, permission: 'granted', preferences: new Map([[key, 'true']]) });
+    const offer = portal.window.maybeOfferNotificationSetup();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(portal.dialog(), undefined, key + ' must suppress the prompt');
+    await offer;
+    assert.deepEqual(portal.gestures, []);
+  }
+});
 
-test('previously opted-in desktop devices are offered background registration from a button click', async () => {
+test('Enable alerts is remembered before background setup completes, even if setup fails', async () => {
+  let failSetup;
+  const options = { backgroundPush: true, permission: 'granted' };
   const portal = launch({
-    backgroundPush: true,
-    permission: 'granted',
-    preferences: new Map([['bb_notif_setup_offered_browser', 'true'], ['bb_notif_system_enabled', 'true']])
+    ...options,
+    enable: () => new Promise((resolve, reject) => { failSetup = reject; })
   });
-  const offered = portal.window.maybeOfferNotificationSetup();
+  const offer = portal.window.maybeOfferNotificationSetup();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(portal.gestures, []);
   portal.click('#portal-modal-ok');
   assert.deepEqual(portal.gestures, [['web-push', true]]);
-  await offered;
-  assert.equal(portal.preferences.get('bb_notif_setup_offered_browser_background'), 'true');
+  const reloaded = launch({ ...options, preferences: portal.preferences });
+  const pendingOffer = reloaded.window.maybeOfferNotificationSetup();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reloaded.dialog(), undefined);
+  await pendingOffer;
+
+  failSetup(new Error('Subscription unavailable'));
+  await offer;
+  const reopened = launch({ ...options, preferences: portal.preferences });
+  await reopened.window.maybeOfferNotificationSetup();
+  assert.equal(reopened.dialog(), undefined);
+  assert.equal(await reopened.window.requestNotificationPermission({ userGesture: true }), 'granted');
+  assert.deepEqual(reopened.gestures, [['web-push', false]], 'The Settings action can still enable alerts');
 });

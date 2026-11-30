@@ -206,7 +206,11 @@
       var cancelBtn = modal.querySelector('#portal-modal-cancel');
       var okBtn = modal.querySelector('#portal-modal-ok');
       var confirm = typeof options.onConfirm === 'function' ? options.onConfirm : function () { return true; };
-      mountPortalDialog(overlay, modal, cancelBtn || okBtn, cancelBtn, okBtn, false, confirm, resolve);
+      var cancel = typeof options.onCancel === 'function' ? function() {
+        options.onCancel();
+        return false;
+      } : false;
+      mountPortalDialog(overlay, modal, cancelBtn || okBtn, cancelBtn, okBtn, cancel, confirm, resolve);
     });
   }
 
@@ -321,12 +325,17 @@
       }, 200);
     }
 
+    function dismiss() {
+      if (!onTop() || state.closing) return;
+      cleanup(typeof cancelResult === 'function' ? cancelResult() : cancelResult);
+    }
+
     function handleKeyDown(e) {
       if (!onTop()) return;
       if (e.key === 'Escape' || e.keyCode === 27) {
         e.preventDefault?.();
         e.stopImmediatePropagation?.();
-        cleanup(cancelResult);
+        dismiss();
       } else if (e.key === 'Enter' && e.target === initialFocus && initialFocus?.tagName === 'INPUT' && !e.isComposing) {
         e.preventDefault();
         cleanup(confirmedValue());
@@ -342,10 +351,10 @@
     }
 
     document.addEventListener('keydown', handleKeyDown, true);
-    cancelButton?.addEventListener('click', function() { cleanup(cancelResult); });
+    cancelButton?.addEventListener('click', dismiss);
     confirmButton?.addEventListener('click', function() { cleanup(confirmedValue()); });
     overlay.addEventListener('click', function(e) {
-      if (e.target === overlay) cleanup(cancelResult);
+      if (e.target === overlay) dismiss();
     });
   }
 
@@ -1707,7 +1716,7 @@
       var perm = await Notification.requestPermission();
       if (options?.userGesture && (perm === 'granted' || perm === 'denied')) {
         localStorage.setItem('bb_notif_system_enabled', String(perm === 'granted'));
-        localStorage.setItem(notificationSetupKey(), 'true');
+        rememberNotificationSetupAnswer();
       }
       if (perm === 'granted') {
         if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.ready) {
@@ -1736,9 +1745,21 @@
 
   var notificationSetupOffered = false;
 
-  function notificationSetupKey() {
-    var standalone = navigator.standalone || window.matchMedia?.('(display-mode: standalone)').matches;
-    return 'bb_notif_setup_offered_' + (standalone ? 'installed' : 'browser');
+  var notificationSetupAnsweredKey = 'bb_notif_setup_answered';
+
+  function rememberNotificationSetupAnswer() {
+    try { localStorage.setItem(notificationSetupAnsweredKey, 'true'); } catch (_) {}
+  }
+
+  function hasAnsweredNotificationSetup() {
+    // Carry previous browser, installed app, and background push answers forward.
+    return [
+      notificationSetupAnsweredKey,
+      'bb_notif_setup_offered_browser',
+      'bb_notif_setup_offered_installed',
+      'bb_notif_setup_offered_browser_background',
+      'bb_notif_setup_offered_installed_background'
+    ].some(function(key) { return localStorage.getItem(key) === 'true'; });
   }
 
   async function maybeOfferNotificationSetup() {
@@ -1751,28 +1772,30 @@
     var webPush = window.PortalWebPush;
     var supportsBackground = webPush?.supportsBackgroundPush?.();
     var backgroundPush = webPush?.isIOS() || supportsBackground ? webPush : null;
-    var setupKey = notificationSetupKey() + (supportsBackground && !webPush.isIOS() ? '_background' : '');
+    var standalone = navigator.standalone || window.matchMedia?.('(display-mode: standalone)').matches;
 
     function canOffer() {
       var preference = localStorage.getItem('bb_notif_system_enabled');
       var permission = window.Notification?.permission;
       if (notificationSetupOffered || sessionGet('ic') !== member || document.querySelector('.portal-onboarding-overlay') ||
-          localStorage.getItem(setupKey) || preference === 'false' || !permission || permission === 'denied') return false;
+          hasAnsweredNotificationSetup() || preference === 'false' || !permission || permission === 'denied') return false;
       if (backgroundPush) return !backgroundPush.isEnabled();
-      return permission === 'default' || (setupKey === 'bb_notif_setup_offered_installed' && permission === 'granted');
+      return permission === 'default' || (standalone && permission === 'granted');
     }
 
     try {
       if (!canOffer()) return;
       if (backgroundPush && (!await backgroundPush.readyForSetup() || !canOffer())) return;
       notificationSetupOffered = true;
-      var permission = await showConfirmModal(
+      await showConfirmModal(
         'Get pop-up alerts for company updates, tasks, and reminders. You can change notifications and sound in Settings.',
         'Enable notifications and audio alerts?',
         {
           confirmText: 'Enable alerts',
           cancelText: 'Not now',
+          onCancel: rememberNotificationSetupAnswer,
           onConfirm: function () {
+            rememberNotificationSetupAnswer();
             // The iOS subscription and browser permission request must begin in this click.
             if (sessionGet('ic') !== member) return 'error';
             var requesting = requestNotificationPermission({ userGesture: true });
@@ -1781,7 +1804,6 @@
           }
         }
       );
-      if (permission !== 'error') localStorage.setItem(setupKey, 'true');
     } catch (_) {}
   }
 
