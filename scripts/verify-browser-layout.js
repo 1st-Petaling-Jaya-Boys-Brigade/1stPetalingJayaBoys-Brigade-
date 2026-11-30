@@ -787,23 +787,27 @@ async function getJson(url) {
       expression: `(() => {
         const cleanStart = typeof isMandatoryUpdateBlocking === 'function' && !isMandatoryUpdateBlocking();
         const verInfo = typeof getInstalledPortalVersionInfo === 'function' ? getInstalledPortalVersionInfo() : null;
-        openSettingsModal();
+        const originalAuth = AuthGuard.isUserAuthenticated;
+        AuthGuard.isUserAuthenticated = () => true;
+        switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
-        const settingsModalEl = document.getElementById('settings-modal');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261130a'));
+        const settingsPageEl = document.getElementById('page-settings');
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261130b'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
-          (settingsModalEl && /Default Starting Tab/i.test(settingsModalEl.textContent || ''))
+          (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
         );
         const onboardingHasDefaultTab = typeof getOnboardingStepContentHtml === 'function' &&
           [1, 2, 3, 4].some(s => /Default Starting Tab/i.test(getOnboardingStepContentHtml(s)));
-        closeSettingsModal();
+        switchTabNav('home', true);
+        AuthGuard.isUserAuthenticated = originalAuth;
+        syncSidebarAccess();
         const dlg = showPortalUpdateModal({
           mode: 'pwa',
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261130a'
+          remotePortalVersion: '20261130b'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -834,7 +838,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261130a',
+      portalVersion: '20261130b',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -842,6 +846,154 @@ async function getJson(url) {
       closedCleanly: true
     }, 'In-app mandatory update dialog, Settings Version card, and removed Default Starting Tab must verify cleanly');
     console.log('  ✔ Mandatory in-app update dialog & Settings App Version card verified in Edge');
+
+    const settingsReview = await sendCmd('Runtime.evaluate', {
+      expression: `(async () => {
+        const initialState = history.state;
+        const initialHash = location.hash;
+        const originalAuth = AuthGuard.isUserAuthenticated;
+        const initialTheme = themeGet();
+        const themePreference = localStorage.getItem('bb_theme');
+        const originalSound = localStorage.getItem('bb_notif_sound_enabled');
+        const oldUpdater = window.checkForPortalUpdates;
+        const page = () => document.getElementById('page-settings');
+        const select = key => document.getElementById('settings-tab-' + key).click();
+        const activePanel = () => page().querySelector('[role="tabpanel"]:not([hidden])').id;
+        const results = {};
+        try {
+          AuthGuard.isUserAuthenticated = () => true;
+          history.replaceState({tab:'home'}, '', '#home');
+          switchTabNav('home', true);
+          document.querySelector('.sidebar-settings-btn').click();
+          results.fullPage = !!page()?.matches('main > .page.active') && location.hash === '#settings' &&
+            document.querySelector('.sidebar-settings-btn').getAttribute('aria-current') === 'page' &&
+            !document.getElementById('page-home').classList.contains('active');
+          results.profile = activePanel() === 'settings-panel-profile' &&
+            !!document.getElementById('settings-avatar-file-input') && !!document.getElementById('settings-display-email');
+          document.getElementById('settings-tab-profile').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true}));
+          results.keyboard = activePanel() === 'settings-panel-security' &&
+            document.activeElement.id === 'settings-tab-security';
+          const password = document.getElementById('settings-pwd-current');
+          password.value = 'dummy';
+          select('appearance');
+          document.getElementById('settings-theme-btn').click();
+          results.appearance = themeGet() !== initialTheme && !!document.getElementById('settings-select-particles-mode');
+          select('notifications');
+          const sound = document.getElementById('settings-toggle-sound');
+          sound.checked = false;
+          sound.dispatchEvent(new Event('change', {bubbles:true}));
+          results.notifications = localStorage.getItem('bb_notif_sound_enabled') === 'false' &&
+            !!document.getElementById('settings-toggle-sysnotif');
+          select('app');
+          window.checkForPortalUpdates = opts => { results.updates = opts.manual && opts.force; };
+          page().querySelector('#settings-panel-app .portal-btn-primary').click();
+          select('security');
+          results.switchingSectionsPreservesInputs = password.value === 'dummy' &&
+            page().querySelectorAll('[role="tabpanel"]:not([hidden])').length === 1;
+          const returned = new Promise(resolve => window.addEventListener('popstate', resolve, {once:true}));
+          page().querySelector('.settings-back').click();
+          await returned;
+          results.back = location.hash === '#home' && !page() && document.getElementById('page-home').classList.contains('active');
+          history.replaceState({tab:'settings'}, '', '#settings');
+          handleHashNavigation();
+          results.directRoute = activePanel() === 'settings-panel-profile' &&
+            !document.getElementById('settings-pwd-current').value;
+          AuthGuard.isUserAuthenticated = () => false;
+          syncSidebarAccess();
+          results.signOutClearsSettings = !page();
+          handleHashNavigation();
+          results.directRouteRequiresSignIn = !page() && location.hash === '#member';
+          return results;
+        } finally {
+          AuthGuard.clearRedirectTarget();
+          themeApply(initialTheme, false);
+          if (themePreference === null) localStorage.removeItem('bb_theme');
+          else localStorage.setItem('bb_theme', themePreference);
+          if (originalSound === null) localStorage.removeItem('bb_notif_sound_enabled');
+          else localStorage.setItem('bb_notif_sound_enabled', originalSound);
+          window.checkForPortalUpdates = oldUpdater;
+          AuthGuard.isUserAuthenticated = originalAuth;
+          history.replaceState(initialState, '', initialHash || '#home');
+          handleHashNavigation();
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    assert.deepStrictEqual(settingsReview.result.value, {
+      fullPage: true, profile: true, keyboard: true, appearance: true, notifications: true,
+      updates: true, switchingSectionsPreservesInputs: true, back: true, directRoute: true,
+      signOutClearsSettings: true, directRouteRequiresSignIn: true
+    }, JSON.stringify(settingsReview.exceptionDetails));
+    console.log('  ✔ Settings route, keyboard navigation, appearance, notification preference, updates, and session cleanup verified');
+
+    for (const width of [360, 768]) {
+      await sendCmd('Emulation.setDeviceMetricsOverride', {width, height: 820, deviceScaleFactor: 1, mobile: true});
+      const layoutReview = await sendCmd('Runtime.evaluate', {
+        expression: `(async () => {
+          const auth = AuthGuard.isUserAuthenticated;
+          const activeRoute = document.querySelector('.page.active')?.id.slice(5) || 'home';
+          const root = document.documentElement;
+          const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const initialTheme = themeGet();
+          const initialHistory = history.state;
+          const initialHash = location.hash;
+          try {
+            AuthGuard.isUserAuthenticated = () => true;
+            syncSidebarAccess();
+            root.style.setProperty('--safe-area-left', '16px');
+            root.style.setProperty('--safe-area-right', '20px');
+            document.getElementById('bnav-more').click();
+            await frame();
+            const more = document.getElementById('sidebar-overlay');
+            const menuOpens = more.classList.contains('open');
+            const menuEntry = document.querySelector('.sidebar-settings-btn');
+            menuEntry.scrollIntoView({block:'nearest'});
+            menuEntry.click();
+            await frame();
+            const page = document.getElementById('page-settings');
+            const rail = page.querySelector('[role="tablist"]');
+            const dock = document.getElementById('bottom-nav');
+            const tabs = Array.from(rail.querySelectorAll('[role="tab"]'));
+            const panelsFit = ['light', 'dark'].every(theme => {
+              themeApply(theme, false);
+              return tabs.every(tab => {
+                tab.click();
+                const panel = document.getElementById(tab.getAttribute('aria-controls'));
+                window.scrollTo({top:root.scrollHeight, behavior:'instant'});
+                const box = panel.getBoundingClientRect();
+                return !panel.hidden && box.left >= 16 && box.right <= root.clientWidth - 20 &&
+                  box.bottom <= dock.getBoundingClientRect().top && panel.scrollWidth <= panel.clientWidth + 1 &&
+                  root.scrollWidth <= root.clientWidth;
+              });
+            });
+            const geometry = rail.getBoundingClientRect();
+            return {
+              moreOpensSettings: menuOpens && !more.classList.contains('open') && !document.getElementById('app-main').inert,
+              tabOrientation: rail.getAttribute('aria-orientation'),
+              tabsReachable: tabs.every(tab => tab.getBoundingClientRect().height >= 44) &&
+                (rail.getAttribute('aria-orientation') === 'vertical' || geometry.top <= page.querySelector('[role="tabpanel"]:not([hidden])').getBoundingClientRect().top),
+              panelsFit
+            };
+          } finally {
+            root.style.removeProperty('--safe-area-left');
+            root.style.removeProperty('--safe-area-right');
+            themeApply(initialTheme, false);
+            history.replaceState(initialHistory, '', initialHash || '#home');
+            switchTabNav(activeRoute, true);
+            AuthGuard.isUserAuthenticated = auth;
+            syncSidebarAccess();
+          }
+        })()`,
+        awaitPromise: true,
+        returnByValue: true
+      });
+      assert.deepStrictEqual(layoutReview.result.value, {
+        moreOpensSettings: true, tabOrientation: width <= 760 ? 'horizontal' : 'vertical', tabsReachable: true, panelsFit: true
+      }, 'Settings at ' + width + 'px ' + JSON.stringify(layoutReview.exceptionDetails));
+    }
+    await sendCmd('Emulation.clearDeviceMetricsOverride', {});
+    console.log('  ✔ Settings fits mobile and tablet in both themes with the bottom bar visible');
 
     assert.notStrictEqual(
       pnInfo.trackWillChange,

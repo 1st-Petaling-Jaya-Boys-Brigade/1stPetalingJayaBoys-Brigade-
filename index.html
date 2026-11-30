@@ -25,17 +25,17 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta http-equiv="X-Frame-Options" content="DENY">
-<script src="js/core/theme.js?v=20261130a"></script>
+<script src="js/core/theme.js?v=20261130b"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin="anonymous" referrerpolicy="no-referrer">
 <!-- Modular Stylesheets -->
-<link rel="stylesheet" href="css/variables.css?v=20261130a">
-<link rel="stylesheet" href="css/base.css?v=20261130a">
-<link rel="stylesheet" href="css/nav.css?v=20261130a">
-<link rel="stylesheet" href="css/components.css?v=20261130a">
-<link rel="stylesheet" href="css/admin.css?v=20261130a">
+<link rel="stylesheet" href="css/variables.css?v=20261130b">
+<link rel="stylesheet" href="css/base.css?v=20261130b">
+<link rel="stylesheet" href="css/nav.css?v=20261130b">
+<link rel="stylesheet" href="css/components.css?v=20261130b">
+<link rel="stylesheet" href="css/admin.css?v=20261130b">
 <style>
 /* ── Guaranteed Critical Pre-Auth Shield (Prevents Any Flash of Home/Header/Sidebar Before Login) ── */
 :root.auth-screen-active #site-header,
@@ -415,7 +415,7 @@
         </span>
       </button>
 
-      <button class="sidebar-settings-btn sidebar-footer-action" onclick="closeSidebar();openSettingsModal()" type="button" title="Settings">
+      <button class="sidebar-settings-btn sidebar-footer-action" data-no-debounce onclick="closeSidebar();switchTabNav('settings')" type="button" title="Settings">
         <svg class="ui-icon sidebar-footer-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
         <span>Settings</span>
         <svg class="ui-icon-xs sidebar-footer-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
@@ -3296,31 +3296,31 @@
   </section>
 </dialog>
 
-<script src="js/config.js?v=20261130a"></script>
+<script src="js/config.js?v=20261130b"></script>
 <script src="assets/vendor/qrcode-generator.js?v=2.0.4" defer></script>
-<script src="js/core/install.js?v=20261130a" defer></script>
-<script src="js/api/supabase.js?v=20261130a"></script>
-<script src="js/api/web-push.js?v=20261130a"></script>
-<script src="js/api/fcm.js?v=20261130a"></script>
-<script src="js/core/session.js?v=20261130a"></script>
-<script src="js/core/rbac.js?v=20261130a"></script>
-<script src="js/core/utils.js?v=20261130a"></script>
-<script src="js/core/ui.js?v=20261130a"></script>
-<script src="js/core/loading.js?v=20261130a"></script>
-<script src="js/modules/member.js?v=20261130a"></script>
-<script src="js/api/sheets.js?v=20261130a"></script>
-<script src="js/modules/attendance.js?v=20261130a"></script>
-<script src="js/modules/announcements.js?v=20261130a"></script>
-<script src="js/modules/gallery.js?v=20261130a"></script>
-<script src="js/modules/resources.js?v=20261130a"></script>
-<script src="js/modules/calendar.js?v=20261130a"></script>
-<script src="js/modules/orders.js?v=20261130a"></script>
-<script src="js/modules/forms.js?v=20261130a"></script>
-<script src="js/modules/badges.js?v=20261130a"></script>
-<script src="js/modules/tasks.js?v=20261130a"></script>
-<script src="js/modules/admin.js?v=20261130a"></script>
-<script src="js/modules/forum.js?v=20261130a"></script>
-<script src="js/modules/arcade.js?v=20261130a"></script>
+<script src="js/core/install.js?v=20261130b" defer></script>
+<script src="js/api/supabase.js?v=20261130b"></script>
+<script src="js/api/web-push.js?v=20261130b"></script>
+<script src="js/api/fcm.js?v=20261130b"></script>
+<script src="js/core/session.js?v=20261130b"></script>
+<script src="js/core/rbac.js?v=20261130b"></script>
+<script src="js/core/utils.js?v=20261130b"></script>
+<script src="js/core/ui.js?v=20261130b"></script>
+<script src="js/core/loading.js?v=20261130b"></script>
+<script src="js/modules/member.js?v=20261130b"></script>
+<script src="js/api/sheets.js?v=20261130b"></script>
+<script src="js/modules/attendance.js?v=20261130b"></script>
+<script src="js/modules/announcements.js?v=20261130b"></script>
+<script src="js/modules/gallery.js?v=20261130b"></script>
+<script src="js/modules/resources.js?v=20261130b"></script>
+<script src="js/modules/calendar.js?v=20261130b"></script>
+<script src="js/modules/orders.js?v=20261130b"></script>
+<script src="js/modules/forms.js?v=20261130b"></script>
+<script src="js/modules/badges.js?v=20261130b"></script>
+<script src="js/modules/tasks.js?v=20261130b"></script>
+<script src="js/modules/admin.js?v=20261130b"></script>
+<script src="js/modules/forum.js?v=20261130b"></script>
+<script src="js/modules/arcade.js?v=20261130b"></script>
 
 <script>
 
@@ -3345,7 +3345,8 @@ var TAB_TITLES = {
   resources: 'Company Resources — 1st PJ Boys\' Brigade',
   gallery: 'Media Gallery — 1st PJ Boys\' Brigade',
   forum: 'Support & Bug Forum — 1st PJ Boys\' Brigade',
-  arcade: '1stPJ Arcade — 1st PJ Boys\' Brigade'
+  arcade: '1stPJ Arcade — 1st PJ Boys\' Brigade',
+  settings: 'Settings — 1st PJ Boys\' Brigade'
 };
 
 function switchTab(tab, btn, skipPush) {
@@ -3388,11 +3389,16 @@ function switchTab(tab, btn, skipPush) {
     }
   }
 
+  var settingsPage = document.getElementById('page-settings');
+  if (tab === 'settings' && settingsPage?.classList.contains('active')) return;
+
   // Record browser history state on tab navigation for native Undo/Redo
   if (!skipPush && typeof history !== 'undefined' && history.pushState && typeof window !== 'undefined') {
     var curHash = (window.location.hash || '').replace('#', '').trim();
     if (curHash !== tab) {
-      history.pushState({ tab: tab }, '', '#' + tab);
+      var nextState = { tab: tab };
+      if (tab === 'settings' && Object.hasOwn(TAB_TITLES, curHash)) nextState.fromPortalTab = true;
+      history.pushState(nextState, '', '#' + tab);
     }
   }
 
@@ -3419,12 +3425,19 @@ function switchTab(tab, btn, skipPush) {
   }
   document.querySelectorAll('.page').forEach(function(p) { p.classList.remove('active'); });
   document.querySelectorAll('.tab-btn').forEach(function(b) { b.classList.remove('active'); });
+  if (tab === 'settings') bindSettingsTabs(renderSettingsPage());
+  else settingsPage?.remove();
   var pg = document.getElementById('page-' + tab);
   if (pg) pg.classList.add('active');
   if (btn) btn.classList.add('active');
   syncNavState(tab);
   if (typeof syncTasksBoardViewportLock === 'function') {
     syncTasksBoardViewportLock();
+  }
+  if (tab === 'settings') {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    pg?.querySelector('h1')?.focus({ preventScroll: true });
+    return;
   }
   if (typeof resetTasksFiltersToDefault === 'function') {
     resetTasksFiltersToDefault();
@@ -3679,6 +3692,7 @@ function syncSidebarAccess() {
     }
   }
   if (!signedIn) {
+    document.getElementById('page-settings')?.remove();
     if (document.getElementById('sidebar-overlay')?.classList.contains('open') && typeof closeSidebar === 'function') {
       closeSidebar();
     }
@@ -3752,6 +3766,10 @@ function navigateMobileTab(tab) {
 function syncNavState(tab) {
   syncSidebarAccess();
   syncBottomNavState(tab);
+  var settingsButton = document.querySelector('.sidebar-settings-btn');
+  settingsButton?.classList.toggle('active', tab === 'settings');
+  if (tab === 'settings') settingsButton?.setAttribute('aria-current', 'page');
+  else settingsButton?.removeAttribute('aria-current');
   var current = tab === 'member' ? document.getElementById('sidebar-user-card') : getSidebarLink(tab);
   document.querySelectorAll('.sidebar-item, .sidebar-user-card').forEach(function(item) {
     item.classList.toggle('active', item === current);
@@ -4227,7 +4245,7 @@ window.addEventListener('load', function() {
   // Initialize initial history state for browser Undo/Redo stack
   var initialHash = googleOidcHash ? 'member' : (((typeof window !== 'undefined' && window.location.hash ? window.location.hash.replace('#', '').trim() : '') || 'home'));
   if (initialHash === 'calendar') initialHash = 'parade';
-  var validInitialTabs = ['home', 'order', 'member', 'parade', 'tasks', 'badges', 'attendance', 'resources', 'gallery', 'forum', 'arcade'];
+  var validInitialTabs = Object.keys(TAB_TITLES);
   if (validInitialTabs.indexOf(initialHash) === -1 && initialHash !== 'admin') {
     initialHash = 'home';
   }
@@ -4306,7 +4324,7 @@ function handleHashNavigation(event) {
 
   // 3. Tab routing across all portal pages
   var targetTab = (state && state.tab) || hash || 'home';
-  var allValidTabs = ['home', 'order', 'member', 'parade', 'tasks', 'badges', 'attendance', 'resources', 'gallery', 'forum', 'arcade'];
+  var allValidTabs = Object.keys(TAB_TITLES);
   if (allValidTabs.indexOf(targetTab) !== -1) {
     switchTabNav(targetTab, true);
   }
