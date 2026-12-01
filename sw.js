@@ -12,7 +12,7 @@ if (typeof importScripts === 'function') {
   } catch (_) {}
 }
 
-const CACHE_VERSION = '20261201c';
+const CACHE_VERSION = '20261201d';
 const STATIC_CACHE_NAME = 'bb-portal-static-' + CACHE_VERSION;
 const DATA_CACHE_NAME = 'bb-portal-data-' + CACHE_VERSION;
 
@@ -49,6 +49,7 @@ const PRECACHE_ASSETS = [
   './js/modules/resources.js',
   './js/modules/calendar.js',
   './js/modules/orders.js',
+  './js/core/form-response-workbook.js',
   './js/modules/forms.js',
   './js/modules/badges.js',
   './js/modules/tasks.js',

@@ -15,6 +15,7 @@ const jsFiles = [
   'js/core/install.js',
   'assets/vendor/qrcode-generator.js',
   'js/core/loading.js',
+  'js/core/form-response-workbook.js',
   'js/api/supabase.js',
   'js/api/fcm.js',
   'js/api/web-push.js',
