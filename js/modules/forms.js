@@ -488,14 +488,37 @@ function isStoredFormSignature(value) {
   return typeof value === 'string' && /^form-signature:FORM-[A-F0-9-]{36}\/[0-9]{1,3}\.png$/.test(value);
 }
 
-function renderStoredFormSignature(orderNumber, value, signer, ownResponse) {
-  return '<button type="button" class="portal-btn portal-btn-secondary" data-signature-ref="' + escapeHtml(value) +
-    '" data-signature-order="' + escapeHtml(orderNumber || '') + '" data-signature-signer="' + escapeHtml(signer || '') +
-    '"' + (ownResponse ? ' data-signature-own' : '') + '>View Signature</button>';
+function renderStoredFormSignature(orderNumber, value, _signer, ownResponse) {
+  var stored = isStoredFormSignature(value);
+  if (!stored && !isFormSignature(value)) return '';
+  return '<button type="button" class="form-signature-thumb" data-signature-preview aria-label="Enlarge signature"' +
+    (stored ? ' data-signature-ref="' + escapeHtml(value) + '" data-signature-order="' + escapeHtml(orderNumber || '') + '"' : '') +
+    (ownResponse ? ' data-signature-own' : '') + '>' +
+    (stored
+      ? '<span class="form-signature-placeholder" aria-hidden="true"><svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg></span>'
+      : '<img src="' + escapeHtml(value) + '" alt=""/>') + '</button>';
 }
 
 function isFormSignature(value) {
   return typeof value === 'string' && value.length <= 500000 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value);
+}
+
+function isSignedFormSignatureUrl(value) {
+  try {
+    var signedUrl = new URL(value);
+    return signedUrl.protocol === 'https:' && signedUrl.origin === new URL(SUPA_URL).origin &&
+      signedUrl.pathname.startsWith('/storage/v1/object/sign/form-signatures/');
+  } catch (_) {
+    return false;
+  }
+}
+
+async function loadFormSignatureUrl(order, reference, adminToken, ownResponse) {
+  if (!ownResponse && !adminToken) throw new Error('Forms administration session required');
+  var result = await window.PortalWebPush?.viewFormSignature(order, reference, adminToken);
+  if (!isSignedFormSignatureUrl(result?.url)) throw new Error('Signature unavailable');
+  if (!ownResponse && window.getAdminSessionToken?.() !== adminToken) throw new Error('Forms administration session changed');
+  return result.url;
 }
 
 /**
@@ -668,41 +691,45 @@ function attachSignatureCanvas(canvasEl, inputEl, clearBtn) {
  * @param {string} dataUrl
  * @param {string} [signerName]
  */
-function showSignatureEnlargedModal(dataUrl, signerName) {
-  var signedAsset = typeof dataUrl === 'string' && dataUrl.includes('/storage/v1/object/sign/form-signatures/') &&
-    /^https:\/\//i.test(dataUrl) && safeUrl(dataUrl, '') === dataUrl;
-  if (typeof document === 'undefined' || (!isFormSignature(dataUrl) && !signedAsset)) return;
+function showSignatureEnlargedModal(dataUrl, _signerName) {
+  if (typeof document === 'undefined' || (!isFormSignature(dataUrl) && !isSignedFormSignatureUrl(dataUrl))) return;
   var existing = document.getElementById('signature-enlarged-modal');
+  if (existing?.open) return;
   if (existing) existing.remove();
 
-  var overlay = document.createElement('div');
-  overlay.id = 'signature-enlarged-modal';
-  overlay.className = 'adm-ftype-modal-overlay';
-  overlay.innerHTML =
-    '<div class="adm-ftype-modal-card" style="max-width:480px;text-align:center;">' +
+  var dialog = document.createElement('dialog');
+  dialog.id = 'signature-enlarged-modal';
+  dialog.className = 'adm-ftype-modal-card form-signature-dialog';
+  dialog.setAttribute('aria-label', 'Digital Signature');
+  dialog.innerHTML =
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">' +
     '<div style="font-family:var(--font-headline);font-size:16px;font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:8px;">' +
     '<svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg>' +
     '<span>Digital Signature</span>' +
     '</div>' +
-    '<button type="button" class="btn-sig-modal-close" style="background:none;border:none;color:var(--text-secondary);font-size:24px;cursor:pointer;line-height:1;">&times;</button>' +
+    '<button type="button" class="btn-sig-modal-close" aria-label="Close signature" style="background:none;border:none;color:var(--text-secondary);font-size:24px;cursor:pointer;line-height:1;">&times;</button>' +
     '</div>' +
-    (signerName ? '<div style="font-size:13px;color:var(--text-secondary);margin-bottom:12px;text-align:left;">Signed by: <strong style="color:var(--text-primary);">' + (typeof escapeHtml === 'function' ? escapeHtml(signerName) : signerName) + '</strong></div>' : '') +
-    '<div style="background:#ffffff;border:1.5px solid var(--border-card);border-radius:10px;padding:16px;display:inline-block;max-width:100%;margin-bottom:16px;">' +
-    '<img src="' + (typeof escapeHtml === 'function' ? escapeHtml(dataUrl) : dataUrl) + '" alt="Signature" style="max-height:180px;max-width:100%;display:block;margin:0 auto;"/>' +
-    '</div>' +
+    '<img class="form-signature-full" alt="Signature" referrerpolicy="no-referrer"/>' +
     '<div>' +
     '<button type="button" class="portal-btn portal-btn-secondary btn-sig-modal-close" style="padding:8px 20px;font-size:13px;cursor:pointer;">Close</button>' +
-    '</div>' +
     '</div>';
 
-  document.body.appendChild(overlay);
-  overlay.querySelectorAll('.btn-sig-modal-close').forEach(function (btn) {
-    btn.addEventListener('click', function () { overlay.remove(); });
+  dialog.querySelector('img').src = dataUrl;
+  dialog.addEventListener('close', function () { dialog.remove(); }, { once: true });
+  dialog.addEventListener('keydown', function(event) {
+    if (event.key === 'Escape') event.stopPropagation();
   });
-  overlay.addEventListener('click', function (e) {
-    if (e.target === overlay) overlay.remove();
+  dialog.addEventListener('click', function(event) {
+    if (event.target !== dialog) return;
+    var bounds = dialog.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
   });
+  dialog.querySelectorAll('.btn-sig-modal-close').forEach(function (btn) {
+    btn.addEventListener('click', function () { dialog.close(); });
+  });
+  document.body.appendChild(dialog);
+  dialog.showModal();
 }
 
 /**
@@ -3395,59 +3422,83 @@ function readFormResponseItems(row) {
   }
 }
 
-function quoteResponseCsvCell(value) {
-  var text = String(value ?? '');
-  if (/^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(text)) text = "'" + text;
-  return '"' + text.replace(/"/g, '""') + '"';
+async function readFormSignaturePng(order, answer, token) {
+  var bytes;
+  if (isStoredFormSignature(answer)) {
+    var url = await loadFormSignatureUrl(order, answer, token, false);
+    var response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(10000) });
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (response.status === 404) return null;
+      throw new Error('Signature download failed');
+    }
+    bytes = new Uint8Array(await response.arrayBuffer());
+  } else {
+    try {
+      bytes = Uint8Array.from(atob(answer.split(',')[1]), character => character.charCodeAt(0));
+    } catch (_) {
+      return null;
+    }
+  }
+  var pngHeader = [137, 80, 78, 71, 13, 10, 26, 10];
+  return bytes.length >= 24 && bytes.length <= 375000 && pngHeader.every((byte, i) => bytes[i] === byte) ? bytes : null;
 }
 
 /**
- * Exports responses to CSV format
+ * Exports responses and their signature images to an Excel workbook
  * @param {Object} form
  * @param {Array} responses
  */
-function downloadFormResponsesCsv(form, responses) {
+async function downloadFormResponsesWorkbook(form, responses) {
   if (!responses || !responses.length) {
     if (typeof showToast === 'function') showToast('No responses to export.', 'info');
     return;
   }
-  var headers = ['Order Number', 'Date', 'Respondent Name', 'Rank', 'Platoon'];
-  var questions = [];
-  var items = form.items && form.items.length ? form.items : (form.fields || []);
-  items.forEach(function(it) {
-    if (isFormQuestion(it)) {
-      var qName = it.title || it.label || 'Question';
-      questions.push(qName);
-      headers.push(quoteResponseCsvCell(qName));
+  var token = window.getAdminSessionToken?.();
+  if (!token) throw new Error('Forms administration session required');
+  var questions = (form.items?.length ? form.items : (form.fields || []))
+    .filter(isFormQuestion).map(it => it.title || it.label || 'Question');
+  var headers = ['Date', 'Respondent Name', 'Rank', 'Platoon', ...questions];
+  var rows = [];
+  var missingSignatures = 0;
+  for (var response of responses) {
+    if (window.getAdminSessionToken?.() !== token) throw new Error('Forms administration session changed');
+    var answers = readFormResponseItems(response).answers || {};
+    var row = [response.created_at ? new Date(response.created_at) : '', response.member_name || response.ic, response.rank, response.squad];
+    for (var question of questions) {
+      var answer = Object.hasOwn(answers, question) ? answers[question] : '';
+      if (isFormSignature(answer) || isStoredFormSignature(answer)) {
+        var png;
+        try {
+          png = await readFormSignaturePng(response.order_number, answer, token);
+        } catch (error) {
+          if (error.status !== 404) throw error;
+        }
+        if (!png) missingSignatures++;
+        answer = png || 'Signature unavailable';
+      }
+      row.push(answer);
     }
-  });
+    rows.push(row);
+  }
 
-  var rows = [headers.join(',')];
-  responses.forEach(function(r) {
-    var itemsObj = readFormResponseItems(r);
-    var answers = itemsObj.answers || {};
-    var row = [
-      r.order_number, r.created_at, r.member_name || r.ic, r.rank, r.squad
-    ].map(quoteResponseCsvCell);
-    questions.forEach(function(q) {
-      var ans = answers[q] ?? '';
-      if (isFormSignature(ans) || isStoredFormSignature(ans)) ans = '[Digital Signature Captured]';
-      row.push(quoteResponseCsvCell(ans));
-    });
-    rows.push(row.join(','));
-  });
-
-  var csvContent = 'data:text/csv;charset=utf-8,' + encodeURIComponent(rows.join('\n'));
+  if (window.getAdminSessionToken?.() !== token) throw new Error('Forms administration session changed');
+  var url = URL.createObjectURL(window.createFormResponseWorkbook(headers, rows));
   var link = document.createElement('a');
-  link.setAttribute('href', csvContent);
-  link.setAttribute('download', (form.name || 'form_responses').replace(/[^a-zA-Z0-9_-]/g, '_') + '_responses.csv');
+  link.setAttribute('href', url);
+  link.setAttribute('download', (form.name || 'form').replace(/[^a-zA-Z0-9_-]/g, '_') + '_responses.xlsx');
   document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  if (missingSignatures && typeof showToast === 'function') showToast('The workbook was exported. Some signatures were unavailable.', 'warning');
 
   if (typeof logAuditEvent === 'function') {
     logAuditEvent({
-      action: 'forms.export_csv',
+      action: 'forms.export_workbook',
       targetType: 'form',
       targetId: form.id || 'custom_form',
       actorRole: 'officer_admin',
@@ -3506,8 +3557,8 @@ async function renderGfResponsesTab() {
     '<span class="gf-toggle-slider"></span>' +
     '</label>' +
     '</div>' +
-    '<button type="button" class="portal-btn portal-btn-secondary" id="gf-btn-export-csv" style="display:inline-flex;align-items:center;gap:6px;padding:6px 14px;font-size:12px;">' +
-    '<svg class="ui-icon-xs" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Export CSV' +
+    '<button type="button" class="portal-btn portal-btn-secondary" id="gf-btn-export-workbook" style="display:inline-flex;align-items:center;gap:6px;padding:6px 14px;font-size:12px;">' +
+    '<svg class="ui-icon-xs" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Export Excel' +
     '</button>' +
     '<div style="display:inline-flex;border:1px solid var(--border-card);border-radius:8px;padding:2px;background:var(--bg-card-subtle);">' +
     '<button type="button" class="portal-btn ' + (_gfResponsesViewMode === 'table' ? 'portal-btn-primary' : '') + '" id="gf-view-table-btn" style="padding:4px 12px;font-size:12px;border:none;border-radius:6px;cursor:pointer;">Table</button>' +
@@ -3532,10 +3583,7 @@ async function renderGfResponsesTab() {
   var items = _gfCurrentForm.items && _gfCurrentForm.items.length ? _gfCurrentForm.items : (_gfCurrentForm.fields || []);
   items.forEach(function(it) {
     if (isFormQuestion(it)) {
-      questions.push({
-        label: it.title || it.label || 'Question',
-        type: it.type || 'text'
-      });
+      questions.push(it.title || it.label || 'Question');
     }
   });
 
@@ -3555,7 +3603,7 @@ async function renderGfResponsesTab() {
       '<th class="gf-col-autofill gf-col-autofill-last">Respondent</th>';
 
     questions.forEach(function(q) {
-      tableHeaders += '<th>' + escapeHtml(q.label) + '</th>';
+      tableHeaders += '<th>' + escapeHtml(q) + '</th>';
     });
 
     var tableRows = '';
@@ -3573,13 +3621,9 @@ async function renderGfResponsesTab() {
         '<td class="gf-col-autofill gf-col-autofill-last" style="font-weight:600;">' + escapeHtml(r.member_name || r.ic || 'Guest') + '</td>';
 
       questions.forEach(function(q) {
-        var val = answers[q.label] ?? '';
-        if (q.type === 'signature' && isStoredFormSignature(val)) {
+        var val = Object.hasOwn(answers, q) ? answers[q] ?? '' : '';
+        if (isStoredFormSignature(val) || isFormSignature(val)) {
           tableRows += '<td>' + renderStoredFormSignature(r.order_number, val, r.member_name) + '</td>';
-        } else if (q.type === 'signature' && isFormSignature(val)) {
-          tableRows += '<td>' +
-            '<img src="' + escapeHtml(val) + '" alt="Signature" style="max-height:28px;max-width:85px;background:#ffffff;border:1px solid #cbd5e1;border-radius:4px;padding:2px;cursor:pointer;vertical-align:middle;" title="Click to view full signature" data-signature-signer="' + escapeHtml(r.member_name || '') + '"/>' +
-            '</td>';
         } else {
           tableRows += '<td style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + escapeHtml(val) + '">' +
             (val !== '' ? escapeHtml(String(val)) : '<span style="color:var(--text-muted);">—</span>') +
@@ -3667,19 +3711,11 @@ async function renderGfResponsesTab() {
       '</div>';
 
     questions.forEach(function(q) {
-      var ans = currentAnswers[q.label] ?? '';
+      var ans = Object.hasOwn(currentAnswers, q) ? currentAnswers[q] ?? '' : '';
       var valHtml = '';
 
-      if (q.type === 'signature' && isStoredFormSignature(ans)) {
+      if (isStoredFormSignature(ans) || isFormSignature(ans)) {
         valHtml = renderStoredFormSignature(currentResp.order_number, ans, currentResp.member_name);
-      } else if (q.type === 'signature' && isFormSignature(ans)) {
-        valHtml =
-          '<div style="background:#ffffff;padding:14px 18px;border-radius:8px;border:1px solid #cbd5e1;display:inline-block;margin-top:8px;">' +
-          '<img src="' + escapeHtml(ans) + '" alt="Digital Signature" style="max-height:120px;max-width:100%;display:block;"/>' +
-          '<div style="font-size:11px;color:#64748b;margin-top:6px;display:flex;align-items:center;gap:4px;">' +
-          '<svg class="ui-icon-xs" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg> Digitally signed by respondent' +
-          '</div>' +
-          '</div>';
       } else {
         valHtml =
           '<div style="font-size:14px;color:var(--text-primary);background:var(--bg-card-subtle);border:1px solid var(--border-card);border-radius:8px;padding:10px 14px;margin-top:6px;">' +
@@ -3689,7 +3725,7 @@ async function renderGfResponsesTab() {
 
       respBodyHtml +=
         '<div>' +
-        '<div style="font-size:13px;font-weight:700;color:var(--text-secondary);">' + escapeHtml(q.label) + '</div>' +
+        '<div style="font-size:13px;font-weight:700;color:var(--text-secondary);">' + escapeHtml(q) + '</div>' +
         valHtml +
         '</div>';
     });
@@ -3746,32 +3782,86 @@ async function renderGfResponsesTab() {
 }
 
 function wireResponseSignatures(container) {
-  container.querySelectorAll('[data-signature-signer]').forEach(function(control) {
-    control.addEventListener('click', async function() {
-      var signer = control.getAttribute('data-signature-signer');
-      var reference = control.getAttribute('data-signature-ref');
-      if (!reference) {
-        showSignatureEnlargedModal(control.getAttribute('src'), signer);
-        return;
-      }
-      control.disabled = true;
+  var queue = [];
+  var previewLoaders = new WeakMap();
+  var active = 0;
+  function loadPreviews() {
+    while (active < 3 && queue.length) {
+      const button = queue.shift();
+      if (!button.isConnected) continue;
+      active++;
+      previewLoaders.get(button)().catch(() => {}).finally(() => {
+        active--;
+        loadPreviews();
+      });
+    }
+  }
+  var observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting || !entry.target.isConnected) observer.unobserve(entry.target);
+      if (entry.isIntersecting && entry.target.isConnected) queue.push(entry.target);
+    });
+    loadPreviews();
+  }, { rootMargin: '80px' }) : null;
+
+  container.querySelectorAll('[data-signature-preview]').forEach(function(button) {
+    var reference = button.getAttribute('data-signature-ref');
+    if (!reference) {
+      button.addEventListener('click', () => showSignatureEnlargedModal(button.querySelector('img')?.src));
+      return;
+    }
+    var ownsResponse = button.hasAttribute('data-signature-own');
+    var request;
+    var cached;
+    var placeholder = button.querySelector('.form-signature-placeholder');
+    function loadPreview() {
+      var token = ownsResponse ? '' : window.getAdminSessionToken?.();
+      if (cached?.token === token && Date.now() < cached.expiresAt) return Promise.resolve(cached.url);
+      if (request) return request;
+      button.setAttribute('aria-busy', 'true');
+      request = loadFormSignatureUrl(button.getAttribute('data-signature-order'), reference, token, ownsResponse)
+        .then(function(url) {
+          if (!button.isConnected) return null;
+          cached = { token, url, expiresAt: Date.now() + 95000 };
+          var img = button.querySelector('img') || document.createElement('img');
+          img.alt = '';
+          img.referrerPolicy = 'no-referrer';
+          img.addEventListener('error', () => {
+            img.remove();
+            placeholder.hidden = false;
+            cached = null;
+          }, { once: true });
+          img.src = url;
+          placeholder.hidden = true;
+          if (!img.isConnected) button.appendChild(img);
+          return url;
+        })
+        .finally(function() {
+          request = null;
+          button.removeAttribute('aria-busy');
+        });
+      return request;
+    }
+
+    button.addEventListener('click', async function() {
       try {
-        var ownResponse = control.hasAttribute('data-signature-own');
-        var token = ownResponse ? '' : window.getAdminSessionToken?.();
-        if (!ownResponse && !token) throw new Error('Forms administration session required');
-        var result = await window.PortalWebPush?.viewFormSignature(control.getAttribute('data-signature-order'), reference, token);
-        if (!result?.url) throw new Error('Signature unavailable');
-        if (control.isConnected) showSignatureEnlargedModal(result.url, signer);
+        var url = await loadPreview();
+        if (url && button.isConnected) showSignatureEnlargedModal(url);
       } catch (_) {
         if (typeof showToast === 'function') showToast('The signature could not be loaded.', 'warning');
-      } finally {
-        control.disabled = false;
       }
     });
+    // Member history can require account verification, so fetch on click there.
+    if (!ownsResponse) {
+      previewLoaders.set(button, loadPreview);
+      if (observer) observer.observe(button);
+      else queue.push(button);
+    }
   });
+  loadPreviews();
 }
 /**
- * Attaches event listeners for accepting responses toggle, CSV export, and table/individual switchers
+ * Attaches event listeners for accepting responses toggle, Excel export, and table/individual switchers
  */
 function wireResponsesHeaderEvents() {
   var acceptingToggle = document.getElementById('gf-accepting-toggle');
@@ -3792,10 +3882,15 @@ function wireResponsesHeaderEvents() {
     });
   }
 
-  var exportBtn = document.getElementById('gf-btn-export-csv');
+  var exportBtn = document.getElementById('gf-btn-export-workbook');
   if (exportBtn) {
-    exportBtn.addEventListener('click', function() {
-      downloadFormResponsesCsv(_gfCurrentForm, _gfResponsesList);
+    exportBtn.addEventListener('click', async function() {
+      try {
+        await withSmartButtonLock(exportBtn, () => downloadFormResponsesWorkbook(_gfCurrentForm, _gfResponsesList),
+          { loadingText: 'Preparing Excel file…' });
+      } catch (_) {
+        if (typeof showToast === 'function') showToast('The Excel file could not be prepared. Verify your admin session and try again.', 'error');
+      }
     });
   }
 
@@ -3850,7 +3945,7 @@ function renderGfSettingsTab() {
     '<svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
     '<span>Delete Form</span>' +
     '</div>' +
-    '<div style="font-size:13px;color:var(--text-secondary);margin-bottom:14px;">Once deleted, this form, all submitted responses, and its uploaded images will be permanently removed. Export CSV first if you want a backup.</div>' +
+    '<div style="font-size:13px;color:var(--text-secondary);margin-bottom:14px;">Once deleted, this form, all submitted responses, and its uploaded images will be permanently removed. Export responses first if you want a backup.</div>' +
     '<button type="button" class="submit-btn danger" id="gf-btn-del-form" style="padding:10px 18px;font-size:13px;width:auto;display:inline-flex;align-items:center;gap:6px;"><svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg> Delete this Form</button>' +
     '</div>';
 
@@ -3970,10 +4065,8 @@ async function renderFormResponses() {
       var answersHtml = '';
       Object.entries(answers).forEach(function (kv) {
         var valDisplay = kv[1];
-        if (isStoredFormSignature(valDisplay)) {
+        if (isStoredFormSignature(valDisplay) || isFormSignature(valDisplay)) {
           valDisplay = renderStoredFormSignature(o.order_number, valDisplay, o.member_name);
-        } else if (isFormSignature(valDisplay)) {
-          valDisplay = '<img src="' + escapeHtml(valDisplay) + '" alt="Signature" style="max-height:28px;background:#fff;border-radius:4px;border:1px solid #ddd;padding:2px;cursor:pointer;" data-signature-signer="' + escapeHtml(o.member_name || '') + '"/>';
         } else if (typeof valDisplay === 'string' && valDisplay.startsWith('data:')) {
           return;
         } else {
@@ -4101,6 +4194,7 @@ if (typeof window !== 'undefined') {
   window.renderFbFields = renderFbFields;
   window.clearFormBuilder = clearFormBuilder;
   window.isStoredFormSignature = isStoredFormSignature;
+  window.isFormSignature = isFormSignature;
   window.renderStoredFormSignature = renderStoredFormSignature;
   window.wireResponseSignatures = wireResponseSignatures;
   window.saveForm = saveForm;
@@ -4145,7 +4239,7 @@ if (typeof window !== 'undefined') {
   window.renderGfQuestionsTab = renderGfQuestionsTab;
   window.loadGfResponses = loadGfResponses;
   window.renderGfResponsesTab = renderGfResponsesTab;
-  window.downloadFormResponsesCsv = downloadFormResponsesCsv;
+  window.downloadFormResponsesWorkbook = downloadFormResponsesWorkbook;
   window.renderGfSettingsTab = renderGfSettingsTab;
   window.isOtherOption = isOtherOption;
   window.onGfOtherInputFocus = onGfOtherInputFocus;
@@ -4228,7 +4322,7 @@ if (typeof module !== 'undefined' && module.exports) {
     renderGfQuestionsTab: renderGfQuestionsTab,
     loadGfResponses: loadGfResponses,
     renderGfResponsesTab: renderGfResponsesTab,
-    downloadFormResponsesCsv: downloadFormResponsesCsv,
+    downloadFormResponsesWorkbook: downloadFormResponsesWorkbook,
     renderGfSettingsTab: renderGfSettingsTab,
     isOtherOption: isOtherOption,
     onGfOtherInputFocus: onGfOtherInputFocus,

@@ -696,8 +696,70 @@ async function getJson(url) {
             if (oldPersistentSignIn === null) localStorage.removeItem('bb_web_push_signin');
             else localStorage.setItem('bb_web_push_signin', oldPersistentSignIn);
           }
+          const signaturePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aC1YAAAAASUVORK5CYII=';
+          const sample = { order_number: captured.order, created_at: '2026-12-30T08:43:18Z', member_name: 'Fixture Respondent',
+            items: { form_id: row.id, answers: { Consent: signaturePng } } };
+          const reference = 'form-signature:' + sample.order_number + '/0.png';
+          const storedSample = { ...sample, items: { ...sample.items, answers: { Consent: reference } } };
+          const imageUrl = new URL('/storage/v1/object/sign/form-signatures/' + sample.order_number + '/0.png?token=fixture', SUPA_URL).href;
+          const previewHost = document.createElement('div');
+          previewHost.style.cssText = 'position:fixed;top:0;left:0';
+          let signaturePreviewWorks, workbookVerified;
+          const originalCreateUrl = URL.createObjectURL;
+          const originalRevokeUrl = URL.revokeObjectURL;
+          const originalAnchorClick = HTMLAnchorElement.prototype.click;
+          const imageSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+          try {
+            window.fetch = async (input, init) => {
+              if (input === imageUrl) return new Response(Uint8Array.from(atob(signaturePng.split(',')[1]), c => c.charCodeAt(0)));
+              if (typeof init?.body === 'string' && JSON.parse(init.body)?.action === 'form_signature_view_admin') {
+                const payload = JSON.parse(init.body);
+                if (payload.order !== sample.order_number || payload.reference !== reference || payload.token !== 'fixture-admin') {
+                  throw new Error('Unexpected signature authorization');
+                }
+                return new Response(JSON.stringify({ url: imageUrl }));
+              }
+              return originalFetch(input, init);
+            };
+            Object.defineProperty(HTMLImageElement.prototype, 'src', {
+              ...imageSrc, set(value) { imageSrc.set.call(this, value === imageUrl ? signaturePng : value); }
+            });
+            previewHost.innerHTML = renderStoredFormSignature(storedSample.order_number, reference, storedSample.member_name);
+            document.body.append(previewHost);
+            wireResponseSignatures(previewHost);
+            for (let frame = 0; frame < 30 && !previewHost.querySelector('button img'); frame++) {
+              await new Promise(resolve => requestAnimationFrame(resolve));
+            }
+            const preview = previewHost.querySelector('button img');
+            preview?.parentElement.click();
+            await Promise.resolve();
+            const dialog = document.getElementById('signature-enlarged-modal');
+            signaturePreviewWorks = !!preview && preview.src === signaturePng &&
+              !!dialog?.open && !dialog.textContent.includes('Signed by') && !previewHost.textContent.includes('View Signature');
+            dialog?.querySelector('.btn-sig-modal-close')?.click();
+
+            let workbook;
+            let filename;
+            URL.createObjectURL = blob => { workbook = blob; return 'blob:workbook-fixture'; };
+            URL.revokeObjectURL = () => {};
+            HTMLAnchorElement.prototype.click = function() { filename = this.download; };
+            await downloadFormResponsesWorkbook(published[0], [storedSample, sample]);
+            const contents = await workbook.text();
+            workbookVerified = filename.endsWith('.xlsx') && contents.startsWith('PK') &&
+              contents.includes('xl/media/image1.png') && contents.includes('<c r="E2" t="e" vm="1">') &&
+              contents.includes('xl/media/image2.png') && contents.includes('<c r="E3" t="e" vm="2">') &&
+              contents.includes('<c r="A2" s="1"><v>46386.69673611112</v>') &&
+              !contents.includes('Order Number') && !contents.includes('Digital Signature Captured') && !contents.includes(imageUrl);
+          } finally {
+            previewHost.remove();
+            window.fetch = originalFetch;
+            Object.defineProperty(HTMLImageElement.prototype, 'src', imageSrc);
+            URL.createObjectURL = originalCreateUrl;
+            URL.revokeObjectURL = originalRevokeUrl;
+            HTMLAnchorElement.prototype.click = originalAnchorClick;
+          }
           const atomicDeleteUsed = await deleteForm(row.id) && !published.length && !_customForms.some(form => form.id === row.id);
-          return { listedDraft, savedAll, stayedPrivate, reopened, cancelStayedPrivate, publicationConfirmed, updatesStayPrivate, updatePublishWorks, storedSignature, scopedImageCleanup, cancelledSubmit, atomicDeleteUsed };
+          return { listedDraft, savedAll, stayedPrivate, reopened, cancelStayedPrivate, publicationConfirmed, updatesStayPrivate, updatePublishWorks, storedSignature, scopedImageCleanup, cancelledSubmit, signaturePreviewWorks, workbookVerified, atomicDeleteUsed };
         } finally {
           await closeFormEditor();
           supa.rpc = originalRpc;
@@ -717,6 +779,7 @@ async function getJson(url) {
     assert.ok(!formDraftTest.exceptionDetails, JSON.stringify(formDraftTest.exceptionDetails));
     for (const [name, passed] of Object.entries(formDraftTest.result.value)) assert.strictEqual(passed, true, name);
     console.log('  ✔ Built-in form drafts autosave, stay private, and publish only after confirmation');
+    console.log('  ✔ Private signature previews enlarge and stored and legacy PNGs export to their workbook cells');
 
     // Filter by non-matching query
     const evalFilterNoMatch = await sendCmd('Runtime.evaluate', {
@@ -978,7 +1041,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261201c'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261201d'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -993,7 +1056,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261201c'
+          remotePortalVersion: '20261201d'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1024,7 +1087,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261201c',
+      portalVersion: '20261201d',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
