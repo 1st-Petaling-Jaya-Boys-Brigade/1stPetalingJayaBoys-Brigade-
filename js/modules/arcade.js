@@ -1843,12 +1843,15 @@
     renderArcadeLeaderboardView();
   }
 
-  function getLeaderboardAvatarHtml(name, email, size) {
+  function getLeaderboardAvatarHtml(member, size) {
+    var name = member.avatarName;
+    var id = member.email || member.ic;
+    var options = { showPresence: true, displayName: member.name };
     if (typeof getUniversalMemberAvatarHtml === 'function') {
-      return getUniversalMemberAvatarHtml(name, email, size, { showPresence: true });
+      return getUniversalMemberAvatarHtml(name, id, size, options);
     }
     if (typeof window !== 'undefined' && typeof window.getUniversalMemberAvatarHtml === 'function') {
-      return window.getUniversalMemberAvatarHtml(name, email, size, { showPresence: true });
+      return window.getUniversalMemberAvatarHtml(name, id, size, options);
     }
     var initial = (name || 'M').trim().charAt(0).toUpperCase();
     var colors = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#eab308'];
@@ -2062,6 +2065,7 @@
       seen.set(primaryKey, {
         id: primaryKey,
         name: name,
+        avatarName: member.name,
         email: member.email || '',
         ic: member.ic || '',
         rank: member.rank || 'Member',
@@ -2125,7 +2129,7 @@
       }
 
       var avatarSize = (stepNum === 1) ? 52 : 44;
-      var avatarHtml = getLeaderboardAvatarHtml(item.name, item.email, avatarSize, stepNum);
+      var avatarHtml = getLeaderboardAvatarHtml(item, avatarSize);
       var val = isStreak ? (item.streak || 0) : (item.credits || 0);
       var safeName = (typeof escapeHtml === 'function') ? escapeHtml(item.name) : item.name;
       var safeRank = (typeof escapeHtml === 'function') ? escapeHtml(item.rank || '') : item.rank;
@@ -2160,7 +2164,7 @@
       var safeName = (typeof escapeHtml === 'function') ? escapeHtml(m.name) : String(m.name || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
       var safeRank = (typeof escapeHtml === 'function') ? escapeHtml(m.rank || 'Member') : (m.rank || 'Member');
       var safePlatoon = (typeof escapeHtml === 'function') ? escapeHtml(m.platoon || '1st PJ') : (m.platoon || '1st PJ');
-      var rowAvatar = getLeaderboardAvatarHtml(m.name, m.email, 34);
+      var rowAvatar = getLeaderboardAvatarHtml(m, 34);
 
 
       var calloutBadge = isUserPlacingCallout

@@ -7636,6 +7636,12 @@ function formatCommentMentions(text) {
 function formatTaskDescriptionMentions(html, editableChecklist) {
   if (typeof sanitizeHtml !== 'function') return formatCommentMentions(html);
   var safe = sanitizeHtml(html, { editableChecklist: editableChecklist });
+  if (typeof HTMLTemplateElement !== 'undefined' && typeof window !== 'undefined' && typeof window.linkifyTaskBriefUrls === 'function' &&
+      /https?:\/\/|www\./i.test(safe)) {
+    var template = document.createElement('template');
+    template.innerHTML = safe;
+    if (window.linkifyTaskBriefUrls(template.content)) safe = template.innerHTML;
+  }
   return safe.includes('@') ? highlightPortalMentions(safe, getAllMentionCandidateNames()) : safe;
 }
 

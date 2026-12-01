@@ -792,7 +792,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261130e'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261201a'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -807,7 +807,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261130e'
+          remotePortalVersion: '20261201a'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -838,7 +838,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261130e',
+      portalVersion: '20261201a',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -1831,7 +1831,7 @@ async function getJson(url) {
         const id = 'rich-brief-fixture';
         const label = 'A wrapped checklist item that should align with the first line. '.repeat(9).trim();
         let task = { id, title: 'Formatting test', status: 'planning', department: 'Media',
-          description: '<div class="tb-checklist-row" style="display:flex;align-items:center"><input type="checkbox" disabled><span>' + label + '</span></div><p><strong>Quoted</strong> text</p>' };
+          description: '<div class="tb-checklist-row" style="display:flex;align-items:center"><input type="checkbox" disabled><span>' + label + '</span></div><p><strong>Quoted</strong> text</p><div>(https://example.test/agenda?draft=1&amp;tab=2).</div><p><code>https://example.test/literal</code></p>' };
         const originalGet = supa.get;
         const originalRpc = supa.rpc;
         const beforeMember = Object.fromEntries(['ic', 'email', 'rank', 'department'].map(key => [key, sessionGet(key)]));
@@ -1906,11 +1906,88 @@ async function getJson(url) {
           savedFormatting.innerHTML = saved[4] || '';
           const quoteExitSaved = savedFormatting.content.querySelector('blockquote + p')?.textContent === 'After quote' &&
             savedFormatting.content.querySelector('blockquote')?.textContent === 'Quoted text';
+
+          // Toggle freshly applied code off, then remove part of a saved, semantic code span.
+          const codeButton = document.querySelector('#task-detail-modal button[title^="Inline Code"]');
+          const freshText = editor.querySelector('blockquote').lastChild;
+          getSelection().selectAllChildren(freshText);
+          codeButton.click();
+          codeButton.click();
+          const freshCodeOff = editor.querySelectorAll('blockquote :is(code, font[face="Consolas" i])').length === 1;
+          closeTaskDetail();
+          openTaskDetail(id);
+          await refreshVisibleTaskBrief();
+          editor.focus();
+          const storedCodeText = editor.querySelector('blockquote code').firstChild;
+          const partialCode = document.createRange();
+          partialCode.setStart(storedCodeText, 1);
+          partialCode.setEnd(storedCodeText, 5);
+          getSelection().removeAllRanges();
+          getSelection().addRange(partialCode);
+          codeButton.click();
+          const codeParts = [...editor.querySelectorAll('blockquote :is(code, font[face="Consolas" i])')].map(code => code.textContent);
+          const savedCodeOff = codeParts.join('|') === 'Q|d' && getSelection().toString() === 'uote';
+
+          const oldLink = editor.querySelector('a[href="https://example.test/agenda?draft=1&tab=2"]');
+          const legacyLink = oldLink?.textContent === 'https://example.test/agenda?draft=1&tab=2' && oldLink.nextSibling?.textContent === ').';
+          const literalCode = editor.querySelector('p code')?.querySelector('a') === null;
+          const originalOpen = window.open;
+          let opened;
+          try {
+            window.open = (...args) => { opened = args; };
+            oldLink.click();
+          } finally {
+            window.open = originalOpen;
+          }
+          const opensLink = opened?.join('|') === 'https://example.test/agenda?draft=1&tab=2|_blank|noopener,noreferrer';
+          oldLink.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 55, clientY: 65 }));
+          const actions = [...document.querySelectorAll('.tb-link-menu button')];
+          const rightClickActions = actions.map(button => button.textContent).join('|') === 'Copy link|Edit link|Open in browser';
+          actions.find(button => button.textContent === 'Edit link').click();
+          const dialog = document.querySelector('dialog.tb-link-dialog[open]');
+          const linkForm = dialog.querySelector('form');
+          const linkLabel = linkForm.elements.namedItem('label');
+          const linkUrl = linkForm.elements.namedItem('url');
+          const prefilledLink = linkLabel.value === oldLink.textContent && linkUrl.value === oldLink.getAttribute('href');
+          linkLabel.value = 'Meeting agenda';
+          linkUrl.value = 'javascript:example';
+          linkForm.requestSubmit();
+          const rejectsUnsafeLink = dialog.open && !linkUrl.validity.valid && oldLink.protocol === 'https:';
+          linkUrl.value = 'https://example.test/revised-agenda';
+          linkUrl.dispatchEvent(new Event('input', { bubbles: true }));
+          linkForm.requestSubmit();
+          const renamedLink = !dialog.open && oldLink.textContent === 'Meeting agenda' && oldLink.href === 'https://example.test/revised-agenda';
+          const typedLine = document.createElement('p');
+          typedLine.textContent = 'Typed link';
+          editor.append(typedLine);
+          editor.focus();
+          getSelection().selectAllChildren(typedLine);
+          getSelection().collapseToEnd();
+          document.execCommand('insertText', false, ' https://example.test/typed');
+          document.execCommand('insertText', false, ' ');
+          const typedLink = editor.querySelector('a[href="https://example.test/typed"]')?.textContent === 'https://example.test/typed';
+          const pastedText = document.createTextNode('See www.example.test/pasted');
+          editor.append(pastedText);
+          getSelection().collapse(pastedText, pastedText.length);
+          editor.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', bubbles: true }));
+          const pastedLink = editor.querySelector('a[href="https://www.example.test/pasted"]')?.textContent === 'www.example.test/pasted';
+          document.execCommand('insertText', false, ' Next');
+          const typingAfterLink = editor.textContent.replaceAll(String.fromCharCode(160), ' ').endsWith('www.example.test/pasted Next') &&
+            editor.querySelector('a[href="https://www.example.test/pasted"]')?.textContent === 'www.example.test/pasted';
+          closeTaskDetail();
+          await waitForSave(6);
+          openTaskDetail(id);
+          await refreshVisibleTaskBrief();
+          const linksPersist = editor.querySelector('a[href="https://example.test/revised-agenda"]')?.textContent === 'Meeting agenda' &&
+            !!editor.querySelector('a[href="https://example.test/typed"]') &&
+            !!editor.querySelector('a[href="https://www.example.test/pasted"]') &&
+            [...editor.querySelectorAll('blockquote code')].map(code => code.textContent).join('|') === 'Q|d';
           const readOnlyCopy = document.createElement('div');
           readOnlyCopy.innerHTML = sanitizeHtml(task.description);
           return {
             legacyEnabled, aligned, crossedOut, savedCheck, reopenedChecked, textRestored, savedUncheck, quoteStyled, quoteSaved,
-            inlineCodeSaved, quoteExitSaved,
+            inlineCodeSaved, quoteExitSaved, freshCodeOff, savedCodeOff, legacyLink, literalCode, opensLink,
+            rightClickActions, prefilledLink, rejectsUnsafeLink, renamedLink, typedLink, pastedLink, typingAfterLink, linksPersist,
             readOnlyCopyDisabled: readOnlyCopy.querySelector('input')?.disabled === true
           };
         } finally {
@@ -1929,9 +2006,11 @@ async function getJson(url) {
     assert.deepStrictEqual(richBrief.result.value, {
       legacyEnabled: true, aligned: true, crossedOut: true, savedCheck: true, reopenedChecked: true,
       textRestored: true, savedUncheck: true, quoteStyled: true, quoteSaved: true, inlineCodeSaved: true,
-      quoteExitSaved: true, readOnlyCopyDisabled: true
-    }, 'Existing checklist items toggle and autosave, wrapped items align, and the Quote button saves styled quotes');
-    console.log('  ✔ Task brief checkboxes, wrapped alignment, and block quotes verified through autosave');
+      quoteExitSaved: true, freshCodeOff: true, savedCodeOff: true, legacyLink: true, literalCode: true, opensLink: true,
+      rightClickActions: true, prefilledLink: true, rejectsUnsafeLink: true, renamedLink: true, typedLink: true, pastedLink: true,
+      typingAfterLink: true, linksPersist: true, readOnlyCopyDisabled: true
+    }, 'Task brief checklists, quotes, inline code toggling, and safe editable links survive autosave');
+    console.log('  ✔ Task brief checklists, quotes, inline code, and link editing verified through autosave');
 
     const briefTraffic = await sendCmd('Runtime.evaluate', {
       expression: `(async () => {
@@ -3381,10 +3460,38 @@ async function getJson(url) {
         const creditsOutline = highlightMatches('credits');
         themeApply('dark');
         const darkOutline = highlightMatches('credits') && highlightMatches('streak');
+        const oldRoster = localStorage.getItem('bb_members_cache');
+        const initialsMember = { ic: 'avatar-color-id', name: 'Avery Lincoln Golden', rank: 'Corporal' };
+        const photoMember = { ic: 'avatar-photo-id', name: 'Blake Thomas Amber', rank: 'Corporal',
+          photo_url: new URL('assets/portal-icon-192.png', location.href).href };
+        let matchingArcadeAvatars;
+        try {
+          localStorage.setItem('bb_members_cache', JSON.stringify([initialsMember, photoMember]));
+          switchArcadeLeaderboardCategory('credits');
+          const avatarFor = member => {
+            const label = maskMemberNameForDirectory(member.name, false);
+            const avatars = [...document.querySelectorAll('.arcade-leaderboard-row .member-avatar-unified, .podium-avatar-wrap .member-avatar-unified')];
+            return avatars.filter(avatar => avatar.getAttribute('aria-label') === label);
+          };
+          const admin = document.createElement('div');
+          admin.innerHTML = getAdminMemberAvatarHtml(initialsMember.name, initialsMember.ic, 28);
+          const expectedColor = admin.querySelector('.admin-member-avatar-initial').style.backgroundColor;
+          const initialsAvatars = avatarFor(initialsMember);
+          const photoAvatars = avatarFor(photoMember);
+          const photoImages = photoAvatars.map(avatar => avatar.querySelector('img'));
+          const photoLoads = await Promise.all(photoImages.map(img => img?.decode().then(() => true, () => false)));
+          matchingArcadeAvatars = initialsAvatars.length === 2 && photoAvatars.length === 2 &&
+            initialsAvatars.every(avatar => avatar.style.backgroundColor === expectedColor && avatar.firstChild.textContent === 'A') &&
+            photoImages.every((img, index) => photoLoads[index] && img.src === photoMember.photo_url &&
+              img.alt === maskMemberNameForDirectory(photoMember.name, false));
+        } finally {
+          if (oldRoster === null) localStorage.removeItem('bb_members_cache');
+          else localStorage.setItem('bb_members_cache', oldRoster);
+        }
         themeApply(oldTheme || 'light');
         switchTabNav('home', true);
         return { swipeWorks, cancelledSwipeResets, verticalGestureKeepsPage, forumPillsFit, resourcePillsFit,
-          helperOpensWithoutFocus, helperAllowsTyping, helperCloses, toastAtTop, streakOutline, creditsOutline, darkOutline };
+          helperOpensWithoutFocus, helperAllowsTyping, helperCloses, toastAtTop, streakOutline, creditsOutline, darkOutline, matchingArcadeAvatars };
       })()`,
       awaitPromise: true,
       returnByValue: true
@@ -3393,7 +3500,7 @@ async function getJson(url) {
     for (const [check, passed] of Object.entries(mobileUsability.result.value)) {
       assert.strictEqual(passed, true, 'Mobile usability: ' + check);
     }
-    console.log('  ✔ Mobile swipe, filter labels, helper focus, top messages, and both leaderboard highlights verified');
+    console.log('  ✔ Mobile swipe, filter labels, helper focus, top messages, and leaderboard highlights and avatars verified');
 
     // Test top-left logo home navigation
     await sendCmd('Runtime.evaluate', {
