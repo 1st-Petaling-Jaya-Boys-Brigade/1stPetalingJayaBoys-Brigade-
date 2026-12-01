@@ -3,6 +3,13 @@ import { timingSafeEqual } from 'node:crypto';
 type Env = (name: string) => string | undefined;
 type Task = { project: string; title: string; due_date: string; assignee: string };
 type DeliveryStatus = 'queued' | 'rejected' | 'unknown';
+type GroupParticipant = {
+  id?: string;
+  lid?: string;
+  phoneNumber?: string;
+  isAdmin?: boolean;
+  isSuperAdmin?: boolean;
+};
 
 const DAY_MS = 86_400_000;
 const MALAYSIA_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -75,7 +82,9 @@ function groupDestination(env: Env) {
       base.search || base.hash || !/^(?:\d+\.)?api\.green-?api\.com$/.test(base.hostname) ||
       !/^\d{5,20}$/.test(instance) || !/^[a-zA-Z0-9_-]{16,160}$/.test(token) ||
       !/^\d{5,30}(?:-\d{1,20})?@g\.us$/.test(chatId)) return null;
-    return { url: new URL('/waInstance' + instance + '/sendMessage/' + token, base), chatId };
+    const urlFor = (method: 'sendMessage' | 'getGroupData' | 'getWaSettings') =>
+      new URL('/waInstance' + instance + '/' + method + '/' + token, base);
+    return { urlFor, chatId };
   } catch {
     return null;
   }
@@ -89,10 +98,13 @@ export async function handleWeeklyTaskSummary(
     return json(401, { error: 'Unauthorized' });
   }
   let dryRun: boolean;
+  let verifyGroup: boolean;
   try {
     const body = await request.json();
     if (typeof body?.dryRun !== 'boolean') return json(400, { error: 'Explicit dryRun value required' });
     dryRun = body.dryRun;
+    verifyGroup = body.verifyGroup === true;
+    if (verifyGroup && !dryRun) return json(400, { error: 'Group verification requires a dry run' });
   } catch {
     return json(400, { error: 'Invalid request' });
   }
@@ -102,7 +114,7 @@ export async function handleWeeklyTaskSummary(
     return json(409, { error: 'Outside the Saturday 08:00 Malaysia delivery hour' });
   }
   const destination = groupDestination(env);
-  if (!destination && !dryRun) return json(503, { error: 'WhatsApp group delivery is not configured' });
+  if (!destination && (!dryRun || verifyGroup)) return json(503, { error: 'WhatsApp group delivery is not configured' });
 
   const project = env('SUPABASE_URL');
   const serviceKey = env('SUPABASE_SERVICE_ROLE_KEY');
@@ -138,6 +150,57 @@ export async function handleWeeklyTaskSummary(
     if (message.length > MAX_GREEN_MESSAGE_LENGTH) {
       return json(422, { ...metrics, error: 'Complete summary exceeds the WhatsApp provider message limit' });
     }
+    if (verifyGroup && destination) {
+      const response = await fetcher(destination.urlFor('getGroupData'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ groupId: destination.chatId }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return json(502, { error: 'WhatsApp group verification failed', providerStatus: response.status });
+      }
+      const group = await response.json();
+      if (group?.groupId !== destination.chatId || typeof group.subject !== 'string' || !group.subject.trim()) {
+        return json(502, { error: 'WhatsApp provider could not confirm the configured group' });
+      }
+      const participantsCanPost = typeof group.allowParticipantsSendMessages === 'boolean'
+        ? group.allowParticipantsSendMessages : null;
+      // GREEN-API can omit the invite link even when the sender is an admin.
+      let senderIsAdmin: boolean | null = typeof group.groupInviteLink === 'string' &&
+        group.groupInviteLink.startsWith('https://chat.whatsapp.com/') ? true : null;
+      if (participantsCanPost !== true && senderIsAdmin === null) {
+        const accountResponse = await fetcher(destination.urlFor('getWaSettings'), {
+          method: 'GET',
+          redirect: 'error',
+          signal: AbortSignal.timeout(8000)
+        });
+        if (!accountResponse.ok) {
+          await accountResponse.body?.cancel();
+          return json(502, { error: 'WhatsApp sender verification failed', providerStatus: accountResponse.status });
+        }
+        const account = await accountResponse.json();
+        const identifiers = new Set<string>();
+        if (typeof account?.chatId === 'string' && account.chatId) identifiers.add(account.chatId);
+        if (typeof account?.phone === 'string' && /^\d+$/.test(account.phone)) identifiers.add(account.phone + '@c.us');
+        const participants: Array<GroupParticipant | null> = Array.isArray(group.participants) ? group.participants : [];
+        const sender = participants.find(participant =>
+          [participant?.id, participant?.lid, participant?.phoneNumber].some(id => id && identifiers.has(id)));
+        if (identifiers.has(group.owner) || sender?.isAdmin === true || sender?.isSuperAdmin === true) {
+          senderIsAdmin = true;
+        } else if (sender?.isAdmin === false && sender?.isSuperAdmin === false) {
+          senderIsAdmin = false;
+        }
+      }
+      const senderCanPost = participantsCanPost === true || senderIsAdmin === true
+        ? true : participantsCanPost === false && senderIsAdmin === false ? false : null;
+      return json(200, {
+        ...metrics, dryRun: true, destinationConfigured: true, groupName: group.subject,
+        participantsCanPost, senderIsAdmin, senderCanPost
+      });
+    }
     if (dryRun || !destination) return json(200, { ...metrics, dryRun: true, destinationConfigured: Boolean(destination) });
 
     const claimed = await db(deliveries + '?on_conflict=week_start&select=week_start', 'POST',
@@ -149,7 +212,7 @@ export async function handleWeeklyTaskSummary(
     let status: DeliveryStatus = 'unknown';
     let messageId: string | null = null;
     try {
-      const response = await fetcher(destination.url, {
+      const response = await fetcher(destination.urlFor('sendMessage'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chatId: destination.chatId, message, linkPreview: false }),

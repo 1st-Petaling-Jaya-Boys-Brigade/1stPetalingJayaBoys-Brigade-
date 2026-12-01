@@ -65,6 +65,63 @@ Deno.test('dry run uses the upcoming Malaysia week and does not claim a send', a
   assert.equal(mock.providerCalls.length, 0);
 });
 
+Deno.test('group verification returns only destination checks and never sends a message', async () => {
+  const mock = harness();
+  let lookups = 0;
+  const fetcher: typeof fetch = (input, init) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'database.example.test') return mock.fetcher(input, init);
+    lookups++;
+    assert.match(url.pathname, /\/getGroupData\//);
+    assert.deepEqual(JSON.parse(String(init?.body)), { groupId: group });
+    return Promise.resolve(Response.json({
+      groupId: group, subject: 'Tasks', allowParticipantsSendMessages: true,
+      participants: [{ id: 'private-participant' }]
+    }));
+  };
+  const probe = new Request(request(true), { body: JSON.stringify({ dryRun: true, verifyGroup: true }) });
+  const response = await handleWeeklyTaskSummary(probe, name => env[name], fetcher, saturday);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.groupName, 'Tasks');
+  assert.equal(result.senderCanPost, true);
+  assert.equal(result.participants, undefined);
+  assert.equal(lookups, 1);
+  assert.deepEqual(mock.databaseCalls.map(call => call.body), [{ p_week_start: '2026-12-05' }]);
+  assert.equal(mock.providerCalls.length, 0);
+});
+
+Deno.test('group verification checks sender membership when regular participants cannot post', async () => {
+  for (const isAdmin of [true, false]) {
+    const mock = harness();
+    const fetcher: typeof fetch = (input, init) => {
+      const url = new URL(String(input));
+      if (url.hostname === 'database.example.test') return mock.fetcher(input, init);
+      if (url.pathname.includes('/getGroupData/')) {
+        return Promise.resolve(Response.json({
+          groupId: group, subject: 'Tasks', allowParticipantsSendMessages: false,
+          participants: [
+            { lid: '111111111@lid', isAdmin: true, isSuperAdmin: true },
+            { lid: '222222222@lid', isAdmin, isSuperAdmin: false }
+          ]
+        }));
+      }
+      assert.match(url.pathname, /\/getWaSettings\//);
+      assert.equal(init?.method, 'GET');
+      return Promise.resolve(Response.json({ chatId: '222222222@lid' }));
+    };
+    const probe = new Request(request(true), { body: JSON.stringify({ dryRun: true, verifyGroup: true }) });
+    const response = await handleWeeklyTaskSummary(probe, name => env[name], fetcher, saturday);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.participantsCanPost, false);
+    assert.equal(result.senderIsAdmin, isAdmin);
+    assert.equal(result.senderCanPost, isAdmin);
+    assert.equal(result.participants, undefined);
+    assert.equal(mock.databaseCalls.length, 1);
+  }
+});
+
 Deno.test('Saturday 8am sends one group message, even on repeat invocation', async () => {
   const mock = harness();
   const results = await Promise.all([1, 2].map(() =>
