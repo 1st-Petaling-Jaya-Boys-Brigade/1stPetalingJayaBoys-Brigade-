@@ -601,6 +601,294 @@
     editor.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
+
+  var inlineCodeSelector = 'code, font[face="Consolas" i]';
+
+  function richInlineCodeAt(editor, node) {
+    var element = node.nodeType === 1 ? node : node.parentElement;
+    var code = element?.closest(inlineCodeSelector);
+    if (!code || !editor.contains(code) || code.closest('pre')) return null;
+    var outer = code.parentElement.closest(inlineCodeSelector);
+    while (outer && editor.contains(outer)) {
+      code = outer;
+      outer = code.parentElement.closest(inlineCodeSelector);
+    }
+    return code;
+  }
+
+  function splitRichInlineCode(code, range) {
+    var before = document.createRange();
+    before.selectNodeContents(code);
+    before.setEnd(range.startContainer, range.startOffset);
+    var after = document.createRange();
+    after.selectNodeContents(code);
+    after.setStart(range.endContainer, range.endOffset);
+
+    var leading = code.cloneNode(false);
+    leading.append(before.cloneContents());
+    var trailing = code.cloneNode(false);
+    trailing.append(after.cloneContents());
+    var middle = range.cloneContents();
+    if (range.collapsed) middle.append(document.createTextNode(''));
+    // cloneContents leaves out formatting shared by both selection endpoints.
+    var ancestor = range.commonAncestorContainer;
+    if (ancestor.nodeType === 3) ancestor = ancestor.parentElement;
+    while (ancestor !== code) {
+      var format = ancestor.cloneNode(false);
+      format.append(middle);
+      middle.append(format);
+      ancestor = ancestor.parentElement;
+    }
+    middle.querySelectorAll(inlineCodeSelector).forEach(function(nestedCode) {
+      nestedCode.replaceWith(...nestedCode.childNodes);
+    });
+    var first = middle.firstChild;
+    var last = middle.lastChild;
+    var replacement = document.createDocumentFragment();
+    if (leading.textContent || leading.querySelector('br, img')) replacement.append(leading);
+    replacement.append(middle);
+    if (trailing.textContent || trailing.querySelector('br, img')) replacement.append(trailing);
+    code.replaceWith(replacement);
+    return { first: first, last: last };
+  }
+
+  function toggleRichInlineCode(editor, selection, range) {
+    var code = richInlineCodeAt(editor, range.startContainer);
+    if (range.collapsed) {
+      if (code?.tagName === 'CODE') {
+        var caret = splitRichInlineCode(code, range).first;
+        selection.collapse(caret, 0);
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      var currentFont = document.queryCommandValue('fontName');
+      var normalFont = window.getComputedStyle(editor).fontFamily.split(',')[0].trim();
+      document.execCommand('fontName', false, code || /^["']?consolas["']?(?:\s*,|$)/i.test(currentFont) ? normalFont : 'Consolas');
+      return;
+    }
+
+    var walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+    var node = range.commonAncestorContainer.nodeType === 3 ? range.commonAncestorContainer : walker.nextNode();
+    var selected = new Map();
+    while (node) {
+      if (range.intersectsNode(node)) {
+        var start = node === range.startContainer ? range.startOffset : 0;
+        var end = node === range.endContainer ? range.endOffset : node.length;
+        if (node.data.slice(start, end).trim()) {
+          code = richInlineCodeAt(editor, node);
+          if (!code) {
+            document.execCommand('fontName', false, 'Consolas');
+            return;
+          }
+          var part = selected.get(code);
+          if (!part) {
+            part = document.createRange();
+            part.setStart(node, start);
+            selected.set(code, part);
+          }
+          part.setEnd(node, end);
+        }
+      }
+      node = walker.nextNode();
+    }
+    if (!selected.size) return;
+    var first;
+    var last;
+    selected.forEach(function(part, wrapper) {
+      var segment = splitRichInlineCode(wrapper, part);
+      first ||= segment.first;
+      last = segment.last;
+    });
+    var restored = document.createRange();
+    restored.setStartBefore(first);
+    restored.setEndAfter(last);
+    selection.removeAllRanges();
+    selection.addRange(restored);
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function getTaskBriefWebUrl(value) {
+    var url = (value || '').trim();
+    if (/^www\./i.test(url)) url = 'https://' + url;
+    return /^https?:\/\//i.test(url) ? safeUrl(url, '') : '';
+  }
+
+  function createTaskBriefLink(url, label) {
+    var anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    anchor.textContent = label;
+    return anchor;
+  }
+
+  function linkifyTaskBriefUrls(root, selection) {
+    var range = selection?.rangeCount && selection.isCollapsed ? selection.getRangeAt(0) : null;
+    var caretNode = range?.startContainer;
+    var caretOffset = range?.startOffset;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    var nodes = [];
+    while (walker.nextNode()) {
+      var node = walker.currentNode;
+      if (/https?:\/\/|www\./i.test(node.data) &&
+          !node.parentElement?.closest('a, pre, ' + inlineCodeSelector + ', .tb-mention-pill, [contenteditable="false"]')) nodes.push(node);
+    }
+    var changed = false;
+    nodes.forEach(function(node) {
+      var urls = Array.from(node.data.matchAll(/(^|[\s([{>])((?:https?:\/\/|www\.)[^\s<>"“”‘’]+)/gi));
+      // Split from the end so offsets of preceding links still refer to the same text node.
+      urls.reverse().forEach(function(match) {
+        var label = match[2].replace(/[.,!?;:]+$/, '');
+        while (label.endsWith(')') && label.split(')').length > label.split('(').length) {
+          label = label.slice(0, -1).replace(/[.,!?;:]+$/, '');
+        }
+        label = label.replace(/[\]}]+$/, '');
+        var url = getTaskBriefWebUrl(label);
+        if (!url) return;
+        var start = match.index + match[1].length;
+        var end = start + label.length;
+        var remaining = node.splitText(end);
+        var linkText = node.splitText(start);
+        var anchor = createTaskBriefLink(url, label);
+        linkText.replaceWith(anchor);
+        if (caretNode === node && caretOffset >= start) {
+          caretNode = remaining;
+          caretOffset = Math.max(0, caretOffset - end);
+        }
+        changed = true;
+      });
+    });
+    if (changed && caretNode?.nodeType === 3 && root.contains(caretNode)) selection.collapse(caretNode, caretOffset);
+    return changed;
+  }
+
+  function taskBriefLinkContext(target) {
+    var anchor = target?.closest?.('a[href]');
+    var editor = anchor?.closest('.task-editable-desc');
+    var url = editor && getTaskBriefWebUrl(anchor.getAttribute('href'));
+    return url && { anchor: anchor, editor: editor, url: url };
+  }
+
+  function editTaskBriefLink(editor, range, anchor) {
+    var dialog = document.createElement('dialog');
+    dialog.className = 'portal-modal-card tb-link-dialog';
+    dialog.setAttribute('aria-label', anchor ? 'Edit link' : 'Insert link');
+    dialog.innerHTML =
+      '<form>' +
+        '<div class="portal-modal-header"><h3>' + (anchor ? 'Edit link' : 'Insert link') + '</h3></div>' +
+        '<label>Text<input class="form-input" name="label" type="text"></label>' +
+        '<label>Link<input class="form-input" name="url" type="text" inputmode="url" required placeholder="https://…" spellcheck="false"></label>' +
+        '<div class="portal-modal-actions">' +
+          '<button type="button" class="portal-btn portal-btn-secondary">Cancel</button>' +
+          '<button type="submit" class="portal-btn portal-btn-primary">' + (anchor ? 'Save' : 'Insert') + '</button>' +
+        '</div>' +
+      '</form>';
+    var form = dialog.querySelector('form');
+    var labelInput = form.elements.namedItem('label');
+    var urlInput = form.elements.namedItem('url');
+    labelInput.value = anchor?.textContent || range?.toString() || '';
+    urlInput.value = anchor?.getAttribute('href') || '';
+    dialog.querySelector('button[type="button"]').onclick = function() { dialog.close(); };
+    dialog.addEventListener('close', function() { dialog.remove(); }, { once: true });
+    urlInput.addEventListener('input', function() { urlInput.setCustomValidity(''); });
+    form.addEventListener('submit', function(event) {
+      event.preventDefault();
+      var url = getTaskBriefWebUrl(urlInput.value);
+      if (!url) {
+        urlInput.setCustomValidity('Enter a valid HTTP or HTTPS link.');
+        urlInput.reportValidity();
+        return;
+      }
+      var label = labelInput.value.trim() || url;
+      dialog.close();
+      if (!editor.isContentEditable || !editor.getClientRects().length) return;
+      if (anchor) {
+        if (!editor.contains(anchor)) return;
+        anchor.href = url;
+        if (anchor.textContent !== label) anchor.textContent = label;
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+      } else if (range && editor.contains(range.commonAncestorContainer)) {
+        editor.focus({ preventScroll: true });
+        var selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.execCommand('insertHTML', false, createTaskBriefLink(url, label).outerHTML);
+      }
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    (anchor ? labelInput : urlInput).focus();
+  }
+
+  var closeTaskBriefLinkMenu;
+
+  function showTaskBriefLinkMenu(link, x, y) {
+    closeTaskBriefLinkMenu?.();
+    var menu = document.createElement('div');
+    menu.className = 'tb-table-context-menu tb-link-menu';
+    menu.setAttribute('role', 'group');
+    menu.setAttribute('aria-label', 'Link actions');
+
+    var events = new AbortController();
+    var options = { signal: events.signal };
+    var previousFocus = document.activeElement;
+    closeTaskBriefLinkMenu = function(restoreFocus) {
+      events.abort();
+      menu.remove();
+      closeTaskBriefLinkMenu = null;
+      if (restoreFocus && previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    };
+
+    var actions = [
+      ['Copy link', async function() {
+        try {
+          await navigator.clipboard.writeText(link.url);
+          showToast('Link copied', 'success');
+        } catch (_) {
+          showToast('Could not copy the link', 'warning');
+        }
+      }]
+    ];
+    if (link.editor.isContentEditable) {
+      actions.push(['Edit link', function() { editTaskBriefLink(link.editor, null, link.anchor); }]);
+    }
+    actions.push(['Open in browser', function() { window.open(link.url, '_blank', 'noopener,noreferrer'); }]);
+    if (link.editor.isContentEditable && getTaskBriefWebUrl(link.anchor.textContent) !== link.url) {
+      actions.push(['Show URL', function() {
+        link.anchor.textContent = link.url;
+        link.editor.dispatchEvent(new Event('input', { bubbles: true }));
+      }]);
+    }
+    actions.forEach(function(action) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'tb-table-ctx-item';
+      button.textContent = action[0];
+      button.addEventListener('click', function() {
+        closeTaskBriefLinkMenu(true);
+        if (link.editor.contains(link.anchor)) action[1]();
+      });
+      menu.append(button);
+    });
+    document.body.append(menu);
+    menu.style.left = Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4)) + 'px';
+    menu.style.top = Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4)) + 'px';
+    menu.firstElementChild.focus({ preventScroll: true });
+
+    document.addEventListener('pointerdown', function(event) {
+      if (!menu.contains(event.target)) closeTaskBriefLinkMenu(false);
+    }, options);
+    document.addEventListener('focusin', function(event) {
+      if (!menu.contains(event.target)) closeTaskBriefLinkMenu(false);
+    }, options);
+    document.addEventListener('keydown', function(event) {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeTaskBriefLinkMenu(true);
+    }, { capture: true, signal: events.signal });
+    window.addEventListener('scroll', function() { closeTaskBriefLinkMenu(true); }, { capture: true, signal: events.signal });
+  }
+
   async function executeRichFormat(cmd, value, btnOrEl) {
     if (typeof document === 'undefined') return;
     var editor = resolveTargetRichEditor(btnOrEl);
@@ -628,10 +916,14 @@
       var codeSelection = window.getSelection();
       if (!editor?.isContentEditable || !codeSelection?.rangeCount ||
           !editor.contains(codeSelection.getRangeAt(0).commonAncestorContainer)) return;
-      var font = codeSelection.isCollapsed && /^["']?consolas["']?(?:\s*,|$)/i.test(document.queryCommandValue('fontName'))
-        ? window.getComputedStyle(editor).fontFamily.split(',')[0].trim()
-        : 'Consolas';
-      document.execCommand('fontName', false, font);
+      toggleRichInlineCode(editor, codeSelection, codeSelection.getRangeAt(0));
+    } else if (cmd === 'link' && editor?.matches('.task-editable-desc')) {
+      var selection = window.getSelection();
+      var range = selection?.rangeCount && selection.getRangeAt(0).cloneRange();
+      if (!editor.isContentEditable || !range || !editor.contains(range.commonAncestorContainer)) return;
+      var start = range.startContainer;
+      var link = taskBriefLinkContext(start.nodeType === 1 ? start : start.parentElement);
+      editTaskBriefLink(editor, range, link?.anchor.contains(range.endContainer) ? link.anchor : null);
     } else if (cmd === 'link') {
       var url = await showPromptModal('Insert Link', 'https://...', '', { confirmText: 'Insert', cancelText: 'Cancel' });
       if (url && url.trim()) {
@@ -1287,8 +1579,41 @@
     // Keydown handler for Tab indentation and checklist Enter
     document.addEventListener('keydown', handleRichEditorKeydown, false);
 
-    // Table right-click context menu
+    // Convert completed URLs before the brief's input listener queues autosave.
+    document.addEventListener('input', function(event) {
+      var editor = event.target;
+      if (!editor.matches?.('.task-editable-desc') || event.isComposing) return;
+      if (['insertFromPaste', 'insertParagraph', 'insertLineBreak', 'insertFromDrop'].includes(event.inputType) ||
+          (event.inputType === 'insertText' && /\s/.test(event.data || ''))) {
+        linkifyTaskBriefUrls(editor, window.getSelection());
+      }
+    }, true);
+
+    document.addEventListener('focusout', function(event) {
+      var editor = event.target;
+      if (editor.matches?.('.task-editable-desc') && linkifyTaskBriefUrls(editor)) {
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+
+    document.addEventListener('click', function(event) {
+      var link = taskBriefLinkContext(event.target);
+      if (!link || event.defaultPrevented || event.shiftKey) return;
+      event.preventDefault();
+      window.open(link.url, '_blank', 'noopener,noreferrer');
+    });
+
+    // Links within a table take precedence over the table's context menu.
     document.addEventListener('contextmenu', function(e) {
+      var link = taskBriefLinkContext(e.target);
+      if (link) {
+        e.preventDefault();
+        closeTableContextMenu();
+        var bounds = link.anchor.getBoundingClientRect();
+        showTaskBriefLinkMenu(link, e.clientX || bounds.left, e.clientY || bounds.bottom);
+        return;
+      }
+      closeTaskBriefLinkMenu?.();
       var cell = (e.target && e.target.closest) ? e.target.closest('table.tb-table td, table.tb-table th') : null;
       if (cell) {
         var editor = cell.closest ? cell.closest('.task-editable-desc, .new-task-desc-input, #ann-body-input, [contenteditable="true"]') : null;
@@ -2163,6 +2488,7 @@
     global.restoreRichEditorRange = restoreRichEditorRange;
     global.resolveTargetRichEditor = resolveTargetRichEditor;
     global.executeRichFormat = executeRichFormat;
+    global.linkifyTaskBriefUrls = linkifyTaskBriefUrls;
     global.toggleRichColorPicker = toggleRichColorPicker;
     global.toggleRichDropdownMenu = toggleRichDropdownMenu;
     global.openAnnouncementZoomModal = openAnnouncementZoomModal;

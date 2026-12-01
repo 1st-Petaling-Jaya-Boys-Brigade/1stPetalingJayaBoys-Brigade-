@@ -14983,6 +14983,47 @@ body.light-theme .tb-mention-pill,
 }
 
 /* 7. Table Right-Click Context Menu & Actions */
+.task-editable-desc a[href] {
+  color: var(--gold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.tb-link-menu .tb-table-ctx-item {
+  min-height: 36px;
+  font-size: 13px;
+}
+
+.tb-link-menu .tb-table-ctx-item:is(:hover, :focus-visible) {
+  background: var(--bg-card-subtle);
+}
+
+.tb-link-dialog {
+  width: calc(100% - 32px);
+  box-sizing: border-box;
+  margin: auto;
+  color: var(--text-primary);
+}
+
+.tb-link-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.tb-link-dialog label {
+  display: grid;
+  gap: 5px;
+  margin: 0 0 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tb-link-dialog .form-input {
+  width: 100%;
+  min-width: 0;
+}
+
 .tb-table-context-menu {
   position: fixed;
   z-index: 10000;
