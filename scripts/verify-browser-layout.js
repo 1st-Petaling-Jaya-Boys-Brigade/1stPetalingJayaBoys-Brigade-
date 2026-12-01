@@ -560,7 +560,15 @@ async function getJson(url) {
           supa.getConfigSnapshot = key => key === 'bb_custom_forms' ? published : null;
           supa.recordConfigSnapshot = () => {};
           supa.rpc = async (name, params) => {
-            if (name !== 'rpc_admin_builtin_form_draft' || params.p_token !== 'fixture-admin') throw new Error('Invalid test RPC');
+            if (params.p_token !== 'fixture-admin') throw new Error('Invalid test RPC');
+            if (name === 'rpc_admin_delete_form') {
+              const index = published.findIndex(form => form.id === params.p_form_id);
+              if (index < 0) throw new Error('Unexpected form ID for deletion');
+              published.splice(index, 1);
+              drafts.delete(params.p_form_id);
+              return { forms: published, responses_deleted: 1 };
+            }
+            if (name !== 'rpc_admin_builtin_form_draft') throw new Error('Invalid test RPC');
             if (params.p_operation === 'list') return Array.from(drafts.values());
             const previous = drafts.get(params.p_form_id);
             if (params.p_revision !== (previous?.revision ?? null)) throw new Error('Revision mismatch');
@@ -637,38 +645,59 @@ async function getJson(url) {
           const originalReq = supa.req;
           const originalPush = window.PortalWebPush;
           const originalTimer = window.setTimeout;
+          const originalFetch = window.fetch;
+          const oldEmail = sessionGet('email');
+          const oldSignIn = sessionStorage.getItem('bb_web_push_signin');
+          const oldPersistentSignIn = localStorage.getItem('bb_web_push_signin');
           const captured = {};
           const field = document.createElement('input');
           field.id = 'bff-' + row.id + '-0';
           field.value = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB';
           document.body.append(field);
           let storedSignature;
+          let cancelledSubmit;
           try {
             published[0] = { ...published[0], items: [{ kind: 'question', title: 'Consent', type: 'signature', required: true }] };
             _customForms[0] = published[0];
-            window.PortalWebPush = {
-              ...originalPush,
-              uploadFormSignature: async (order, formId, index, png) => {
-                Object.assign(captured, { order, formId, index, png });
-                return 'form-signature:' + order + '/0.png';
+            sessionSet('email', 'signature@example.test', { localOnly: true });
+            originalPush.saveSession('signature@example.test', { token: 'fixture-token', expiresAt: new Date(Date.now() + 60000).toISOString() }, false);
+            window.fetch = async (input, init) => {
+              if (init?.body instanceof FormData && init.body.get('action') === 'form_signature_upload') {
+                const data = init.body;
+                const file = data.get('proof');
+                Object.assign(captured, { order: data.get('order'), formId: data.get('formId'), index: data.get('index'),
+                  fileType: file.type, pngStart: [...new Uint8Array(await file.slice(0, 8).arrayBuffer())].join(',') });
+                return new Response(JSON.stringify({ reference: 'form-signature:' + captured.order + '/0.png' }));
               }
+              return originalFetch(input, init);
             };
             window.setTimeout = (callback, ms, ...args) => ms === 1800 ? 0 : originalTimer(callback, ms, ...args);
             supa.req = async (method, endpoint, payload) => {
               if (method === 'POST' && endpoint === 'bb_orders') captured.response = payload;
               return [];
             };
+            allow = false;
+            await submitBuiltinForm(published[0]);
+            cancelledSubmit = !captured.response && !captured.order && field.value.startsWith('data:image/png;');
+            allow = true;
             await submitBuiltinForm(published[0]);
             const answer = JSON.parse(captured.response?.items || '{}').answers?.Consent;
-            storedSignature = captured.formId === row.id && captured.index === 0 && captured.png === field.value &&
+            storedSignature = captured.formId === row.id && captured.index === '0' && captured.fileType === 'image/png' &&
+              captured.pngStart === '137,80,78,71,13,10,26,10' &&
               answer === 'form-signature:' + captured.order + '/0.png' && !captured.response.items.includes('data:image');
           } finally {
             field.remove();
-            window.PortalWebPush = originalPush;
+            window.fetch = originalFetch;
             window.setTimeout = originalTimer;
             supa.req = originalReq;
+            sessionSet('email', oldEmail, { localOnly: true });
+            if (oldSignIn === null) sessionStorage.removeItem('bb_web_push_signin');
+            else sessionStorage.setItem('bb_web_push_signin', oldSignIn);
+            if (oldPersistentSignIn === null) localStorage.removeItem('bb_web_push_signin');
+            else localStorage.setItem('bb_web_push_signin', oldPersistentSignIn);
           }
-          return { listedDraft, savedAll, stayedPrivate, reopened, cancelStayedPrivate, publicationConfirmed, updatesStayPrivate, updatePublishWorks, storedSignature, scopedImageCleanup };
+          const atomicDeleteUsed = await deleteForm(row.id) && !published.length && !_customForms.some(form => form.id === row.id);
+          return { listedDraft, savedAll, stayedPrivate, reopened, cancelStayedPrivate, publicationConfirmed, updatesStayPrivate, updatePublishWorks, storedSignature, scopedImageCleanup, cancelledSubmit, atomicDeleteUsed };
         } finally {
           await closeFormEditor();
           supa.rpc = originalRpc;
@@ -949,7 +978,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261201b'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261201c'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -964,7 +993,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261201b'
+          remotePortalVersion: '20261201c'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -995,7 +1024,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261201b',
+      portalVersion: '20261201c',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,

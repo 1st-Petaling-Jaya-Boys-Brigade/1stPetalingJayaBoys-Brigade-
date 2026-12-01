@@ -2389,6 +2389,12 @@ async function submitOrder() {
   if (proofInput) proofInput.disabled = true;
   try {
     return await lockButton(btn, async function() {
+      if (typeof showConfirmModal === 'function' && !await showConfirmModal(
+        'Submit your uniform order for RM ' + cart.total.toFixed(2) + ' with the selected proof of payment?',
+        'Confirm Uniform Order', { confirmText: 'Submit Order', cancelText: 'Back to Review' }
+      )) return null;
+      if (_uniformPaymentProof !== proof) return null;
+
       var client = getSupa();
       if (!client) throw new Error('Database client unavailable');
       var items = JSON.stringify(cart.lines);

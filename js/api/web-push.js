@@ -313,7 +313,9 @@
     const memberId = member() || email();
     const token = await formSignatureToken();
     if (!token || (member() || email()) !== memberId) throw new Error('Portal verification is required.');
-    const png = await (await fetch(pngDataUrl)).blob();
+    const encoded = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/.exec(pngDataUrl);
+    if (!encoded || pngDataUrl.length > 500000) throw new Error('Invalid form signature.');
+    const png = new Blob([Uint8Array.from(atob(encoded[1]), character => character.charCodeAt(0))], { type: 'image/png' });
     const form = new FormData();
     form.set('action', 'form_signature_upload');
     form.set('token', token);

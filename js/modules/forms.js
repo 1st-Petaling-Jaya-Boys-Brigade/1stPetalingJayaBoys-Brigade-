@@ -1586,42 +1586,37 @@ async function submitBuiltinForm(form) {
   var btn = typeof document !== 'undefined' ? Array.from(document.querySelectorAll('[data-submit-form]')).find(function(button) {
     return button.getAttribute('data-submit-form') === String(form.id);
   }) : null;
-  if (typeof setButtonLoading === 'function') {
-    setButtonLoading(btn, true, 'Submitting...', 'Submitting form responses...');
-  } else if (btn) {
-    btn.innerHTML = 'Submitting...';
-    btn.disabled = true;
-  }
-
   var ic = typeof sessionGet === 'function' ? sessionGet('ic') || sessionGet('email') || '' : '';
-  var name = typeof sessionGet === 'function' ? sessionGet('name') || '' : '';
-  var rank = typeof sessionGet === 'function' ? sessionGet('rank') || '' : '';
-
-  var client = getSupa();
-  if (!client || (typeof client.req !== 'function' && typeof client.post !== 'function')) {
-    if (typeof showToast === 'function') showToast('Database unavailable.', 'error');
-    if (typeof setButtonLoading === 'function') setButtonLoading(btn, false);
-    else if (btn) {
-      btn.innerHTML = 'Submit';
-      btn.disabled = false;
-    }
-    _isSubmittingBuiltinForm = false;
-    return;
-  }
-
-  var orderNum = 'FORM-' + crypto.randomUUID().toUpperCase();
-  var payload = {
-    order_number: orderNum,
-    ic: ic || 'GUEST',
-    member_name: name || ic || 'Guest Respondent',
-    rank: rank || '',
-    squad: '',
-    notes: form.id,
-    status: 'submitted',
-    created_at: new Date().toISOString()
-  };
-
+  var isUploadingSignature = false;
   try {
+    if (typeof showConfirmModal === 'function' && !await showConfirmModal(
+      'Submit your answers for "' + (form.name || 'this form') + '"?',
+      'Confirm Form Submission', { confirmText: 'Submit Response', cancelText: 'Back to Form' }
+    )) return;
+    if (typeof sessionGet === 'function' && (sessionGet('ic') || sessionGet('email') || '') !== ic) return;
+
+    if (typeof setButtonLoading === 'function') {
+      setButtonLoading(btn, true, 'Submitting...', 'Submitting form responses...');
+    } else if (btn) {
+      btn.innerHTML = 'Submitting...';
+      btn.disabled = true;
+    }
+    var client = getSupa();
+    if (!client || (typeof client.req !== 'function' && typeof client.post !== 'function')) throw new Error('Database unavailable');
+    var name = typeof sessionGet === 'function' ? sessionGet('name') || '' : '';
+    var rank = typeof sessionGet === 'function' ? sessionGet('rank') || '' : '';
+    var orderNum = 'FORM-' + crypto.randomUUID().toUpperCase();
+    var payload = {
+      order_number: orderNum,
+      ic: ic || 'GUEST',
+      member_name: name || ic || 'Guest Respondent',
+      rank: rank || '',
+      squad: '',
+      notes: form.id,
+      status: 'submitted',
+      created_at: new Date().toISOString()
+    };
+
     if (currentForm) {
       await loadCustomForms(true);
       var latest = _customForms.find(function(item) { return String(item.id) === String(form.id); });
@@ -1646,7 +1641,9 @@ async function submitBuiltinForm(form) {
       if (!cleanAnswers[signatureLabel]) continue;
       var uploader = typeof window !== 'undefined' && window.PortalWebPush?.uploadFormSignature;
       if (!uploader) throw new Error('Form signature storage is unavailable');
+      isUploadingSignature = true;
       cleanAnswers[signatureLabel] = await uploader(orderNum, String(form.id), signatureIndex, cleanAnswers[signatureLabel]);
+      isUploadingSignature = false;
     }
     payload.items = JSON.stringify({ form_id: form.id, form_name: form.name, answers: cleanAnswers });
     try {
@@ -1690,7 +1687,11 @@ async function submitBuiltinForm(form) {
     }, 1800);
   } catch (e) {
     if (typeof showToast === 'function')
-      showToast('Submission could not be confirmed. Check your responses before trying again.', 'error');
+      showToast(isUploadingSignature
+        ? 'Your signature could not be uploaded. Your answers are still here. Verify your session and try again.'
+        : String(e?.message).includes('This form is no longer available')
+          ? 'This form is no longer available.'
+          : 'Submission could not be confirmed. Check your responses before trying again.', 'error');
     if (typeof setButtonLoading === 'function') setButtonLoading(btn, false);
     else if (btn) {
       btn.innerHTML = 'Submit Response';
@@ -2201,86 +2202,44 @@ async function deleteForm(id) {
     }
   }
 
+  if (typeof showConfirmModal !== 'function' || !await showConfirmModal(
+    'Permanently delete "' + f.name + '" and its submitted responses? Export the responses first if you need a copy.',
+    'Delete Form & Responses', { isDestructive: true, confirmText: 'Delete Form and Responses' }
+  )) return false;
+
   var client = getSupa();
-  var matchingResponses = [];
-  if (client && typeof client.get === 'function') {
-    try {
-      var candidateRows = await fetchFormResponsesPaged(client, 'order_number,notes,items', f.id);
-      matchingResponses = candidateRows.filter(function (row) {
-        return matchesCustomFormResponse(row, f.id, f.name);
-      });
-    } catch (lookupErr) {
-      console.warn('Form response pre-delete scan warning:', lookupErr && lookupErr.message ? lookupErr.message : lookupErr);
-    }
+  var token = typeof window !== 'undefined' && window.getAdminSessionToken?.();
+  if (!token || !client?.rpc) {
+    if (typeof showToast === 'function') showToast('Open the Admin Console again to verify your session.', 'warning');
+    return false;
   }
-
-  var respSummary = matchingResponses.length
-    ? 'its ' + matchingResponses.length + ' stored response(s)'
-    : 'all stored responses';
-  var ok =
-    typeof showConfirmModal === 'function'
-      ? await showConfirmModal(
-          'Delete form "' + f.name + '", ' + respSummary + ', and all uploaded images? Please export CSV first if you want a backup.',
-          'Delete Form & Responses',
-          { isDestructive: true, confirmText: 'Delete All' }
-        )
-      : true;
-  if (!ok) return false;
-
-  var seenTargetKeys = Object.create(null);
-  var candidateTargets = extractFormStorageTargets(f, seenTargetKeys, []);
-  matchingResponses.forEach(function (resp) {
-    extractFormStorageTargets(resp.items, seenTargetKeys, candidateTargets);
-  });
-  var sharedElsewhere = collectOtherFormStorageKeys(id);
-  _gfDrafts.forEach(function(row) {
-    extractFormStorageTargets(row.definition, sharedElsewhere, []);
-  });
-  var storageTargets = candidateTargets.filter(function (t) { return !sharedElsewhere[t.key]; });
-
-  // Delete responses in URL-safe batches before removing the form definition
-  if (client && typeof client.delete === 'function') {
-    try {
-      var orderNumbers = matchingResponses
-        .map(function (r) { return r && r.order_number; })
-        .filter(Boolean);
-      for (var bi = 0; bi < orderNumbers.length; bi += 40) {
-        var batch = orderNumbers.slice(bi, bi + 40).map(encodeURIComponent).join(',');
-        await client.delete('bb_orders?order_number=in.(' + batch + ')');
-      }
-      // Sweep any newly submitted FORM-* row tagged with notes=form.id during modal confirmation
-      try {
-        await client.delete('bb_orders?order_number=like.FORM-*&notes=eq.' + encodeURIComponent(f.id));
-      } catch (sweepErr) {
-        var sweepMsg = String((sweepErr && (sweepErr.message || sweepErr.code)) || '');
-        if (!sweepMsg.includes('42703') && !sweepMsg.includes('PGRST204') && !sweepMsg.includes('notes')) {
-          throw sweepErr;
-        }
-      }
-    } catch (respDelErr) {
-      if (typeof showToast === 'function') {
-        showToast('Failed to delete form responses: ' + (respDelErr.message || 'Network error'), 'error');
-      }
-      return false;
-    }
+  var result;
+  try {
+    result = await client.rpc('rpc_admin_delete_form', {
+      p_token: token, p_form_id: String(id), p_draft_revision: draft?.revision ?? null
+    }, { maxRetries: 0 });
+    if (!Array.isArray(result?.forms)) throw new Error('Form deletion was not confirmed');
+  } catch (error) {
+    if (typeof showToast === 'function') showToast(String(error?.message).includes('Form draft has changed')
+      ? 'This draft changed. Reopen the form before deleting it.'
+      : 'The form and its responses could not be deleted. Try again.', 'error');
+    return false;
   }
-
-  if (!await saveCustomForms(_customForms.filter(function (x) {
-    return x.id !== id;
-  }))) return false;
-
-  if (draft) {
-    try {
-      var draftResult = await callBuiltinDraft('discard', { form: draft.definition, revision: draft.revision });
-      if (!draftResult?.discarded) throw new Error('Draft removal was not confirmed');
-      _gfDrafts.delete(String(id));
-      _gfDraftsChange++;
-    } catch (_) {
-      storageTargets = [];
-      if (typeof showToast === 'function') showToast('The live form was removed, but its draft remains.', 'warning');
-    }
+  _customForms.splice(0, _customForms.length, ...result.forms);
+  _customFormsRevision++;
+  _gfDrafts.delete(String(id));
+  _gfDraftsChange++;
+  if (typeof window !== 'undefined') {
+    window.invalidateCache?.('bb_config');
+    window.invalidateCache?.('bb_orders');
   }
-  var deletedFilesCount = await deleteFormStorageTargets(client, storageTargets);
+  client.recordConfigSnapshot?.('bb_custom_forms', _customForms);
+  if (typeof window !== 'undefined') {
+    try { window.PortalRealtime?.broadcast?.('forms', 'update', { count: _customForms.length }); } catch (_) {}
+    if (typeof window.loadMemberOrders === 'function') window.loadMemberOrders();
+  }
+  await reclaimManagedFormImages(f);
+  if (draft) await reclaimManagedFormImages(draft.definition);
 
   if (_gfCurrentForm && String(_gfCurrentForm.id) === String(id)) {
     clearTimeout(_gfDraftState?.timer);
@@ -2299,14 +2258,13 @@ async function deleteForm(id) {
       actorRole: 'officer_admin',
       details: {
         name: f.name,
-        responsesDeleted: matchingResponses.length,
-        filesDeleted: deletedFilesCount
+        responsesDeleted: result.responses_deleted
       }
     });
   }
 
   if (typeof showToast === 'function') {
-    showToast('Form, responses, and uploaded images deleted.', 'info');
+    showToast('Form and responses deleted.', 'info');
   }
   return true;
 }
