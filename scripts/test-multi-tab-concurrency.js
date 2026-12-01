@@ -698,7 +698,7 @@ const supaApi = require('../js/api/supabase.js');
   assert.ok(gfHtml.includes('Page 1 of 30') && gfHtml.includes('gf-tbl-next'), 'Table View must render pagination bar for 1,500 responses');
   console.log('  ✔ Form cascade delete (responses + Storage images) and 1,500-row / 50-per-page pagination verified');
 
-  // 13b. Uniform Orders 1,120-row pagination + 50/page + pre-delete proof call + 2MB PDF limit
+  // 13b. Uniform Orders 1,120-row pagination + 50/page + verified order retirement + 2MB PDF limit
   const ordersSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'modules', 'orders.js'), 'utf8');
   const orderOpSequence = [];
   const ordersListEl = makeDomEl('div');
@@ -754,9 +754,10 @@ const supaApi = require('../js/api/supabase.js');
     getAdminSessionToken: () => 'b'.repeat(64),
     PortalWebPush: {
       viewPaymentProof: async () => ({ url: 'https://fixture.supabase.invalid/signed.jpg', contentType: 'image/jpeg' }),
-      deletePaymentProof: async orderNum => {
-        orderOpSequence.push('deletePaymentProof:' + orderNum);
-        return { ok: true, deleted: 1 };
+      deleteUniformOrder: async (orderNum, ownerId, adminToken) => {
+        assert.strictEqual(adminToken, 'b'.repeat(64));
+        orderOpSequence.push('deleteUniformOrder:' + orderNum + ':' + ownerId);
+        return { deleted: true, receiptPending: true };
       }
     }
   };
@@ -770,6 +771,7 @@ const supaApi = require('../js/api/supabase.js');
     escapeHtml: utilsMod.escapeHtml,
     sanitizeHtml: utilsMod.sanitizeHtml,
     showConfirmModal: async () => true,
+    withSmartButtonLock: (_button, callback) => callback(),
     showToast: () => {},
     renderSkeletonTable: () => ''
   });
@@ -782,12 +784,16 @@ const supaApi = require('../js/api/supabase.js');
 
   const delOrderBtn = ordersListEl.querySelector('[data-del-sub="BB-2026JanA01"]');
   assert.ok(delOrderBtn, 'First row delete button must exist');
+  ordersWin.getAdminSessionToken = () => '';
+  await delOrderBtn.trigger('click');
+  assert.deepStrictEqual(orderOpSequence, [], 'A missing admin session must leave the order and receipt untouched');
+  ordersWin.getAdminSessionToken = () => 'b'.repeat(64);
   await delOrderBtn.trigger('click');
   await new Promise(setImmediate);
   assert.deepStrictEqual(
     orderOpSequence,
-    ['deletePaymentProof:BB-2026JanA01', 'delete:bb_orders?order_number=eq.BB-2026JanA01'],
-    'Payment proof file must be deleted BEFORE bb_orders row so Edge Fn can look up order.ic'
+    ['deleteUniformOrder:BB-2026JanA01:ic_1'],
+    'The order list sends one verified deletion request without a second client-side order DELETE'
   );
 
   // Verify 2MB PDF receipt limit in stageUniformPaymentProof
@@ -797,12 +803,36 @@ const supaApi = require('../js/api/supabase.js');
   const under2MbPdf = new File([pdfHeader, new Uint8Array(1.5 * 1024 * 1024), pdfFooter], 'under2mb.pdf', { type: 'application/pdf' });
   assert.strictEqual(await ordersRealm.stageUniformPaymentProof(over2MbPdf), false, 'PDF receipts over 2 MB must be rejected');
   assert.strictEqual(await ordersRealm.stageUniformPaymentProof(under2MbPdf), true, 'Valid PDF receipts under 2 MB must be accepted');
-  console.log('  ✔ Uniform orders 1,120-row pagination, pre-delete receipt cleanup, and 2 MB PDF limit verified');
+  console.log('  ✔ Uniform orders 1,120-row pagination, verified receipt retirement, and 2 MB PDF limit verified');
+
+  const fixtureOrigin = 'https://fixture.supabase.invalid';
+  const ownProductPath = 'catalog/uniforms/item_owned_1760000000000.jpg';
+  const sharedProductPath = 'catalog/uniforms/item_shared_1760000000001.jpg';
+  const productImage = filePath => fixtureOrigin + '/storage/v1/object/public/gallery/' + filePath;
+  let productList = [
+    { key: 'owned', name: 'Own photo', image: productImage(ownProductPath) },
+    { key: 'shared', name: 'Shared photo', image: productImage(sharedProductPath) },
+    { key: 'keeper', name: 'Reference to shared photo', image: productImage(sharedProductPath) + '?cache=1' },
+    { key: 'wrong-owner', name: 'Photo belongs to a different upload', image: productImage('catalog/uniforms/item_else_1760000000002.jpg') }
+  ];
+  const productOperations = [];
+  ordersWin.SUPA_URL = fixtureOrigin;
+  ordersSupa.safeConfigUpdate = async (_key, update) => {
+    productList = update(productList);
+    productOperations.push('save');
+    return productList;
+  };
+  ordersSupa.deleteFile = async (_bucket, filePath) => { productOperations.push(filePath); return true; };
+  await ordersRealm.deleteProduct('shared');
+  await ordersRealm.deleteProduct('wrong-owner');
+  await ordersRealm.deleteProduct('owned');
+  assert.deepStrictEqual(productOperations, ['save', 'save', 'save', ownProductPath],
+    'Only a matching, unreferenced product image may be reclaimed after its catalog write');
 
   // 13c. Announcements cascade infographic Storage deletion (after DB delete succeeds)
   const annSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'modules', 'announcements.js'), 'utf8');
   const annOps = [];
-  let annImageMap = { 'ann-1': 'https://fixture.supabase.invalid/storage/v1/object/public/gallery/photo_ann_only.jpg' };
+  let annImageMap = { 'ann-1': 'https://fixture.supabase.invalid/storage/v1/object/public/gallery/photo_1760000000000_ann.jpg' };
   const annSupa = {
     get: async queryPath => {
       if (queryPath.includes('bb_announcements_images')) {
@@ -820,6 +850,7 @@ const supaApi = require('../js/api/supabase.js');
   };
   const annRealm = vm.createContext({
     URL, encodeURIComponent, decodeURIComponent, Date, JSON, Set, Promise, console,
+    SUPA_URL: 'https://fixture.supabase.invalid',
     window: {
       galleryImages: [],
       verifyAdminSessionSync: () => true,
@@ -838,13 +869,51 @@ const supaApi = require('../js/api/supabase.js');
     id: 'ann-1',
     title: 'Parade Poster',
     body: '<p>See poster</p>',
-    image_url: 'https://fixture.supabase.invalid/storage/v1/object/public/gallery/photo_ann_only.jpg'
+    image_url: annImageMap['ann-1']
   });
   await annRealm.deleteAnnouncement(annRealm.announcements.length - 1);
   assert.ok(annOps.includes('delete:bb_announcements?id=eq.ann-1'), 'Must delete announcement row');
   assert.ok(!Object.hasOwn(annImageMap, 'ann-1'), 'Must remove announcement id from bb_announcements_images map');
-  assert.ok(annOps.includes('deleteFile:gallery:photo_ann_only.jpg'), 'Must delete uploaded announcement infographic from gallery bucket');
+  assert.ok(annOps.includes('deleteFile:gallery:photo_1760000000000_ann.jpg'), 'Must delete the locally uploaded announcement infographic');
+  const storyCover = 'https://fixture.supabase.invalid/storage/v1/object/sign/gallery/photo_1760000000001_share.jpg?token=story';
+  annRealm.window.storyHighlights = [{ cover: storyCover, items: [] }];
+  annRealm.announcements.push({
+    id: 'ann-2', title: 'Shared infographic',
+    body: '<img src="https://another.supabase.invalid/storage/v1/object/public/gallery/photo_1760000000002_other.jpg">',
+    image_url: storyCover
+  });
+  await annRealm.deleteAnnouncement(annRealm.announcements.length - 1);
+  assert.ok(annOps.includes('delete:bb_announcements?id=eq.ann-2'));
+  assert.strictEqual(annOps.filter(op => op.startsWith('deleteFile:')).length, 1,
+    'Deleting an announcement must preserve media linked from a current story or another project');
   console.log('  ✔ Announcement cascade infographic cleanup verified');
+
+  // Resource bulk cleanup preserves live aliases and ignores unrelated storage namespaces.
+  const resourceSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'modules', 'resources.js'), 'utf8');
+  const ownResourcePath = 'resources/doc_1760000000000_own.pdf';
+  const sharedResourcePath = 'resources/doc_1760000000001_share.pdf';
+  const resourceOperations = [];
+  const resourceRealm = vm.createContext({
+    URL, SUPA_URL: fixtureOrigin, console,
+    showConfirmModal: async () => true,
+    supa: {
+      safeConfigUpdate: async (_key, next) => {
+        resourceOperations.push('save');
+        return [...next, { id: 'concurrent-reference', url: productImage(sharedResourcePath) + '?cache=1' }];
+      },
+      deleteFile: async (_bucket, filePath) => { resourceOperations.push(filePath); return true; }
+    }
+  });
+  vm.runInContext(resourceSource, resourceRealm);
+  resourceRealm.resources.push(
+    { id: 'owned', url: productImage(ownResourcePath) },
+    { id: 'shared', url: productImage(sharedResourcePath) },
+    { id: 'else', url: productImage(ownProductPath) }
+  );
+  await resourceRealm.clearAllResources();
+  assert.deepStrictEqual(resourceOperations, ['save', ownResourcePath],
+    'Bulk resource cleanup protects paths still used in the confirmed resource catalog');
+  console.log('  ✔ Catalog cleanup keeps shared and out-of-scope assets');
 
   // 13d. Tasks 1,000+ pagination, docx security allowlist on tasks/, & task 49 base64 parser
   global.validateFileSecurity = utilsMod.validateFileSecurity;

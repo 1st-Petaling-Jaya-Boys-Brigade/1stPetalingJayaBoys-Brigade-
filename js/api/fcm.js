@@ -118,7 +118,7 @@
     var membersByMention = new Map();
     directory.forEach(function(member) {
       [member.name, member.email, member.ic].map(normalizeMentionName).filter(Boolean).forEach(function(name) {
-        var identifier = String(useMemberKeys ? member.email || member.ic || member.name : member.name).trim();
+        var identifier = String(useMemberKeys ? member.ic || member.email || member.name : member.name).trim();
         if (!membersByMention.has(name)) membersByMention.set(name, identifier);
         else if (useMemberKeys && membersByMention.get(name) !== identifier) membersByMention.set(name, null);
       });
@@ -450,7 +450,8 @@
     }
 
     var topicList = Array.from(topics);
-    if (topicList.length === 0) {
+    var commentKeys = type === 'task_comment' && Array.isArray(params.targetUsers) ? params.targetUsers : [];
+    if (!topicList.length && !commentKeys.length) {
       return false;
     }
 
@@ -466,7 +467,12 @@
         title: title,
         body: cleanSnippet(body, 160),
         tab: tab,
-        ...(params.eventId ? { eventId: params.eventId } : {})
+        ...(params.eventId ? { eventId: params.eventId } : {}),
+        ...(type === 'task_comment' ? {
+          recipientKeys: commentKeys,
+          commentVersion: params.commentVersion,
+          onSignInRequired: params.onSignInRequired
+        } : {})
       });
     } catch (_) {
       return false;

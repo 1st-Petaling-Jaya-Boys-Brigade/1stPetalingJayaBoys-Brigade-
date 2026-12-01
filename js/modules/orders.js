@@ -313,7 +313,7 @@ async function loadPrices() {
     var snapItems = client.getConfigSnapshot('bb_uniform_items');
     if (snapPrices || snapItems) {
       if (snapPrices) prices = snapPrices;
-      if (Array.isArray(snapItems)) UNIFORM_ITEMS = snapItems;
+      if (Array.isArray(snapItems) && snapItems !== UNIFORM_ITEMS) UNIFORM_ITEMS.splice(0, UNIFORM_ITEMS.length, ...snapItems);
       snapshotsLoaded = true;
     }
   }
@@ -333,7 +333,7 @@ async function loadPrices() {
             try {
               var it = typeof row.value === 'string' ? JSON.parse(row.value) : row.value;
               if (Array.isArray(it)) {
-                UNIFORM_ITEMS = it;
+                if (it !== UNIFORM_ITEMS) UNIFORM_ITEMS.splice(0, UNIFORM_ITEMS.length, ...it);
                 if (client.recordConfigSnapshot)
                   client.recordConfigSnapshot('bb_uniform_items', it);
               }
@@ -905,47 +905,58 @@ function selectSize(item, size, btn) {
 /**
  * Persists uniform item catalog definitions to Supabase bb_config
  */
-async function saveUniformItems() {
+async function saveUniformItems(update) {
   var client = getSupa();
-  if (!client) return;
-
-  if (client.recordConfigSnapshot) {
-    client.recordConfigSnapshot('bb_uniform_items', UNIFORM_ITEMS);
-  }
-  if (typeof localStorage !== 'undefined') {
-    try {
-      localStorage.setItem('bb_uniform_items_cache', JSON.stringify(UNIFORM_ITEMS));
-    } catch (_) {}
-  }
-
-  if (typeof client.safeConfigUpdate === 'function') {
-    try {
-      var updated = await client.safeConfigUpdate('bb_uniform_items', UNIFORM_ITEMS, {
-        idProp: 'key',
-        enableMerge: false
-      });
-      if (updated && Array.isArray(updated) && updated.length === UNIFORM_ITEMS.length) {
-        UNIFORM_ITEMS = updated;
-      }
-      return;
-    } catch (eSafe) {
-      console.warn('safeConfigUpdate fallback in saveUniformItems:', eSafe);
-    }
-  }
-
+  if (!client) return null;
   try {
-    await client.req('POST', 'bb_config?on_conflict=key', {
-      key: 'bb_uniform_items',
-      value: JSON.stringify(UNIFORM_ITEMS)
-    });
-  } catch (e) {
-    try {
-      await client.patch('bb_config?key=eq.bb_uniform_items', {
-        value: JSON.stringify(UNIFORM_ITEMS)
+    var items = UNIFORM_ITEMS;
+    if (typeof client.safeConfigUpdate === 'function') {
+      items = await client.safeConfigUpdate('bb_uniform_items', update || items, {
+        idProp: 'key', enableMerge: false
       });
-    } catch (e2) {
-      console.error('saveUniformItems:', e2);
+      if (!Array.isArray(items)) return null;
+    } else {
+      if (update) items = update(null);
+      var record = { key: 'bb_uniform_items', value: JSON.stringify(items) };
+      if (typeof client.upsert === 'function') await client.upsert('bb_config', record, 'key');
+      else await client.req('POST', 'bb_config?on_conflict=key', record, { Prefer: 'return=representation,resolution=merge-duplicates' });
     }
+    if (items !== UNIFORM_ITEMS) UNIFORM_ITEMS.splice(0, UNIFORM_ITEMS.length, ...items);
+    if (typeof window !== 'undefined') window.UNIFORM_ITEMS = UNIFORM_ITEMS;
+    if (client.recordConfigSnapshot) client.recordConfigSnapshot('bb_uniform_items', items);
+    try { localStorage.setItem('bb_uniform_items_cache', JSON.stringify(items)); } catch (_) {}
+    return items;
+  } catch (err) {
+    console.error('saveUniformItems:', err);
+    return null;
+  }
+}
+
+function uniformProductImagePrefix(key) {
+  return 'catalog/uniforms/item_' + String(key).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) + '_';
+}
+
+async function cleanupUniformProductImage(product, catalog) {
+  var client = getSupa();
+  if (!product?.image || !client || typeof client.deleteFile !== 'function') return false;
+  var origin;
+  var url;
+  try {
+    origin = new URL(typeof SUPA_URL !== 'undefined' ? SUPA_URL : window.SUPA_URL).origin;
+    url = new URL(product.image);
+  } catch (_) {
+    return false;
+  }
+  var match = url.origin === origin && !url.username && !url.password &&
+    url.pathname.match(/^\/storage\/v1\/(?:object|render\/image)\/(?:public|authenticated|sign)\/gallery\/(catalog\/uniforms\/[^/]+)$/);
+  var prefix = uniformProductImagePrefix(product.key);
+  if (!match || !match[1].startsWith(prefix) || !/^\d{13}\.(?:jpg|jpeg|png|webp)$/.test(match[1].slice(prefix.length))) return false;
+  var path = match[1];
+  if (catalog.some(function(item) { return typeof item.image === 'string' && item.image.includes('/gallery/' + path); })) return false;
+  try {
+    return await client.deleteFile('gallery', path) === false;
+  } catch (_) {
+    return true;
   }
 }
 
@@ -2383,7 +2394,7 @@ async function submitOrder() {
       var items = JSON.stringify(cart.lines);
       if (_pendingUniformOrder && _pendingUniformOrder.ic !== memberId) _pendingUniformOrder = null;
       if (_pendingUniformOrder && (_pendingUniformOrder.items !== items || _pendingUniformProof?.selection !== proof)) {
-        var previousLookup = 'bb_orders?order_number=eq.' + encodeURIComponent(_pendingUniformOrder.order_number) + '&select=order_number';
+        var previousLookup = 'bb_orders?order_number=eq.' + encodeURIComponent(_pendingUniformOrder.order_number) + '&ic=eq.' + encodeURIComponent(memberId) + '&select=order_number';
         var previous = await client.get(previousLookup, { cache: false });
         if (!Array.isArray(previous)) throw new Error('Order could not be confirmed');
         var previousOrderNumber = _pendingUniformOrder.order_number;
@@ -2425,7 +2436,7 @@ async function submitOrder() {
       };
       _pendingUniformOrder = orderRecord;
       if (!wasPending) _pendingUniformProof = { selection: proof, uploaded: false };
-      var lookup = 'bb_orders?order_number=eq.' + encodeURIComponent(orderRecord.order_number) + '&select=order_number';
+      var lookup = 'bb_orders?order_number=eq.' + encodeURIComponent(orderRecord.order_number) + '&ic=eq.' + encodeURIComponent(memberId) + '&select=order_number';
       var saved = wasPending ? await client.get(lookup, { cache: false }) : [];
       if (!Array.isArray(saved)) throw new Error('Order could not be confirmed');
       if (!saved.some(function(row) { return row.order_number === orderRecord.order_number; })) {
@@ -2433,7 +2444,11 @@ async function submitOrder() {
           try {
             await window.PortalWebPush.uploadPaymentProof(orderCode, memberId, proof.blob);
             _pendingUniformProof.uploaded = true;
-          } catch (_) {
+          } catch (uploadErr) {
+            if (uploadErr.status === 410) {
+              _pendingUniformOrder = null;
+              _pendingUniformProof = null;
+            }
             renderUniformPaymentProof('Proof of payment could not be uploaded. Try submitting again.', 'error');
             if (typeof showToast === 'function') showToast('Your order is still in review.', 'warning');
             return null;
@@ -2457,6 +2472,11 @@ async function submitOrder() {
             saved = typeof client.req === 'function'
               ? await client.req('POST', 'bb_orders', payload, null, { maxRetries: 0 })
               : await client.post('bb_orders', payload);
+          } else if (postErr.status === 410 || postErr.code === 'PT410') {
+            _pendingUniformOrder = null;
+            _pendingUniformProof = null;
+            if (typeof showToast === 'function') showToast('This order number was closed. Confirm again to use a new order number.', 'warning');
+            return null;
           } else {
             saved = await client.get(lookup, { cache: false });
           }
@@ -5419,37 +5439,34 @@ async function renderAdminOrders(forceRefresh) {
           typeof showConfirmModal === 'function'
             ? await showConfirmModal('Delete order ' + orderNum + ' and its uploaded payment receipt? In Google Sheets, this order will be automatically marked as CANCELLED in Order Tracker, while permanently preserved in Order Archives.', 'Delete Uniform Order', { isDestructive: true, confirmText: 'Delete' })
             : true;
-        if (!ok || !await canWriteUniformAdmin()) return;
+        if (!ok || !orderObj || !isUniformOrder(orderObj) || !await canWriteUniformAdmin()) return;
 
-        if (orderObj && orderObj.has_payment_proof === true && typeof window !== 'undefined' && window.PortalWebPush && typeof window.PortalWebPush.deletePaymentProof === 'function') {
-          var adminToken = typeof window.getAdminSessionToken === 'function' ? window.getAdminSessionToken() : '';
-          if (adminToken) {
-            try {
-              await window.PortalWebPush.deletePaymentProof(orderNum, adminToken);
-            } catch (proofErr) {
-              if (proofErr && (proofErr.status === 403 || proofErr.status >= 500)) {
-                if (typeof showToast === 'function') showToast('Failed to delete payment proof receipt: ' + (proofErr.message || 'Server error'), 'error');
-                return;
+        await withSmartButtonLock(btn, async function() {
+          try {
+            var receiptPending = false;
+            if (orderObj.has_payment_proof || UNIFORM_ORDER_CODE_PATTERN.test(orderNum)) {
+              var adminToken = window.getAdminSessionToken?.();
+              var removeOrder = window.PortalWebPush?.deleteUniformOrder;
+              if (!adminToken || typeof removeOrder !== 'function' || !orderObj.ic) {
+                throw new Error('Sign in to the Admin Console and refresh the order list before trying again.');
               }
-              console.warn('Payment proof cleanup skipped:', proofErr && proofErr.message ? proofErr.message : proofErr);
+              var result = await removeOrder(orderNum, String(orderObj.ic), adminToken);
+              if (result?.deleted !== true) throw new Error('The server could not confirm that the order was deleted.');
+              receiptPending = result.receiptPending === true;
+              _uniformProofPreviewCache.delete(orderNum);
+            } else {
+              await client.delete('bb_orders?order_number=eq.' + encodeURIComponent(orderNum));
             }
-          }
-          _uniformProofPreviewCache.delete(orderNum);
-        }
-
-        client
-          .delete(
-            'bb_orders?order_number=eq.' + encodeURIComponent(orderNum)
-          )
-          .then(function () {
             syncOrderStatusToGoogleSheet(orderNum, 'CANCELLED');
             _cachedAdminOrders = null;
             renderAdminOrders(true);
-            if (typeof showToast === 'function') showToast('Order record & receipt deleted.', 'info');
-          })
-          .catch(function (e) {
-            if (typeof showToast === 'function') showToast('Failed: ' + e.message, 'error');
-          });
+            if (typeof showToast === 'function') {
+              showToast(receiptPending ? 'Order deleted. Receipt removal is queued.' : 'Order deleted.', 'info');
+            }
+          } catch (_) {
+            if (typeof showToast === 'function') showToast('Could not confirm the order deletion. Refresh the orders before trying again.', 'error');
+          }
+        });
       });
     });
   } catch (e) {
@@ -6075,8 +6092,7 @@ async function saveProduct() {
           }
         }
         if (uploadBlob) {
-          var safeProdKey = String(key).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
-          var prodPath = 'catalog/uniforms/item_' + safeProdKey + '_' + Date.now() + '.' + uploadExt;
+          var prodPath = uniformProductImagePrefix(key) + Date.now() + '.' + uploadExt;
           await client.uploadFile('gallery', prodPath, uploadBlob);
           image = client.fileUrl('gallery', prodPath, { private: false });
           _stagedProductImgFile = null;
@@ -6096,14 +6112,21 @@ async function saveProduct() {
       hasCustomText: hasCustomText,
       customPrompt: customPrompt
     };
-    var idx = UNIFORM_ITEMS.findIndex(function (i) {
-      return i.key === key;
+    var previous;
+    var wasEdit = Boolean(editKey);
+    var catalog = await saveUniformItems(function(current) {
+      var list = Array.isArray(current) ? current : UNIFORM_ITEMS;
+      var existing = list.find(function(product) { return product.key === key; });
+      previous = Array.isArray(current) ? existing : null;
+      return existing ? list.map(function(product) {
+        return product === existing ? Object.assign({}, product, item) : product;
+      }) : list.concat(item);
     });
-
-    if (idx >= 0) UNIFORM_ITEMS[idx] = Object.assign({}, UNIFORM_ITEMS[idx], item);
-    else UNIFORM_ITEMS.push(item);
-
-    saveUniformItems();
+    if (!catalog) {
+      if (typeof showToast === 'function') showToast('The product could not be saved. Refresh the catalog before trying again.', 'error');
+      return false;
+    }
+    var cleanupFailed = await cleanupUniformProductImage(previous, catalog);
     loadPrices();
     renderOrderItems();
     closeProductModal();
@@ -6111,7 +6134,7 @@ async function saveProduct() {
 
     if (typeof logAuditEvent === 'function') {
       logAuditEvent({
-        action: idx >= 0 ? 'order.product_update' : 'order.product_create',
+        action: wasEdit ? 'order.product_update' : 'order.product_create',
         targetType: 'uniform_product',
         targetId: key,
         actorRole: 'officer_admin',
@@ -6119,7 +6142,9 @@ async function saveProduct() {
       });
     }
 
-    if (typeof showToast === 'function') showToast('Product saved successfully!', 'success');
+    if (typeof showToast === 'function') {
+      showToast(cleanupFailed ? 'Product saved. Its previous image could not be removed from storage.' : 'Product saved successfully!', cleanupFailed ? 'warning' : 'success');
+    }
   } finally {
     _isSavingProduct = false;
   }
@@ -6198,8 +6223,7 @@ async function deleteCurrentProduct() {
   var keyEl = document.getElementById('prod-edit-key');
   var key = keyEl ? keyEl.value.trim() : '';
   if (!key) return;
-  await deleteProduct(key);
-  closeProductModal();
+  if (await deleteProduct(key)) closeProductModal();
 }
 
 /**
@@ -6217,14 +6241,18 @@ async function deleteProduct(key) {
       : true;
   if (!ok || !await canWriteUniformAdmin()) return false;
 
-  var idx = UNIFORM_ITEMS.findIndex(function (i) {
-    return i.key === key;
+  var previous;
+  var catalog = await saveUniformItems(function(current) {
+    var list = Array.isArray(current) ? current : UNIFORM_ITEMS;
+    previous = Array.isArray(current) ? current.find(function(product) { return product.key === key; }) : null;
+    return list.filter(function(product) { return product.key !== key; });
   });
-  if (idx !== -1) {
-    UNIFORM_ITEMS.splice(idx, 1);
+  if (!catalog || catalog.some(function(product) { return product.key === key; })) {
+    if (typeof showToast === 'function') showToast('The product deletion could not be confirmed. Refresh the catalog before trying again.', 'error');
+    return false;
   }
 
-  saveUniformItems();
+  var cleanupFailed = await cleanupUniformProductImage(previous, catalog);
   loadPrices();
   renderOrderItems();
   renderAdminProducts();
@@ -6239,7 +6267,10 @@ async function deleteProduct(key) {
     });
   }
 
-  if (typeof showToast === 'function') showToast('Product deleted.', 'info');
+  if (typeof showToast === 'function') {
+    showToast(cleanupFailed ? 'Product deleted. Its image could not be removed from storage.' : 'Product deleted.', cleanupFailed ? 'warning' : 'info');
+  }
+  return true;
 }
 
 // ── Global Window Exports ──────────────────────────────────────────────────

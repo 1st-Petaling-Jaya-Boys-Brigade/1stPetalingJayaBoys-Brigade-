@@ -19,6 +19,10 @@ var _customFormsRevision = 0;
 
 // Upgraded Google Forms Builder & Responses state
 var _gfCurrentForm = null;
+var _gfDraftState = null;
+var _gfDrafts = new Map();
+var _gfDraftListRequest = null;
+var _gfDraftsChange = 0;
 var _gfActiveTab = 'questions'; // 'questions', 'responses', 'settings'
 var _gfActiveItemId = null;
 var _gfResponsesViewMode = 'table'; // 'table' or 'individual'
@@ -124,20 +128,8 @@ async function saveCustomForms(nextForms) {
     } else if (typeof global !== 'undefined' && global.PortalRealtime && typeof global.PortalRealtime.broadcast === 'function') {
       try { global.PortalRealtime.broadcast('forms', 'update', { count: payload.length }); } catch (_) {}
     }
-    var dispatcher = typeof window !== 'undefined' && window.sendPortalPushNotification;
-    if (typeof dispatcher === 'function') {
-      payload.filter(function(form) { return published.has(String(form.id)) && form.published_at === publishedAt; })
-        .forEach(function(form) {
-          dispatcher({
-            type: 'form',
-            title: 'New Form Available: ' + (form.name || form.title || 'Portal Form'),
-            body: form.desc || form.description || 'Open the portal to view the form.',
-            targetTopic: 'announcements',
-            targetId: form.id,
-            tab: 'order'
-          }).catch(function() {});
-        });
-    }
+    payload.filter(function(form) { return published.has(String(form.id)) && form.published_at === publishedAt; })
+      .forEach(notifyFormPublished);
     return true;
   } catch (_) {
     if (typeof showToast === 'function') showToast('Form changes could not be saved. Please try again.', 'error');
@@ -145,6 +137,179 @@ async function saveCustomForms(nextForms) {
   } finally {
     _isWritingCustomForms = false;
   }
+}
+
+function callBuiltinDraft(operation, state, definition) {
+  var client = getSupa();
+  var token = typeof window !== 'undefined' && window.getAdminSessionToken?.();
+  if (!token || !client?.rpc) return Promise.reject(new Error('Forms administration session required'));
+  return client.rpc('rpc_admin_builtin_form_draft', {
+    p_token: token, p_operation: operation, p_form_id: state?.form.id || null,
+    p_revision: state?.revision ?? null, p_definition: definition || null
+  }, { maxRetries: 0 });
+}
+
+async function loadBuiltinFormDrafts() {
+  var token = typeof window !== 'undefined' && window.getAdminSessionToken?.();
+  if (!token) {
+    _gfDrafts.clear();
+    return;
+  }
+  if (_gfDraftListRequest) return _gfDraftListRequest;
+  var change = _gfDraftsChange;
+  _gfDraftListRequest = callBuiltinDraft('list').then(function(rows) {
+    if (!Array.isArray(rows) || token !== window.getAdminSessionToken?.() || change !== _gfDraftsChange) return;
+    _gfDrafts.clear();
+    rows.forEach(function(row) { if (row?.definition) _gfDrafts.set(row.id, row); });
+  }).catch(function() {
+    if (token === window.getAdminSessionToken?.() && typeof showToast === 'function') {
+      showToast('Form drafts could not be loaded. Open Forms again to retry.', 'warning');
+    }
+  }).finally(function() { _gfDraftListRequest = null; });
+  return _gfDraftListRequest;
+}
+
+function clearGfPrivateDrafts() {
+  _gfDrafts.clear();
+  _gfDraftsChange++;
+  var list = typeof document !== 'undefined' && document.getElementById('admin-forms-list');
+  if (list) list.innerHTML = '';
+  if (!_gfDraftState) return;
+  clearTimeout(_gfDraftState.timer);
+  _gfDraftState.cancelled = true;
+  _gfDraftState = null;
+  _gfCurrentForm = null;
+  if (typeof document === 'undefined') return;
+  var editor = document.querySelector('.adm-form-editor-mount');
+  var builder = document.getElementById('subpanel-formbuilder');
+  if (editor) editor.innerHTML = '';
+  if (builder) builder.style.display = 'none';
+}
+
+function updateGfDraftStatus() {
+  if (!_gfDraftState || typeof document === 'undefined') return;
+  var status = document.querySelector('.gf-autosave-status');
+  var retry = document.querySelector('.gf-autosave-retry');
+  var state = _gfDraftState;
+  var publishButton = document.querySelector('.gf-btn-save');
+  var live = _customForms.some(function(form) { return form.id === state.form.id; });
+  if (publishButton) {
+    publishButton.disabled = state.publishing || (live && !state.revision && !state.dirty && !state.inFlight);
+    publishButton.textContent = live ? 'Publish Changes' : 'Publish Form';
+  }
+  if (status) status.textContent = state.error || (state.publishing ? 'Publishing…' :
+    (state.dirty || state.inFlight ? 'Saving changes…' : (state.revision ? 'Draft saved' : 'Published')));
+  if (retry) retry.hidden = !state.error;
+}
+
+function queueGfDraftSave() {
+  var state = _gfDraftState;
+  if (!state) return;
+  state.dirty = true;
+  state.error = '';
+  clearTimeout(state.timer);
+  state.timer = setTimeout(function() { flushGfDraft(state); }, 500);
+  updateGfDraftStatus();
+}
+
+async function flushGfDraft(state) {
+  state = state || _gfDraftState;
+  if (!state) return true;
+  if (state.cancelled) return false;
+  clearTimeout(state.timer);
+  if (state.inFlight) return await state.inFlight && await flushGfDraft(state);
+  if (!state.dirty) return true;
+  state.dirty = false;
+  state.error = '';
+  var definition = { ...state.form };
+  definition.items = (definition.items || []).filter(function(item) { return item && !isLegacyFormUpload(item); });
+  definition.fields = convertGfItemsToFields(definition.items);
+  delete definition.published_at;
+  state.inFlight = callBuiltinDraft('save', state, definition).then(function(row) {
+    if (state.cancelled) return false;
+    if (row?.id !== definition.id || !row.revision) throw new Error('Form save was not confirmed');
+    state.revision = row.revision;
+    var previous = _gfDrafts.get(row.id)?.definition;
+    _gfDrafts.set(row.id, row);
+    reclaimManagedFormImages(previous);
+    _gfDraftsChange++;
+    return true;
+  }).catch(function(error) {
+    state.dirty = true;
+    state.error = error?.code === '40001' || String(error?.message).includes('Form draft has changed')
+      ? 'Another editor changed this draft. Copy your unsaved changes before reopening.'
+      : 'Changes could not be saved.';
+    return false;
+  }).finally(function() {
+    state.inFlight = null;
+    updateGfDraftStatus();
+  });
+  updateGfDraftStatus();
+  return await state.inFlight && await flushGfDraft(state);
+}
+
+async function publishGfCurrentForm() {
+  var state = _gfDraftState;
+  if (!state || state.publishing || !validateFormDefinition(state.form)) return false;
+  var published = _customForms.some(function(form) { return form.id === state.form.id; });
+  if (published && !state.revision && !state.dirty && !state.inFlight) return false;
+  state.publishing = true;
+  updateGfDraftStatus();
+  var mount = document.querySelector('.adm-form-editor-mount');
+  try {
+    var confirmed = typeof showConfirmModal === 'function' && await showConfirmModal(
+      published ? 'Publish these changes to members?' : 'Publish this form so members can open it?',
+      published ? 'Publish Form Changes' : 'Publish Form',
+      { confirmText: 'Publish' }
+    );
+    if (!confirmed || state !== _gfDraftState || !validateFormDefinition(state.form)) return false;
+    if (mount) mount.inert = true;
+    if (!await flushGfDraft(state) || !state.revision) return false;
+    var result = await callBuiltinDraft('publish', state);
+    if (state.cancelled) return false;
+    if (result?.form?.id !== state.form.id) throw new Error('Publication was not confirmed');
+    state.revision = null;
+    _gfDrafts.delete(state.form.id);
+    _gfDraftsChange++;
+    Object.assign(state.form, result.form);
+    var index = _customForms.findIndex(function(form) { return form.id === state.form.id; });
+    var previous = _customForms[index];
+    if (index === -1) _customForms.push(result.form);
+    else _customForms[index] = result.form;
+    reclaimManagedFormImages(previous);
+    _customFormsRevision++;
+    if (typeof window !== 'undefined') window.invalidateCache?.('bb_config');
+    getSupa()?.recordConfigSnapshot?.('bb_custom_forms', _customForms);
+    if (typeof window !== 'undefined') {
+      try { window.PortalRealtime?.broadcast?.('forms', 'update', { count: _customForms.length }); } catch (_) {}
+    }
+    if (result.first_publication) {
+      try { notifyFormPublished(result.form); } catch (_) {}
+    }
+    renderFormsHub();
+    if (typeof showToast === 'function') showToast(published ? 'Form changes published.' : 'Form published.', 'success');
+    return true;
+  } catch (_) {
+    if (typeof showToast === 'function') showToast('Could not publish the form. The draft is still available.', 'error');
+    return false;
+  } finally {
+    if (mount) mount.inert = false;
+    state.publishing = false;
+    updateGfDraftStatus();
+  }
+}
+
+function notifyFormPublished(form) {
+  var dispatcher = typeof window !== 'undefined' && window.sendPortalPushNotification;
+  if (typeof dispatcher !== 'function') return;
+  dispatcher({
+    type: 'form',
+    title: 'New Form Available: ' + (form.name || form.title || 'Portal Form'),
+    body: form.desc || form.description || 'Open the portal to view the form.',
+    targetTopic: 'announcements',
+    targetId: form.id,
+    tab: 'order'
+  }).catch(function() {});
 }
 
 function parseFormSchedule(value) {
@@ -317,6 +482,16 @@ function isLegacyFormUpload(field) {
 
 function isFormQuestion(field) {
   return field && !isLegacyFormUpload(field) && !['section', 'title_desc', 'image'].includes(field.kind);
+}
+
+function isStoredFormSignature(value) {
+  return typeof value === 'string' && /^form-signature:FORM-[A-F0-9-]{36}\/[0-9]{1,3}\.png$/.test(value);
+}
+
+function renderStoredFormSignature(orderNumber, value, signer, ownResponse) {
+  return '<button type="button" class="portal-btn portal-btn-secondary" data-signature-ref="' + escapeHtml(value) +
+    '" data-signature-order="' + escapeHtml(orderNumber || '') + '" data-signature-signer="' + escapeHtml(signer || '') +
+    '"' + (ownResponse ? ' data-signature-own' : '') + '>View Signature</button>';
 }
 
 function isFormSignature(value) {
@@ -494,7 +669,9 @@ function attachSignatureCanvas(canvasEl, inputEl, clearBtn) {
  * @param {string} [signerName]
  */
 function showSignatureEnlargedModal(dataUrl, signerName) {
-  if (typeof document === 'undefined' || !isFormSignature(dataUrl)) return;
+  var signedAsset = typeof dataUrl === 'string' && dataUrl.includes('/storage/v1/object/sign/form-signatures/') &&
+    /^https:\/\//i.test(dataUrl) && safeUrl(dataUrl, '') === dataUrl;
+  if (typeof document === 'undefined' || (!isFormSignature(dataUrl) && !signedAsset)) return;
   var existing = document.getElementById('signature-enlarged-modal');
   if (existing) existing.remove();
 
@@ -1439,11 +1616,6 @@ async function submitBuiltinForm(form) {
     member_name: name || ic || 'Guest Respondent',
     rank: rank || '',
     squad: '',
-    items: JSON.stringify({
-      form_id: form.id,
-      form_name: form.name,
-      answers: cleanAnswers
-    }),
     notes: form.id,
     status: 'submitted',
     created_at: new Date().toISOString()
@@ -1467,6 +1639,16 @@ async function submitBuiltinForm(form) {
         return;
       }
     }
+    for (var signatureIndex = 0; signatureIndex < items.length; signatureIndex++) {
+      var question = items[signatureIndex];
+      if (question?.type !== 'signature') continue;
+      var signatureLabel = question.label || question.title || ('Question ' + (signatureIndex + 1));
+      if (!cleanAnswers[signatureLabel]) continue;
+      var uploader = typeof window !== 'undefined' && window.PortalWebPush?.uploadFormSignature;
+      if (!uploader) throw new Error('Form signature storage is unavailable');
+      cleanAnswers[signatureLabel] = await uploader(orderNum, String(form.id), signatureIndex, cleanAnswers[signatureLabel]);
+    }
+    payload.items = JSON.stringify({ form_id: form.id, form_name: form.name, answers: cleanAnswers });
     try {
       if (typeof client.req === 'function') await client.req('POST', 'bb_orders', payload, null, { maxRetries: 0 });
       else await client.post('bb_orders', payload);
@@ -1884,6 +2066,51 @@ function collectOtherFormStorageKeys(excludeFormId) {
   return otherKeys;
 }
 
+function managedFormImagePath(formId, url) {
+  if (!/^[a-zA-Z0-9_-]{1,100}$/.test(String(formId))) return '';
+  try {
+    var configured = typeof SUPA_URL !== 'undefined' ? SUPA_URL : window.SUPA_URL;
+    var target = new URL(url);
+    var prefix = '/storage/v1/object/public/gallery/catalog/forms/' + formId + '/';
+    if (target.origin !== new URL(configured).origin || !target.pathname.startsWith(prefix)) return '';
+    var file = target.pathname.slice(prefix.length);
+    return /^form_[0-9]{13}_[a-z0-9]{1,8}\.(?:png|jpe?g|webp)$/.test(file) ? 'catalog/forms/' + formId + '/' + file : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+async function reclaimManagedFormImages(previous) {
+  var client = getSupa();
+  if (!previous || typeof client?.deleteFile !== 'function') return;
+  var retained = collectOtherFormStorageKeys();
+  _gfDrafts.forEach(function(row) { extractFormStorageTargets(row.definition, retained, []); });
+  var orphaned = new Set((previous.items || []).filter(function(item) { return item?.kind === 'image'; })
+    .map(function(item) { return managedFormImagePath(previous.id, item.url); })
+    .filter(function(path) { return path && !retained['gallery:' + path]; }));
+  if (!orphaned.size) return;
+  try {
+    var catalogs = await Promise.all([
+      client.get('bb_config?key=eq.bb_custom_forms&select=value', { cache: false }),
+      callBuiltinDraft('list')
+    ]);
+    var stored = catalogs[0]?.[0]?.value;
+    var live = typeof stored === 'string' ? JSON.parse(stored) : stored;
+    var drafts = catalogs[1];
+    if (!Array.isArray(live) || !Array.isArray(drafts)) throw new Error('Form references could not be verified');
+    live.forEach(function(form) { extractFormStorageTargets(form, retained, []); });
+    drafts.forEach(function(row) { extractFormStorageTargets(row.definition, retained, []); });
+    orphaned.forEach(function(path) { if (retained['gallery:' + path]) orphaned.delete(path); });
+  } catch (_) {
+    if (typeof showToast === 'function') showToast('Changes were saved, but form image references could not be verified.', 'warning');
+    return;
+  }
+  var results = await Promise.allSettled(Array.from(orphaned, function(path) { return client.deleteFile('gallery', path); }));
+  if (results.some(function(result) { return result.status === 'rejected' || result.value === false; }) && typeof showToast === 'function') {
+    showToast('Changes were saved, but an unused form image could not be removed.', 'warning');
+  }
+}
+
 async function deleteFormStorageTargets(client, targets) {
   if (!client || typeof client.deleteFile !== 'function' || !Array.isArray(targets) || !targets.length) return 0;
   var deletedCount = 0;
@@ -1948,10 +2175,31 @@ async function fetchFormResponsesPaged(client, selectCols, formId) {
  * @param {string} id
  */
 async function deleteForm(id) {
-  var f = _customForms.find(function (x) {
-    return x.id === id;
-  });
-  if (!f) return false;
+  var f = _customForms.find(function (x) { return String(x.id) === String(id); });
+  var draft = _gfDrafts.get(String(id));
+  if (!f && !draft) return false;
+  if (!f) {
+    var state = _gfDraftState?.form.id === String(id) ? _gfDraftState : { form: draft.definition, revision: draft.revision };
+    if (typeof showConfirmModal !== 'function' || !await showConfirmModal(
+      'Permanently delete this unpublished form draft?', 'Delete Draft',
+      { isDestructive: true, confirmText: 'Delete Draft' }
+    )) return false;
+    if (!await flushGfDraft(state)) return false;
+    try {
+      var discarded = await callBuiltinDraft('discard', state);
+      if (!discarded?.discarded) return false;
+      clearTimeout(state.timer);
+      state.revision = null;
+      var discardedDefinition = _gfDrafts.get(String(id))?.definition;
+      _gfDrafts.delete(String(id));
+      await reclaimManagedFormImages(discardedDefinition);
+      _gfDraftsChange++;
+      return true;
+    } catch (_) {
+      if (typeof showToast === 'function') showToast('The draft could not be deleted.', 'error');
+      return false;
+    }
+  }
 
   var client = getSupa();
   var matchingResponses = [];
@@ -1985,6 +2233,9 @@ async function deleteForm(id) {
     extractFormStorageTargets(resp.items, seenTargetKeys, candidateTargets);
   });
   var sharedElsewhere = collectOtherFormStorageKeys(id);
+  _gfDrafts.forEach(function(row) {
+    extractFormStorageTargets(row.definition, sharedElsewhere, []);
+  });
   var storageTargets = candidateTargets.filter(function (t) { return !sharedElsewhere[t.key]; });
 
   // Delete responses in URL-safe batches before removing the form definition
@@ -2018,9 +2269,22 @@ async function deleteForm(id) {
     return x.id !== id;
   }))) return false;
 
+  if (draft) {
+    try {
+      var draftResult = await callBuiltinDraft('discard', { form: draft.definition, revision: draft.revision });
+      if (!draftResult?.discarded) throw new Error('Draft removal was not confirmed');
+      _gfDrafts.delete(String(id));
+      _gfDraftsChange++;
+    } catch (_) {
+      storageTargets = [];
+      if (typeof showToast === 'function') showToast('The live form was removed, but its draft remains.', 'warning');
+    }
+  }
   var deletedFilesCount = await deleteFormStorageTargets(client, storageTargets);
 
   if (_gfCurrentForm && String(_gfCurrentForm.id) === String(id)) {
+    clearTimeout(_gfDraftState?.timer);
+    _gfDraftState = null;
     _gfCurrentForm = null;
     _gfResponsesList = [];
   }
@@ -2054,8 +2318,10 @@ async function deleteForm(id) {
  * Existing forms are displayed at the top, without edit/delete buttons on the right.
  * Entire card is clickable to open editor.
  */
-function renderAdminForms() {
-  loadCustomForms();
+function renderAdminForms(skipRefresh) {
+  if (!skipRefresh) {
+    Promise.all([loadCustomForms(), loadBuiltinFormDrafts()]).then(function() { renderAdminForms(true); });
+  }
   if (typeof document === 'undefined') return;
   var container = document.getElementById('admin-forms-list');
   if (!container) return;
@@ -2076,7 +2342,9 @@ function renderAdminForms() {
     filter.innerHTML = opts;
   }
 
-  if (!_customForms.length) {
+  var adminForms = new Map(_customForms.map(function(form) { return [form.id, form]; }));
+  _gfDrafts.forEach(function(row) { adminForms.set(row.id, row.definition); });
+  if (!adminForms.size) {
     container.innerHTML =
       '<div style="color:var(--text-muted);text-align:center;padding:24px;font-size:13px;background:var(--bg-card);border:1px dashed var(--border-card);border-radius:12px;margin-bottom:12px;">No forms created yet. Click "+ Create New Form" below to get started.</div>';
     return;
@@ -2089,10 +2357,14 @@ function renderAdminForms() {
   var typeLabel = { link: 'External Link', builtin: 'Built-in Form' };
   var html = '';
 
-  _customForms.forEach(function (f) {
+  adminForms.forEach(function (f) {
+    var draft = _gfDrafts.has(f.id);
+    var isLive = _customForms.some(function(form) { return form.id === f.id; });
     var isPaused = f.status === 'paused' || f.active === false;
     var statusBadge = '';
-    if (isPaused) {
+    if (draft) {
+      statusBadge = '<span class="gf-draft-badge">' + (isLive ? 'DRAFT CHANGES' : 'DRAFT') + '</span>';
+    } else if (isPaused) {
       statusBadge = '<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:12px;background:rgba(234,179,8,0.15);color:#eab308;border:1px solid rgba(234,179,8,0.3);margin-left:8px;vertical-align:middle;">PAUSED</span>';
     } else if (f.open_at || f.close_at) {
       statusBadge = '<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:12px;background:rgba(59,130,246,0.15);color:#3b82f6;border:1px solid rgba(59,130,246,0.3);margin-left:8px;vertical-align:middle;">SCHEDULED</span>';
@@ -2129,7 +2401,7 @@ function renderAdminForms() {
       (f.desc ? ' · ' + escapeHtml(f.desc) : '') +
       '</div></div>' +
       '<div style="display:flex;align-items:center;gap:6px;">' +
-      togglePauseBtn +
+      (isLive ? togglePauseBtn : '') +
       '</div>' +
       '</div>';
   });
@@ -2209,8 +2481,7 @@ function openCreateFormFlow() {
  * @param {string} formId
  */
 function openFormEditor(formId) {
-  loadCustomForms();
-  var f = _customForms.find(function(x) { return String(x.id) === String(formId); });
+  var f = _gfDrafts.get(String(formId))?.definition || _customForms.find(function(x) { return String(x.id) === String(formId); });
   if (!f) return;
   if (f.type === 'link') {
     openExternalLinkFormEditor(f);
@@ -2222,8 +2493,11 @@ function openFormEditor(formId) {
 /**
  * Closes any active form editor and restores the main forms list
  */
-function closeFormEditor() {
+async function closeFormEditor() {
   if (typeof document === 'undefined') return;
+  var state = _gfDraftState;
+  if (state && (state.publishing || !await flushGfDraft(state) || _gfDraftState !== state)) return;
+  _gfDraftState = null;
   var mainView = document.querySelector('.adm-forms-main-view');
   var subpanelBuilder = document.getElementById('subpanel-formbuilder');
   var mount = document.querySelector('.adm-form-editor-mount');
@@ -2390,7 +2664,7 @@ function openBuiltinGoogleFormEditor(form) {
     }
   } else {
     _gfCurrentForm = {
-      id: 'form_' + Date.now(),
+      id: 'form_' + (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : Date.now()),
       name: 'Untitled form',
       desc: '',
       type: 'builtin',
@@ -2417,14 +2691,19 @@ function openBuiltinGoogleFormEditor(form) {
   _gfResponsesViewMode = 'table';
   _gfIndividualIndex = 0;
   _gfResponsesList = [];
-
+  _gfDraftState = { form: _gfCurrentForm, revision: _gfDrafts.get(_gfCurrentForm.id)?.revision ?? null };
   renderGfEditor();
+  if (!form) {
+    queueGfDraftSave();
+    flushGfDraft();
+  }
 }
 
 /**
  * Renders the top bar and active tab for Google Forms Builder
  */
-function renderGfEditor() {
+function renderGfEditor(changed) {
+  if (changed === true) queueGfDraftSave();
   if (typeof document === 'undefined') return;
   var mount = document.querySelector('.adm-form-editor-mount');
   if (!mount || !_gfCurrentForm) return;
@@ -2451,14 +2730,22 @@ function renderGfEditor() {
     '<button type="button" class="portal-btn portal-btn-secondary btn-with-icon gf-btn-preview" onclick="previewGfForm()">' +
     '<svg class="ui-icon-xs" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg> Preview' +
     '</button>' +
-    '<button type="button" class="submit-btn gold btn-with-icon gf-btn-save" onclick="saveGfCurrentForm()">' +
-    '<svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg> Save Form' +
-    '</button>' +
+    '<button type="button" class="submit-btn gold btn-with-icon gf-btn-save" onclick="publishGfCurrentForm()">Publish Form</button>' +
     '</div>' +
     '</div>';
 
-  var bodyHtml = '<div class="gf-builder-container' + containerWideClass + '" id="gf-tab-container"></div>';
+  var bodyHtml = '<div class="gf-autosave"><span class="gf-autosave-status" role="status"></span>' +
+    '<button type="button" class="portal-btn portal-btn-secondary gf-autosave-retry" onclick="flushGfDraft()" hidden>Retry Save</button></div>' +
+    '<div class="gf-builder-container' + containerWideClass + '" id="gf-tab-container"></div>';
   mount.innerHTML = topbarHtml + bodyHtml;
+  var tab = mount.querySelector('#gf-tab-container');
+  tab?.addEventListener('input', function(event) {
+    if (event.target.matches('.gf-title-input, .gf-desc-input, [data-bind="title"], [data-bind="desc"], [data-bind="url"], [data-opt-idx], #gf-set-paused-msg')) queueGfDraftSave();
+  });
+  tab?.addEventListener('change', function(event) {
+    if (event.target.matches('[data-bind="required"], [name="gf-set-status"], #gf-set-open, #gf-set-close')) queueGfDraftSave();
+  });
+  updateGfDraftStatus();
 
   if (_gfActiveTab === 'questions') {
     renderGfQuestionsTab();
@@ -2478,29 +2765,7 @@ function switchGfTab(tab) {
   renderGfEditor();
 }
 
-/**
- * Persists the current Google Forms form state into _customForms and Supabase
- */
-async function saveGfCurrentForm() {
-  if (!_gfCurrentForm) return;
-
-  var titleEl = document.querySelector('.gf-title-input');
-  var descEl = document.querySelector('.gf-desc-input');
-  if (titleEl) _gfCurrentForm.name = titleEl.value.trim() || 'Untitled form';
-  if (descEl) _gfCurrentForm.desc = descEl.value.trim() || '';
-
-  _gfCurrentForm.items = (_gfCurrentForm.items || []).filter(function(item) { return item && !isLegacyFormUpload(item); });
-  _gfCurrentForm.fields = convertGfItemsToFields(_gfCurrentForm.items);
-  if (!await saveFormDefinition(_gfCurrentForm)) return false;
-  renderFormsHub();
-
-  if (typeof showToast === 'function') {
-    showToast('Form "' + _gfCurrentForm.name + '" saved successfully!', 'success');
-  }
-  return true;
-}
-
-function saveFormDefinition(form) {
+function validateFormDefinition(form) {
   var availability = isFormAcceptingResponses(Object.assign({}, form, { status: 'active', active: true }));
   if (availability.reason === 'invalid_schedule') {
     if (typeof showToast === 'function') showToast('Enter an opening time before the closing time.', 'warning');
@@ -2517,6 +2782,11 @@ function saveFormDefinition(form) {
     if (typeof showToast === 'function') showToast('Use a different, nonempty label for each question.', 'warning');
     return false;
   }
+  return true;
+}
+
+function saveFormDefinition(form) {
+  if (!validateFormDefinition(form)) return false;
   var next = _customForms.slice();
   var index = next.findIndex(function(item) { return String(item.id) === String(form.id); });
   if (index < 0) next.push(form);
@@ -2610,7 +2880,7 @@ function addGfQuestion(afterId) {
   }
 
   _gfActiveItemId = newItem.id;
-  renderGfEditor();
+  renderGfEditor(true);
 }
 
 /**
@@ -2625,7 +2895,7 @@ function duplicateGfItem(itemId) {
   clone.id = 'q_' + Date.now();
   _gfCurrentForm.items.splice(idx + 1, 0, clone);
   _gfActiveItemId = clone.id;
-  renderGfEditor();
+  renderGfEditor(true);
 }
 
 /**
@@ -2642,7 +2912,7 @@ function deleteGfItem(itemId) {
   if (_gfActiveItemId === itemId) {
     _gfActiveItemId = _gfCurrentForm.items[0].id;
   }
-  renderGfEditor();
+  renderGfEditor(true);
 }
 
 /**
@@ -2665,7 +2935,7 @@ function addGfTitleDesc(afterId) {
     _gfCurrentForm.items.push(newItem);
   }
   _gfActiveItemId = newItem.id;
-  renderGfEditor();
+  renderGfEditor(true);
 }
 
 /**
@@ -2688,7 +2958,7 @@ function addGfImage(afterId) {
     _gfCurrentForm.items.push(newItem);
   }
   _gfActiveItemId = newItem.id;
-  renderGfEditor();
+  renderGfEditor(true);
 }
 
 /**
@@ -2711,7 +2981,7 @@ function addGfSection(afterId) {
     _gfCurrentForm.items.push(newItem);
   }
   _gfActiveItemId = newItem.id;
-  renderGfEditor();
+  renderGfEditor(true);
 }
 
 /**
@@ -3005,6 +3275,7 @@ function renderGfQuestionsTab() {
           return;
         }
 
+        var imageForm = _gfCurrentForm;
         var uploadedUrl = '';
         try {
           var client = (typeof supa !== 'undefined' && supa) ? supa : (typeof window !== 'undefined' ? window.supa : null);
@@ -3018,7 +3289,7 @@ function renderGfQuestionsTab() {
             } else if (!['png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
               ext = 'jpg';
             }
-            var formImgPath = 'catalog/forms/form_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6) + '.' + ext;
+            var formImgPath = 'catalog/forms/' + imageForm.id + '/form_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8) + '.' + ext;
             await client.uploadFile('gallery', formImgPath, uploadBlob);
             uploadedUrl = client.fileUrl('gallery', formImgPath, { private: false });
           }
@@ -3027,15 +3298,15 @@ function renderGfQuestionsTab() {
         }
 
         if (uploadedUrl) {
+          if (_gfCurrentForm !== imageForm || !imageForm.items.includes(it)) {
+            await reclaimManagedFormImages({ id: imageForm.id, items: [{ kind: 'image', url: uploadedUrl }] });
+            if (typeof showToast === 'function') showToast('The image block is no longer open. Reopen the draft and try again.', 'warning');
+            return;
+          }
           it.url = uploadedUrl;
-          renderGfEditor();
-        } else if (typeof FileReader !== 'undefined') {
-          var reader = new FileReader();
-          reader.onload = function(evt) {
-            it.url = evt.target.result;
-            renderGfEditor();
-          };
-          reader.readAsDataURL(file);
+          renderGfEditor(true);
+        } else if (typeof showToast === 'function') {
+          showToast('The image could not be uploaded. Try again.', 'error');
         }
       });
     }
@@ -3045,7 +3316,7 @@ function renderGfQuestionsTab() {
       clearImgBtn.addEventListener('click', function(e) {
         e.stopPropagation();
         it.url = '';
-        renderGfEditor();
+        renderGfEditor(true);
       });
     }
 
@@ -3056,7 +3327,7 @@ function renderGfQuestionsTab() {
         if (['multiple_choice', 'checkboxes', 'dropdown'].indexOf(it.type) !== -1 && (!it.options || !it.options.length)) {
           it.options = ['Option 1'];
         }
-        renderGfEditor();
+        renderGfEditor(true);
       });
     }
 
@@ -3081,7 +3352,7 @@ function renderGfQuestionsTab() {
         var idx = parseInt(delOptBtn.getAttribute('data-del-opt'), 10);
         if (Array.isArray(it.options)) {
           it.options.splice(idx, 1);
-          renderGfEditor();
+          renderGfEditor(true);
         }
       });
     });
@@ -3092,7 +3363,7 @@ function renderGfQuestionsTab() {
         e.stopPropagation();
         if (!Array.isArray(it.options)) it.options = [];
         it.options.push('Option ' + (it.options.length + 1));
-        renderGfEditor();
+        renderGfEditor(true);
       });
     }
 
@@ -3104,7 +3375,7 @@ function renderGfQuestionsTab() {
         if (!it.options.some(isOtherOption)) {
           it.options.push('Other...');
         }
-        renderGfEditor();
+        renderGfEditor(true);
       });
     }
 
@@ -3202,7 +3473,7 @@ function downloadFormResponsesCsv(form, responses) {
     ].map(quoteResponseCsvCell);
     questions.forEach(function(q) {
       var ans = answers[q] ?? '';
-      if (isFormSignature(ans)) ans = '[Digital Signature Captured]';
+      if (isFormSignature(ans) || isStoredFormSignature(ans)) ans = '[Digital Signature Captured]';
       row.push(quoteResponseCsvCell(ans));
     });
     rows.push(row.join(','));
@@ -3233,6 +3504,11 @@ function downloadFormResponsesCsv(form, responses) {
 async function renderGfResponsesTab() {
   var container = document.getElementById('gf-tab-container');
   if (!container || !_gfCurrentForm) return;
+  if (_gfDraftState?.form === _gfCurrentForm && !_customForms.some(function(form) { return form.id === _gfCurrentForm.id; })) {
+    container.innerHTML = '<div class="gf-settings-card">Responses will appear after you publish the form.</div>';
+    return;
+  }
+
 
   var topbar = document.querySelector('.gf-editor-topbar');
   if (_gfResponsesViewMode === 'table') {
@@ -3340,7 +3616,9 @@ async function renderGfResponsesTab() {
 
       questions.forEach(function(q) {
         var val = answers[q.label] ?? '';
-        if (q.type === 'signature' && isFormSignature(val)) {
+        if (q.type === 'signature' && isStoredFormSignature(val)) {
+          tableRows += '<td>' + renderStoredFormSignature(r.order_number, val, r.member_name) + '</td>';
+        } else if (q.type === 'signature' && isFormSignature(val)) {
           tableRows += '<td>' +
             '<img src="' + escapeHtml(val) + '" alt="Signature" style="max-height:28px;max-width:85px;background:#ffffff;border:1px solid #cbd5e1;border-radius:4px;padding:2px;cursor:pointer;vertical-align:middle;" title="Click to view full signature" data-signature-signer="' + escapeHtml(r.member_name || '') + '"/>' +
             '</td>';
@@ -3434,7 +3712,9 @@ async function renderGfResponsesTab() {
       var ans = currentAnswers[q.label] ?? '';
       var valHtml = '';
 
-      if (q.type === 'signature' && isFormSignature(ans)) {
+      if (q.type === 'signature' && isStoredFormSignature(ans)) {
+        valHtml = renderStoredFormSignature(currentResp.order_number, ans, currentResp.member_name);
+      } else if (q.type === 'signature' && isFormSignature(ans)) {
         valHtml =
           '<div style="background:#ffffff;padding:14px 18px;border-radius:8px;border:1px solid #cbd5e1;display:inline-block;margin-top:8px;">' +
           '<img src="' + escapeHtml(ans) + '" alt="Digital Signature" style="max-height:120px;max-width:100%;display:block;"/>' +
@@ -3508,9 +3788,27 @@ async function renderGfResponsesTab() {
 }
 
 function wireResponseSignatures(container) {
-  container.querySelectorAll('[data-signature-signer]').forEach(function(image) {
-    image.addEventListener('click', function() {
-      showSignatureEnlargedModal(image.getAttribute('src'), image.getAttribute('data-signature-signer'));
+  container.querySelectorAll('[data-signature-signer]').forEach(function(control) {
+    control.addEventListener('click', async function() {
+      var signer = control.getAttribute('data-signature-signer');
+      var reference = control.getAttribute('data-signature-ref');
+      if (!reference) {
+        showSignatureEnlargedModal(control.getAttribute('src'), signer);
+        return;
+      }
+      control.disabled = true;
+      try {
+        var ownResponse = control.hasAttribute('data-signature-own');
+        var token = ownResponse ? '' : window.getAdminSessionToken?.();
+        if (!ownResponse && !token) throw new Error('Forms administration session required');
+        var result = await window.PortalWebPush?.viewFormSignature(control.getAttribute('data-signature-order'), reference, token);
+        if (!result?.url) throw new Error('Signature unavailable');
+        if (control.isConnected) showSignatureEnlargedModal(result.url, signer);
+      } catch (_) {
+        if (typeof showToast === 'function') showToast('The signature could not be loaded.', 'warning');
+      } finally {
+        control.disabled = false;
+      }
     });
   });
 }
@@ -3532,6 +3830,7 @@ function wireResponsesHeaderEvents() {
       }
       form.status = nextStatus;
       form.active = nextStatus === 'active';
+      if (_gfDraftState?.form === form && (_gfDraftState.revision || _gfDraftState.dirty || _gfDraftState.inFlight)) queueGfDraftSave();
     });
   }
 
@@ -3616,6 +3915,7 @@ function renderGfSettingsTab() {
   var delBtn = document.getElementById('gf-btn-del-form');
   if (delBtn) {
     delBtn.addEventListener('click', async function() {
+      if (_gfDraftState && !await flushGfDraft()) return;
       var deleted = await deleteForm(_gfCurrentForm.id);
       if (deleted) closeFormEditor();
     });
@@ -3712,7 +4012,9 @@ async function renderFormResponses() {
       var answersHtml = '';
       Object.entries(answers).forEach(function (kv) {
         var valDisplay = kv[1];
-        if (isFormSignature(valDisplay)) {
+        if (isStoredFormSignature(valDisplay)) {
+          valDisplay = renderStoredFormSignature(o.order_number, valDisplay, o.member_name);
+        } else if (isFormSignature(valDisplay)) {
           valDisplay = '<img src="' + escapeHtml(valDisplay) + '" alt="Signature" style="max-height:28px;background:#fff;border-radius:4px;border:1px solid #ddd;padding:2px;cursor:pointer;" data-signature-signer="' + escapeHtml(o.member_name || '') + '"/>';
         } else if (typeof valDisplay === 'string' && valDisplay.startsWith('data:')) {
           return;
@@ -3840,7 +4142,13 @@ if (typeof window !== 'undefined') {
   window.addFormField = addFormField;
   window.renderFbFields = renderFbFields;
   window.clearFormBuilder = clearFormBuilder;
+  window.isStoredFormSignature = isStoredFormSignature;
+  window.renderStoredFormSignature = renderStoredFormSignature;
+  window.wireResponseSignatures = wireResponseSignatures;
   window.saveForm = saveForm;
+  window.publishGfCurrentForm = publishGfCurrentForm;
+  window.flushGfDraft = flushGfDraft;
+  window.clearGfPrivateDrafts = clearGfPrivateDrafts;
   window.editForm = editForm;
   window.deleteForm = deleteForm;
   window.renderAdminForms = renderAdminForms;
@@ -3866,7 +4174,7 @@ if (typeof window !== 'undefined') {
   window.openBuiltinGoogleFormEditor = openBuiltinGoogleFormEditor;
   window.renderGfEditor = renderGfEditor;
   window.switchGfTab = switchGfTab;
-  window.saveGfCurrentForm = saveGfCurrentForm;
+  window.saveGfCurrentForm = flushGfDraft;
   window.addGfQuestion = addGfQuestion;
   window.duplicateGfItem = duplicateGfItem;
   window.deleteGfItem = deleteGfItem;
@@ -3948,7 +4256,8 @@ if (typeof module !== 'undefined' && module.exports) {
     openBuiltinGoogleFormEditor: openBuiltinGoogleFormEditor,
     renderGfEditor: renderGfEditor,
     switchGfTab: switchGfTab,
-    saveGfCurrentForm: saveGfCurrentForm,
+    saveGfCurrentForm: flushGfDraft,
+    publishGfCurrentForm: publishGfCurrentForm,
     addGfQuestion: addGfQuestion,
     duplicateGfItem: duplicateGfItem,
     deleteGfItem: deleteGfItem,

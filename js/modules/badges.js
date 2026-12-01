@@ -1844,12 +1844,30 @@ async function renderAdminBadges() {
       var badge = currentDefs.find(function(b) { return b.id === id; });
       if (badge) {
         var oldImg = badge.image;
-        badge.image = null;
-        await saveBadgeDefs(currentDefs);
+        var updated = currentDefs.map(function(def) {
+          return def.id === id ? Object.assign({}, def, { image: null }) : def;
+        });
+        if (!await saveBadgeDefs(updated)) return;
         if (typeof oldImg === 'string' && typeof supa !== 'undefined' && typeof supa.deleteFile === 'function') {
-          var m = oldImg.match(/\/storage\/v1\/object\/(?:public|authenticated|sign)\/gallery\/(catalog\/badges\/[^?]+)/);
-          if (m) {
-            try { await supa.deleteFile('gallery', decodeURIComponent(m[1])); } catch (_) {}
+          var origin;
+          var url;
+          try {
+            origin = new URL(typeof SUPA_URL !== 'undefined' ? SUPA_URL : window.SUPA_URL).origin;
+            url = new URL(oldImg);
+          } catch (_) {}
+          var candidate = url && url.origin === origin && !url.username && !url.password &&
+            url.pathname.match(/^\/storage\/v1\/object\/(?:public|authenticated|sign)\/gallery\/(catalog\/badges\/[^/]+)$/);
+          var ownerPrefix = 'catalog/badges/badge_' + String(id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) + '_';
+          if (candidate && candidate[1].startsWith(ownerPrefix) &&
+              /^\d{13}\.(?:jpg|jpeg|png|webp)$/.test(candidate[1].slice(ownerPrefix.length)) &&
+              !updated.some(function(def) { return typeof def.image === 'string' && def.image.includes('/gallery/' + candidate[1]); })) {
+            var cleanupFailed;
+            try {
+              cleanupFailed = await supa.deleteFile('gallery', candidate[1]) === false;
+            } catch (_) {
+              cleanupFailed = true;
+            }
+            if (cleanupFailed && typeof showToast === 'function') showToast('Badge image removed from the catalog. Storage cleanup failed.', 'warning');
           }
         }
         renderAdminBadges();

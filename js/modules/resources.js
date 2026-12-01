@@ -186,6 +186,28 @@ function getResourceStorageObject(url) {
   var match = url.pathname.match(/^\/storage\/v1\/object\/(authenticated|public|sign)\/([^/]+)\/(.+)$/);
   return match ? { mode: match[1], bucket: match[2], path: match[3] } : null;
 }
+
+function resourceUploadPath(url) {
+  var storage = getResourceStorageObject(parseResourceUrl(url));
+  return storage && storage.bucket === 'gallery' && /^resources\/doc_\d{13}_[a-z0-9]{1,6}\.[a-z0-9]+$/.test(storage.path)
+    ? storage.path
+    : '';
+}
+
+async function cleanupResourceFiles(oldResources) {
+  if (typeof supa === 'undefined' || typeof supa.deleteFile !== 'function') return false;
+  var retained = new Set(resources.map(function(resource) { return resourceUploadPath(resource.url); }));
+  var missing = Array.from(new Set(oldResources.map(function(resource) { return resourceUploadPath(resource.url); })))
+    .filter(function(path) { return path && !retained.has(path); });
+  var failed = false;
+  for (var offset = 0; offset < missing.length; offset += 6) {
+    var results = await Promise.allSettled(missing.slice(offset, offset + 6).map(function(path) {
+      return supa.deleteFile('gallery', path);
+    }));
+    failed = results.some(function(result) { return result.status === 'rejected' || result.value === false; }) || failed;
+  }
+  return failed;
+}
 // ── Search & Filter ────────────────────────────────────────────────────────
 /**
  * Sets current filter category and re-renders
@@ -882,6 +904,7 @@ async function addOrUpdateResource() {
   try {
     if (editId) {
       var item = resources.find(function(r) { return r.id === editId; });
+      var oldResource = originalResourcesSnapshot.find(function(r) { return r.id === editId; });
       if (item) {
         item.title = title;
         item.description = desc;
@@ -895,6 +918,9 @@ async function addOrUpdateResource() {
         item.updatedAt = new Date().toISOString().split('T')[0];
       }
       await saveResources(resources);
+      var updated = resources.find(function(r) { return r.id === editId; });
+      if (!updated || updated.url !== url) throw new Error('Resource update could not be confirmed');
+      var cleanupFailed = oldResource && await cleanupResourceFiles([oldResource]);
       if (typeof logAuditEvent === 'function') {
         logAuditEvent({
           action: 'resource.update',
@@ -904,7 +930,9 @@ async function addOrUpdateResource() {
           details: { title: title, category: cat, visibility: vis }
         });
       }
-      if (typeof showToast === 'function') showToast('Document updated successfully!', 'success');
+      if (typeof showToast === 'function') {
+        showToast(cleanupFailed ? 'Document updated. Its previous file could not be removed from storage.' : 'Document updated successfully!', cleanupFailed ? 'warning' : 'success');
+      }
     } else {
       var newRes = {
         id: 'res_' + Date.now(),
@@ -1087,12 +1115,8 @@ async function deleteResource(id) {
   try {
     var updated = resources.filter(function(r) { return r.id !== id; });
     await saveResources(updated);
-    var storageObj = getResourceStorageObject(parseResourceUrl(item.url));
-    if (storageObj && typeof supa !== 'undefined' && typeof supa.deleteFile === 'function') {
-      try {
-        await supa.deleteFile(storageObj.bucket, decodeURIComponent(storageObj.path));
-      } catch (_) {}
-    }
+    if (resources.some(function(r) { return r.id === id; })) throw new Error('Resource is still in the saved list');
+    var cleanupFailed = await cleanupResourceFiles([item]);
     if (typeof logAuditEvent === 'function') {
       logAuditEvent({
         action: 'resource.delete',
@@ -1102,7 +1126,9 @@ async function deleteResource(id) {
         details: { title: item.title }
       });
     }
-    if (typeof showToast === 'function') showToast('Resource deleted.', 'success');
+    if (typeof showToast === 'function') {
+      showToast(cleanupFailed ? 'Resource deleted. Its file could not be removed from storage.' : 'Resource deleted.', cleanupFailed ? 'warning' : 'success');
+    }
   } catch (err) {
     console.error('deleteResource error:', err);
     // Rollback optimistic deletion
@@ -1128,8 +1154,14 @@ async function clearAllResources() {
   if (!confirmed) return;
 
   try {
+    var previous = resources.slice();
     await saveResources([]);
-    if (typeof showToast === 'function') showToast('All resources cleared.', 'info');
+    var cleanupFailed = await cleanupResourceFiles(previous);
+    if (typeof showToast === 'function') {
+      if (resources.length) showToast('Some resources remain. Refresh the list before trying again.', 'warning');
+      else if (cleanupFailed) showToast('Resources cleared. Some files could not be removed from storage.', 'warning');
+      else showToast('All resources cleared.', 'info');
+    }
   } catch (err) {
     console.error('clearAllResources error:', err);
     if (typeof showToast === 'function') showToast('Failed to clear resources: ' + (err.message || 'Database error'), 'error');

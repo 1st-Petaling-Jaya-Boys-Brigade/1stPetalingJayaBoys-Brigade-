@@ -532,6 +532,163 @@ async function getJson(url) {
     assert.strictEqual(filterUniform.clearBtnDisplay, 'flex', 'Clear button must be visible');
     console.log('  ✔ Search query filters visible cards and reveals clear button');
 
+
+    const formDraftTest = await sendCmd('Runtime.evaluate', {
+      expression: `(async () => {
+        const originalRpc = supa.rpc;
+        const originalGet = supa.get;
+        const originalSnapshot = supa.getConfigSnapshot;
+        const originalRecord = supa.recordConfigSnapshot;
+        const originalToken = window.getAdminSessionToken;
+        const originalConfirm = window.showConfirmModal;
+        const originalDispatch = window.sendPortalPushNotification;
+        const originalBroadcast = window.PortalRealtime?.broadcast;
+        const before = _customForms.slice();
+        const drafts = new Map();
+        const notifications = [];
+        const broadcasts = [];
+        const published = [];
+        let allow = false;
+        let confirmations = 0;
+        try {
+          _customForms.splice(0);
+          window.getAdminSessionToken = () => 'fixture-admin';
+          window.showConfirmModal = async () => { confirmations++; return allow; };
+          window.sendPortalPushNotification = async data => { notifications.push(data); };
+          if (window.PortalRealtime) window.PortalRealtime.broadcast = (...data) => { if (data[0] === 'forms' && data[1] === 'update') broadcasts.push(data); };
+          supa.get = async endpoint => endpoint.startsWith('bb_config?key=eq.bb_custom_forms') ? [{ value: JSON.stringify(published) }] : [];
+          supa.getConfigSnapshot = key => key === 'bb_custom_forms' ? published : null;
+          supa.recordConfigSnapshot = () => {};
+          supa.rpc = async (name, params) => {
+            if (name !== 'rpc_admin_builtin_form_draft' || params.p_token !== 'fixture-admin') throw new Error('Invalid test RPC');
+            if (params.p_operation === 'list') return Array.from(drafts.values());
+            const previous = drafts.get(params.p_form_id);
+            if (params.p_revision !== (previous?.revision ?? null)) throw new Error('Revision mismatch');
+            if (params.p_operation === 'save') {
+              await new Promise(resolve => setTimeout(resolve, 45));
+              const row = { id: params.p_form_id, definition: structuredClone(params.p_definition), revision: (previous?.revision || 0) + 1 };
+              drafts.set(row.id, row);
+              return row;
+            }
+            if (params.p_operation === 'publish') {
+              const live = { ...previous.definition, published_at: new Date().toISOString() };
+              const pos = published.findIndex(form => form.id === live.id);
+              if (pos < 0) published.push(live);
+              else published[pos] = live;
+              drafts.delete(live.id);
+              return { form: live, first_publication: pos < 0 };
+            }
+            throw new Error('Unexpected draft operation');
+          };
+          const fill = (selector, value) => {
+            const input = document.querySelector(selector);
+            input.value = value;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+          };
+          openCreateFormFlow();
+          document.querySelector('#adm-ftype-modal [data-choice="builtin"]').click();
+          fill('.gf-title-input', 'Member camp signup');
+          fill('.gf-desc-input', 'Private draft description');
+          document.querySelector('[data-tool="add-q"]').click();
+          document.querySelector('[data-bind="title"]').value = 'Meal option';
+          document.querySelector('[data-bind="title"]').dispatchEvent(new Event('input', { bubbles: true }));
+          await closeFormEditor();
+          await new Promise(resolve => setTimeout(resolve, 20));
+          const row = [...drafts.values()][0];
+          const listedDraft = document.querySelector('.gf-draft-badge')?.textContent === 'DRAFT';
+          const savedAll = row?.definition.name === 'Member camp signup' &&
+            row.definition.desc === 'Private draft description' &&
+            row.definition.items.length === 2 && row.definition.items[0].title === 'Meal option';
+          const stayedPrivate = published.length === 0 && !_customForms.some(form => form.id === row?.id) && notifications.length === 0 && broadcasts.length === 0;
+          openFormEditor(row.id);
+          const reopened = document.querySelector('.gf-title-input')?.value === 'Member camp signup' &&
+            document.querySelector('.gf-btn-save')?.textContent === 'Publish Form';
+          await publishGfCurrentForm();
+          const cancelStayedPrivate = confirmations === 1 && drafts.has(row.id) && published.length === 0;
+          allow = true;
+          await publishGfCurrentForm();
+          const publicationConfirmed = confirmations === 2 && published[0]?.id === row.id && !drafts.has(row.id) &&
+            notifications.length === 1 && _customForms[0]?.name === 'Member camp signup';
+          fill('.gf-title-input', 'Updated signup');
+          await saveGfCurrentForm();
+          const updatesStayPrivate = published[0]?.name === 'Member camp signup' && drafts.get(row.id)?.definition.name === 'Updated signup';
+          await publishGfCurrentForm();
+          const updatePublishWorks = published[0]?.name === 'Updated signup' && notifications.length === 1;
+          const originalDelete = supa.deleteFile;
+          const removedImages = [];
+          let scopedImageCleanup;
+          try {
+            const path = 'catalog/forms/' + row.id + '/form_1234567890123_owned.png';
+            const url = new URL('/storage/v1/object/public/gallery/' + path, SUPA_URL).href;
+            published[0] = { ...published[0], items: [...published[0].items, { id: 'managed-image', kind: 'image', url }] };
+            _customForms[0] = published[0];
+            await closeFormEditor();
+            openFormEditor(row.id);
+            supa.deleteFile = async (bucket, name) => { removedImages.push(bucket + ':' + name); return true; };
+            fill('[data-item-id="managed-image"] [data-bind="url"]', '');
+            await saveGfCurrentForm();
+            const retainedWhileLive = removedImages.length === 0;
+            await publishGfCurrentForm();
+            await new Promise(resolve => setTimeout(resolve, 25));
+            scopedImageCleanup = retainedWhileLive && removedImages.join() === 'gallery:' + path;
+          } finally {
+            supa.deleteFile = originalDelete;
+          }
+          const originalReq = supa.req;
+          const originalPush = window.PortalWebPush;
+          const originalTimer = window.setTimeout;
+          const captured = {};
+          const field = document.createElement('input');
+          field.id = 'bff-' + row.id + '-0';
+          field.value = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB';
+          document.body.append(field);
+          let storedSignature;
+          try {
+            published[0] = { ...published[0], items: [{ kind: 'question', title: 'Consent', type: 'signature', required: true }] };
+            _customForms[0] = published[0];
+            window.PortalWebPush = {
+              ...originalPush,
+              uploadFormSignature: async (order, formId, index, png) => {
+                Object.assign(captured, { order, formId, index, png });
+                return 'form-signature:' + order + '/0.png';
+              }
+            };
+            window.setTimeout = (callback, ms, ...args) => ms === 1800 ? 0 : originalTimer(callback, ms, ...args);
+            supa.req = async (method, endpoint, payload) => {
+              if (method === 'POST' && endpoint === 'bb_orders') captured.response = payload;
+              return [];
+            };
+            await submitBuiltinForm(published[0]);
+            const answer = JSON.parse(captured.response?.items || '{}').answers?.Consent;
+            storedSignature = captured.formId === row.id && captured.index === 0 && captured.png === field.value &&
+              answer === 'form-signature:' + captured.order + '/0.png' && !captured.response.items.includes('data:image');
+          } finally {
+            field.remove();
+            window.PortalWebPush = originalPush;
+            window.setTimeout = originalTimer;
+            supa.req = originalReq;
+          }
+          return { listedDraft, savedAll, stayedPrivate, reopened, cancelStayedPrivate, publicationConfirmed, updatesStayPrivate, updatePublishWorks, storedSignature, scopedImageCleanup };
+        } finally {
+          await closeFormEditor();
+          supa.rpc = originalRpc;
+          supa.get = originalGet;
+          supa.getConfigSnapshot = originalSnapshot;
+          supa.recordConfigSnapshot = originalRecord;
+          window.getAdminSessionToken = originalToken;
+          window.showConfirmModal = originalConfirm;
+          window.sendPortalPushNotification = originalDispatch;
+          if (window.PortalRealtime) window.PortalRealtime.broadcast = originalBroadcast;
+          _customForms.splice(0, _customForms.length, ...before);
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    assert.ok(!formDraftTest.exceptionDetails, JSON.stringify(formDraftTest.exceptionDetails));
+    for (const [name, passed] of Object.entries(formDraftTest.result.value)) assert.strictEqual(passed, true, name);
+    console.log('  ✔ Built-in form drafts autosave, stay private, and publish only after confirmation');
+
     // Filter by non-matching query
     const evalFilterNoMatch = await sendCmd('Runtime.evaluate', {
       expression: `(() => {
@@ -792,7 +949,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261201a'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261201b'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -807,7 +964,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261201a'
+          remotePortalVersion: '20261201b'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -838,7 +995,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261201a',
+      portalVersion: '20261201b',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,

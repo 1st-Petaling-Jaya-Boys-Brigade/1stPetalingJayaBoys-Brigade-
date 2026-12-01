@@ -1595,6 +1595,7 @@
 
   function revokeAdminSession(reason) {
     var token = _adminSessionToken;
+    if (typeof window !== 'undefined') window.clearGfPrivateDrafts?.();
     _adminSessionToken = null;
     _adminSessionData = null;
     _adminLifecycle++;
@@ -1969,6 +1970,7 @@
 
   function closeAdmin(skipHistory) {
     if (typeof document === 'undefined') return;
+    if (typeof window !== 'undefined') window.flushGfDraft?.();
     _adminLifecycle++;
     if (typeof resetAdminCalendarDate === 'function') resetAdminCalendarDate();
     closeColumnFilterMenu();
@@ -3421,7 +3423,7 @@
         var saved = await client.rpc('rpc_admin_save_member', {
           p_token: getAdminSessionToken(), p_member_id: memberId, p_create: create, p_updates: updates
         });
-        if (saved === true) return;
+        if (saved === true) return true;
       }
     } catch (_) {}
 
@@ -3434,6 +3436,7 @@
       if (typeof client.patch === 'function') {
         await client.patch('bb_members?ic=eq.' + encodeURIComponent(memberId), updates);
       }
+    return false;
     }
   }
 
@@ -3577,8 +3580,8 @@
         };
 
         if (!hasAdminModuleAccess('members')) return false;
-        await persistAdminMember(client, ic, true, newPayload);
-        if (typeof logAuditEvent === 'function') {
+        var createAudited = await persistAdminMember(client, ic, true, newPayload);
+        if (!createAudited && typeof logAuditEvent === 'function') {
           logAuditEvent({
             action: 'member.create',
             targetType: 'member',
@@ -3604,8 +3607,8 @@
         if (date_of_birth) updates.date_of_birth = date_of_birth;
 
         if (!hasAdminModuleAccess('members')) return false;
-        await persistAdminMember(client, originalIc, false, updates);
-        if (typeof logAuditEvent === 'function') {
+        var updateAudited = await persistAdminMember(client, originalIc, false, updates);
+        if (!updateAudited && typeof logAuditEvent === 'function') {
           logAuditEvent({
             action: 'member.update',
             targetType: 'member',
@@ -4124,7 +4127,8 @@
     if (!client || !client.delete) return;
 
     try {
-      await client.delete('bb_tasks?id=eq.' + encodeURIComponent(id));
+      var rows = await client.delete('bb_tasks?id=eq.' + encodeURIComponent(id), { Prefer: 'return=representation' }, { maxRetries: 0 });
+      if (!Array.isArray(rows) || rows.length !== 1 || String(rows[0].id) !== String(id)) throw new Error('Task deletion was not confirmed');
       renderAdminTasks(_adminTaskFilter);
       if (typeof showToast === 'function') showToast('Task deleted successfully.', 'success');
       if (typeof logAuditEvent === 'function') {
@@ -4509,10 +4513,6 @@
             rolesConfig: updatedRolesCfg
           });
         }
-        if (typeof logAuditEvent === 'function') await logAuditEvent({
-          action: 'admin.role_change', targetType: 'member', targetId: email, actorRole: 'officer_admin',
-          details: { role: newRole, permissions: checkedPerms }
-        });
         row.setAttribute('data-role', newRole);
         if (typeof showToast === 'function') {
           showToast('Updated role to ' + (newRole === 'super_admin' ? 'Super Admin' : (newRole === 'admin' ? 'Admin' : 'Member')) + ' for ' + email, 'success');
