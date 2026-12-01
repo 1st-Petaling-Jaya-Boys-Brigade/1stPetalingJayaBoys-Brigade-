@@ -728,6 +728,17 @@ async function dispatchVerificationEmail(email, name, code) {
   return { hasMailer: hasMailer, code: code };
 }
 
+async function expireLegacyOtp(client, prefix, email, code, expiresAt) {
+  if (!expiresAt || typeof client?.rpc !== 'function') return;
+  try {
+    await client.rpc('rpc_expire_legacy_otp', {
+      p_key: prefix + email.replace(/[^a-zA-Z0-9]/g, '_'),
+      p_code: code,
+      p_expires_at: expiresAt
+    }, { maxRetries: 0 });
+  } catch (_) {}
+}
+
 /**
  * Real-time detection when typing an email into the registration form.
  * Detects if the email is already in use for a family account and adjusts the password field.
@@ -1298,6 +1309,7 @@ async function verifyAndCompleteRegistration() {
   var email = _stagedRegistration.email;
   var valid = false;
   var now = Date.now();
+  var verifiedOtpDeadline;
 
   // 1. Check local session storage
   try {
@@ -1306,6 +1318,7 @@ async function verifyAndCompleteRegistration() {
       var parsed = JSON.parse(rawLocal);
       if (parsed && parsed.code === enteredCode && now <= (parsed.expires_at || 0)) {
         valid = true;
+        verifiedOtpDeadline = parsed.expires_at;
       }
     }
   } catch (e) {}
@@ -1321,6 +1334,7 @@ async function verifyAndCompleteRegistration() {
           var remoteData = typeof rows[0].value === 'string' ? JSON.parse(rows[0].value) : rows[0].value;
           if (remoteData && remoteData.code === enteredCode && now <= (remoteData.expires_at || 0)) {
             valid = true;
+            verifiedOtpDeadline = remoteData.expires_at;
           }
         }
       }
@@ -1342,11 +1356,7 @@ async function verifyAndCompleteRegistration() {
     _stagedRegistration = null;
     // Cleanup OTP only after the member record is saved.
     try { sessionStorage.removeItem('bb_reg_otp_' + email); } catch (e) {}
-    var client = getSupa();
-    if (client && typeof client.delete === 'function') {
-      var cfgKey2 = 'bb_reg_otp_' + email.replace(/[^a-zA-Z0-9]/g, '_');
-      try { await client.delete('bb_config?key=eq.' + encodeURIComponent(cfgKey2)); } catch (e) {}
-    }
+    await expireLegacyOtp(getSupa(), 'bb_reg_otp_', email, enteredCode, verifiedOtpDeadline);
   } catch (finalizeErr) {
     _stagedRegistration = staged;
     if (typeof showToast === 'function') showToast('Registration could not be saved. Please try again.', 'error');
@@ -5960,7 +5970,9 @@ function viewMemberFormResponse(response) {
       var q = entry[0];
       var a = entry[1];
       var valHtml = '';
-      if (typeof a === 'string' && a.startsWith('data:image/')) {
+      if (window.isStoredFormSignature?.(a)) {
+        valHtml = window.renderStoredFormSignature(response.order_number, a, response.member_name, true);
+      } else if (typeof a === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(a)) {
         valHtml = '<div style="background:#ffffff;padding:8px 12px;border-radius:8px;border:1px solid var(--border-card);display:inline-block;margin-top:6px;"><img src="' +
           a + '" style="max-height:120px;max-width:100%;display:block;" alt="Signature"/></div>';
       } else if (typeof a === 'string' && a.startsWith('data:')) {
@@ -6001,6 +6013,7 @@ function viewMemberFormResponse(response) {
     '</div>';
 
   document.body.appendChild(overlay);
+  window.wireResponseSignatures?.(overlay);
 
   overlay.querySelectorAll('.btn-resp-modal-close').forEach(function(b) {
     if (b && typeof b.addEventListener === 'function') {
@@ -6681,6 +6694,7 @@ async function verifyResetCodeAndSetPassword() {
     var valid = false;
     var now = Date.now();
     var rpcResetSuccess = false;
+    var verifiedOtpDeadline;
 
     // 1. Try server-side RPC verification and password update
     if (client && typeof client.rpc === 'function') {
@@ -6712,6 +6726,7 @@ async function verifyResetCodeAndSetPassword() {
           var localData = JSON.parse(localStr);
           if (localData && localData.code === code && now <= (localData.expires_at || 0)) {
             valid = true;
+            verifiedOtpDeadline = localData.expires_at;
           }
         }
       } catch (e) {}
@@ -6725,6 +6740,7 @@ async function verifyResetCodeAndSetPassword() {
             var remoteData = JSON.parse(rows[0].value || '{}');
             if (remoteData && remoteData.code === code && now <= (remoteData.expires_at || 0)) {
               valid = true;
+              verifiedOtpDeadline = remoteData.expires_at;
             }
           }
         } catch (e) {}
@@ -6751,10 +6767,7 @@ async function verifyResetCodeAndSetPassword() {
 
       // Cleanup OTP
       try { sessionStorage.removeItem('bb_reset_otp_' + email); } catch (e) {}
-      try {
-        var configKeyClean = 'bb_reset_otp_' + email.replace(/[^a-zA-Z0-9]/g, '_');
-        await client.delete('bb_config?key=eq.' + configKeyClean);
-      } catch (e) {}
+      await expireLegacyOtp(client, 'bb_reset_otp_', email, code, verifiedOtpDeadline);
     }
 
     if (typeof logAuditEvent === 'function') {

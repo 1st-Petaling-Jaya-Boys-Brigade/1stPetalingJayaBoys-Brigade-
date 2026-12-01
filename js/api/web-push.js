@@ -222,17 +222,40 @@
   }
 
   async function notify(category, topics, target, meta) {
+    const memberId = member();
+    const memberEmail = email();
+    if (!memberId || !memberEmail || (!topics.length && !meta?.recipientKeys?.length)) return false;
     const token = activeToken();
-    if (!token || !member() || !topics.length) return false;
-    const payload = { token, member: member(), category, topics, target };
+    if (!token) {
+      meta?.onSignInRequired?.();
+      return false;
+    }
+    const payload = { token, member: memberId, category, topics, target };
     if (meta && typeof meta === 'object') {
       if (typeof meta.title === 'string' && meta.title) payload.title = meta.title.slice(0, 80);
       if (typeof meta.body === 'string' && meta.body) payload.body = meta.body.slice(0, 160);
       if (typeof meta.tab === 'string' && meta.tab) payload.tab = meta.tab.slice(0, 32);
       if (typeof meta.eventId === 'string') payload.eventId = meta.eventId.slice(0, 100);
+      if (category === 'task_comment' && Array.isArray(meta.recipientKeys)) {
+        payload.recipientKeys = meta.recipientKeys.slice(0, 100).filter(value => typeof value === 'string' && value.length <= 254);
+      }
+      if (category === 'task_comment' && typeof meta.commentVersion === 'string') {
+        payload.commentVersion = meta.commentVersion.slice(0, 30);
+      }
     }
-    return request('notify', payload, 25000)
-      .then(result => Boolean(result && ((result.sent || 0) > 0 || (result.fcmSent || 0) > 0))).catch(() => false);
+    try {
+      const result = await request('notify', payload, 25000);
+      return Boolean(result && ((result.sent || 0) > 0 || (result.fcmSent || 0) > 0));
+    } catch (error) {
+      if (error.status === 401 && memberId === member() && memberEmail === email() &&
+          savedSignIn()?.token === token) {
+        for (const storage of [sessionStorage, localStorage]) {
+          if (read(storage, signInKey)?.token === token) storage.removeItem(signInKey);
+        }
+        meta?.onSignInRequired?.();
+      }
+      return false;
+    }
   }
 
   async function uploadPaymentProof(order, memberId, proof) {
@@ -266,18 +289,71 @@
         sessionStorage.removeItem(signInKey);
         localStorage.removeItem(signInKey);
       }
-      throw new Error('Proof of payment could not be uploaded.');
+      const error = new Error('Proof of payment could not be uploaded.');
+      error.status = response.status;
+      throw error;
     }
+  }
+
+
+  async function formSignatureToken() {
+    const existing = activeToken();
+    if (existing) return existing;
+    const account = email();
+    if (!account || typeof showPromptModal !== 'function') return '';
+    const password = await showPromptModal('Confirm your portal password', 'Password', '', {
+      password: true,
+      subtitle: 'Verify your account to access this form signature.',
+      confirmText: 'Continue'
+    });
+    return password && email() === account ? authorize(account, password, false, 8000) : '';
+  }
+
+  async function uploadFormSignature(order, formId, index, pngDataUrl) {
+    const memberId = member() || email();
+    const token = await formSignatureToken();
+    if (!token || (member() || email()) !== memberId) throw new Error('Portal verification is required.');
+    const png = await (await fetch(pngDataUrl)).blob();
+    const form = new FormData();
+    form.set('action', 'form_signature_upload');
+    form.set('token', token);
+    form.set('member', memberId);
+    form.set('order', order);
+    form.set('formId', formId);
+    form.set('index', String(index));
+    form.set('proof', png, 'signature.png');
+    const result = await fetch(endpoint, {
+      method: 'POST', body: form, credentials: 'omit', signal: AbortSignal.timeout(20000)
+    });
+    if (!result.ok) {
+      if (result.status === 401 && savedSignIn()?.token === token) {
+        for (const storage of [sessionStorage, localStorage]) {
+          if (read(storage, signInKey)?.token === token) storage.removeItem(signInKey);
+        }
+      }
+      throw new Error('The signature could not be stored.');
+    }
+    const data = await result.json();
+    if (data.reference !== 'form-signature:' + order + '/' + index + '.png') throw new Error('Signature upload was not confirmed.');
+    return data.reference;
+  }
+
+  async function viewFormSignature(order, reference, adminToken) {
+    if (adminToken) return request('form_signature_view_admin', { order, reference, token: adminToken });
+    const memberId = member() || email();
+    const token = await formSignatureToken();
+    if (!token || (member() || email()) !== memberId) throw new Error('Portal verification is required.');
+    return request('form_signature_view', { order, reference, member: memberId, token });
   }
 
   function viewPaymentProof(order, adminToken) {
     return request('payment_proof_view', { order, token: adminToken });
   }
 
-  function deletePaymentProof(order, adminToken) {
-    return request('payment_proof_delete', { order, token: adminToken });
+  function deleteUniformOrder(order, memberId, adminToken) {
+    return request('uniform_order_delete', { order, member: memberId, token: adminToken });
   }
 
-  window.PortalWebPush = { isIOS, supportsBackgroundPush, isEnabled, readyForSetup, authorize, saveSession, enable, disable, signOut, test, notify, uploadPaymentProof, viewPaymentProof, deletePaymentProof };
+  window.PortalWebPush = { isIOS, supportsBackgroundPush, isEnabled, readyForSetup, authorize, saveSession, enable, disable, signOut, test, notify, uploadPaymentProof, viewPaymentProof, deleteUniformOrder, uploadFormSignature, viewFormSignature };
   prepare();
 })();

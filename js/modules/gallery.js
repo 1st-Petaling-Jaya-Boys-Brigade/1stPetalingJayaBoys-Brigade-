@@ -1165,18 +1165,31 @@ async function deleteGalleryImage(idx, rowId) {
   // Background deletion from Supabase
   try {
     var client = getSupa();
+    var cleanupFailed = false;
     if (client) {
       if (rowId && client.delete) {
         await client.delete('bb_gallery?id=eq.' + encodeURIComponent(rowId));
       }
-      var parsed = url && parseGalleryUrl(url);
-      var object = parsed && parsed.hostname.endsWith('.supabase.co') && parsed.pathname.match(/^\/storage\/v1\/object\/(?:sign|public|authenticated)\/gallery\/(.+)$/);
-      if (object && client.deleteFile) {
+      var object = galleryStorageObject(url);
+      var isReferenced = object && (
+        galleryImages.some(function(media) {
+          return galleryStorageObject(typeof media === 'string' ? media : media && media.url)?.path === object.path;
+        }) ||
+        (Array.isArray(storyHighlights) && storyHighlights.some(function(story) {
+          return story && (galleryStorageObject(story.cover)?.path === object.path || (Array.isArray(story.items) && story.items.some(function(slide) {
+            return galleryStorageObject(slide && slide.url)?.path === object.path;
+          })));
+        })) ||
+        (typeof window !== 'undefined' && Array.isArray(window.announcements) && window.announcements.some(function(announcement) {
+          return announcement && (galleryStorageObject(announcement.image_url)?.path === object.path ||
+            String(announcement.body || '').includes('/gallery/' + object.path));
+        }))
+      );
+      if (rowId && object && /^(?:photo|video)_\d{13}_[a-z0-9]{1,7}\.[a-z0-9]+$/.test(object.path) && !isReferenced && client.deleteFile) {
         try {
-          await client.deleteFile('gallery', decodeURIComponent(object[1]));
+          cleanupFailed = await client.deleteFile('gallery', object.path) === false;
         } catch (_) {
-          if (typeof showToast === 'function') showToast('Media removed from the gallery. Storage cleanup failed.', 'warning');
-          return;
+          cleanupFailed = true;
         }
       }
     }
@@ -1190,7 +1203,7 @@ async function deleteGalleryImage(idx, rowId) {
       });
     }
     if (typeof showToast === 'function') {
-      showToast('Media deleted successfully.', 'success');
+      showToast(cleanupFailed ? 'Media removed from the gallery. Storage cleanup failed.' : 'Media deleted successfully.', cleanupFailed ? 'warning' : 'success');
     }
     if (typeof window !== 'undefined' && window.PortalRealtime && typeof window.PortalRealtime.broadcast === 'function') {
       window.PortalRealtime.broadcast('gallery', 'delete', { id: rowId });

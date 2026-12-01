@@ -111,7 +111,7 @@
 
   // ── Module State ───────────────────────────────────────────────────────────
   var _calendarEvents   = JSON.parse(JSON.stringify(DEFAULT_2026_CALENDAR));
-  var _memberReminders  = [];
+  var _memberReminderSyncs = new Map();
   var _calendarViewMode = 'upcoming'; // 'upcoming' | 'week' | 'month' | 'year' | 'events'
   var _calendarDate     = new Date();
   var _currentMonth     = _calendarDate.getMonth();
@@ -264,78 +264,113 @@
     return 'bb_member_reminders_' + userKey.replace(/[^a-zA-Z0-9_-]/g, '_');
   }
 
-  function loadMemberEvents() {
+  function readMemberReminderState(key) {
     try {
-      var raw = localStorage.getItem(getMemberStorageKey());
+      var raw = localStorage.getItem(key);
       if (raw) {
         var parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
-          _memberReminders = parsed;
-          return _memberReminders;
+          return { reminders: parsed.filter(function(reminder) { return reminder && !reminder.deleted; }), changes: {}, legacy: parsed };
         }
+        if (Array.isArray(parsed?.reminders) && parsed.changes) return parsed;
       }
     } catch (_) {}
-    _memberReminders = [];
-    return _memberReminders;
+    return { reminders: [], changes: {}, legacy: [] };
+  }
+
+  function writeMemberReminderState(key, state) {
+    try {
+      localStorage.setItem(key, JSON.stringify(state));
+    } catch (_) {}
+  }
+
+  function visibleMemberReminders(state) {
+    var reminders = new Map(state.reminders.map(function(reminder) { return [reminder.id, reminder]; }));
+    Object.entries(Object.assign({}, state.inFlight?.changes, state.changes)).forEach(function(entry) {
+      if (entry[1] === null) reminders.delete(entry[0]);
+      else reminders.set(entry[0], entry[1]);
+    });
+    return Array.from(reminders.values());
+  }
+
+  function loadMemberEvents() {
+    return visibleMemberReminders(readMemberReminderState(getMemberStorageKey()));
   }
 
   function saveMemberEvents(remindersArray) {
-    _memberReminders = remindersArray || [];
-    try {
-      localStorage.setItem(getMemberStorageKey(), JSON.stringify(_memberReminders));
-    } catch (_) {}
-
-    (async function() {
-      try {
-        var userKey = (typeof sessionGet === 'function') ? (sessionGet('email') || sessionGet('ic')) : null;
-        if (!userKey) return;
-        var client = (typeof supa !== 'undefined' ? supa : (typeof getSupa === 'function' ? getSupa() : null));
-        if (client && typeof client.upsert === 'function') {
-          var safeKey = 'bb_member_reminders_' + userKey.replace(/[^a-zA-Z0-9_-]/g, '_');
-          await client.upsert('bb_config', {
-            key: safeKey,
-            value: JSON.stringify(_memberReminders),
-            updated_at: new Date().toISOString()
-          });
-        }
-      } catch (_) {}
-    })();
-
+    var key = getMemberStorageKey();
+    var state = readMemberReminderState(key);
+    var previous = new Map(visibleMemberReminders(state).map(function(reminder) { return [reminder.id, reminder]; }));
+    var desired = new Map((remindersArray || []).filter(function(reminder) { return reminder && reminder.id && !reminder.deleted; })
+      .map(function(reminder) { return [reminder.id, reminder]; }));
+    if (key === 'bb_member_reminders_guest') {
+      writeMemberReminderState(key, { reminders: Array.from(desired.values()), changes: {}, legacy: [] });
+      return true;
+    }
+    previous.forEach(function(_, id) {
+      if (!desired.has(id)) state.changes[id] = null;
+    });
+    desired.forEach(function(reminder, id) {
+      if (JSON.stringify(previous.get(id)) !== JSON.stringify(reminder)) state.changes[id] = reminder;
+    });
+    writeMemberReminderState(key, state);
+    fetchRemoteMemberEvents().catch(function() {});
     return true;
   }
 
   async function fetchRemoteMemberEvents() {
-    var userKey = (typeof sessionGet === 'function') ? (sessionGet('email') || sessionGet('ic')) : null;
-    if (!userKey) return _memberReminders;
+    var key = getMemberStorageKey();
+    var client = (typeof supa !== 'undefined' ? supa : (typeof getSupa === 'function' ? getSupa() : null));
+    if (key === 'bb_member_reminders_guest' || typeof client?.rpc !== 'function') return loadMemberEvents();
 
-    var storageKey = getMemberStorageKey();
-    var configKey  = 'bb_member_reminders_' + userKey.replace(/[^a-zA-Z0-9_-]/g, '_');
-
-    try {
-      var client = (typeof supa !== 'undefined' ? supa : (typeof getSupa === 'function' ? getSupa() : null));
-      if (!client || typeof client.get !== 'function') return _memberReminders;
-
-      var rows = await client.get('bb_config?key=eq.' + encodeURIComponent(configKey) + '&select=value', { cache: false });
-      if (storageKey !== getMemberStorageKey()) return [];
-      if (rows && rows.length && rows[0].value) {
-        var remote = (typeof rows[0].value === 'string') ? JSON.parse(rows[0].value) : rows[0].value;
-        if (Array.isArray(remote)) {
-          var existingMap = new Map();
-          loadMemberEvents();
-          remote.concat(_memberReminders).forEach(function(r) {
-            if (r && r.id && !existingMap.get(r.id)?.deleted) existingMap.set(r.id, r);
-          });
-          _memberReminders = Array.from(existingMap.values());
-          try {
-            localStorage.setItem(storageKey, JSON.stringify(_memberReminders));
-          } catch (_) {}
-          if (typeof renderCalendarWidget === 'function') renderCalendarWidget();
-        }
+    var previousSync = _memberReminderSyncs.get(key) || Promise.resolve();
+    var runSync = async function() {
+      if (key !== getMemberStorageKey()) return [];
+      var sent = readMemberReminderState(key);
+      if (!sent.inFlight && Object.keys(sent.changes).length) {
+        sent.device ||= globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2);
+        sent.sequence = (sent.sequence || 0) + 1;
+        sent.inFlight = { sequence: sent.sequence, changes: sent.changes };
+        sent.changes = {};
+        writeMemberReminderState(key, sent);
       }
+      var result = await client.rpc('rpc_sync_calendar_reminders', {
+        p_key: key,
+        p_changes: sent.inFlight?.changes || {},
+        p_legacy: sent.legacy || [],
+        p_device: sent.device || null,
+        p_sequence: sent.inFlight?.sequence || 0
+      }, { maxRetries: 0 });
+      if (!Array.isArray(result?.reminders) || !Number.isSafeInteger(result.revision)) {
+        throw new Error('Calendar reminder sync was not confirmed');
+      }
+
+      var current = readMemberReminderState(key);
+      if (sent.device === current.device && sent.inFlight?.sequence === current.inFlight?.sequence) delete current.inFlight;
+      if (result.revision >= (current.revision || 0)) {
+        current.reminders = result.reminders;
+        current.revision = result.revision;
+      }
+      current.legacy = [];
+      writeMemberReminderState(key, current);
+      if (key !== getMemberStorageKey()) return [];
+      renderCalendarWidget();
+      if (Object.keys(current.changes).length) fetchRemoteMemberEvents().catch(function() {});
+      return visibleMemberReminders(current);
+    };
+    var sync = previousSync.catch(function() {}).then(function() {
+      var locks = globalThis.navigator?.locks;
+      return locks?.request ? locks.request(key, runSync) : runSync();
+    });
+    _memberReminderSyncs.set(key, sync);
+    try {
+      return await sync;
     } catch (e) {
       console.warn('fetchRemoteMemberEvents error:', e);
+      return key === getMemberStorageKey() ? loadMemberEvents() : [];
+    } finally {
+      if (_memberReminderSyncs.get(key) === sync) _memberReminderSyncs.delete(key);
     }
-    return _memberReminders;
   }
 
   function addPersonalEvent(dateStr, title, time, notes, tag) {
@@ -364,7 +399,7 @@
   function deletePersonalEvent(reminderId) {
     var list = loadMemberEvents();
     if (!list.some(function(r) { return r && r.id === reminderId && !r.deleted; })) return false;
-    var updated = list.map(function(r) { return r && r.id === reminderId ? { id: r.id, deleted: true } : r; });
+    var updated = list.filter(function(r) { return r.id !== reminderId; });
     saveMemberEvents(updated);
     return true;
   }

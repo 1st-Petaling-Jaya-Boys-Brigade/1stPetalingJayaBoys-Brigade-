@@ -2483,32 +2483,31 @@ async function logAuditEvent(params) {
     else if (typeof window !== 'undefined' && window.supabaseClient) client = window.supabaseClient;
 
     if (client && typeof client.rpc === 'function') {
-      var rpcRes = await client.rpc('rpc_log_audit_event', {
-        p_actor_id: actorId,
-        p_actor_role: actorRole,
-        p_action: action,
-        p_target_type: targetType,
-        p_target_id: targetId,
-        p_details: safeDetails
-      });
-      if (rpcRes && rpcRes.success) {
-        durable = true;
-        logId = rpcRes.log_id || entryId;
+      var adminToken = actorRole === 'officer_admin' && typeof window !== 'undefined' && typeof window.getAdminSessionToken === 'function'
+        ? window.getAdminSessionToken() : null;
+      if (adminToken) {
+        durable = await client.rpc('rpc_append_admin_config_audit', { p_token: adminToken, p_entry: entry }) === true;
+      } else {
+        var rpcRes = await client.rpc('rpc_log_audit_event', {
+          p_actor_id: actorId,
+          p_actor_role: actorRole,
+          p_action: action,
+          p_target_type: targetType,
+          p_target_id: targetId,
+          p_details: safeDetails
+        });
+        if (rpcRes && rpcRes.success) {
+          durable = true;
+          logId = rpcRes.log_id || entryId;
+        }
       }
     }
   } catch (_) {}
 
-  // A config copy is useful for operations that use bb_config and for deployments without the ledger RPC.
-  if (actorRole === 'officer_admin' && /^(member\.|order\.status_update$|sheets\.|calendar\.|config\.|admin\.(block|unblock|update_block|role_change))/.test(action)) {
-    try {
-      var adminToken = typeof window !== 'undefined' && typeof window.getAdminSessionToken === 'function' ? window.getAdminSessionToken() : null;
-      if (adminToken && client && typeof client.rpc === 'function' && await client.rpc('rpc_append_admin_config_audit', { p_token: adminToken, p_entry: entry }) === true) {
-        return { success: true, durable: true, configPersisted: true, log_id: logId, entry: entry };
-      }
-    } catch (_) {}
-    if (typeof showToast === 'function') showToast('The audit copy could not be saved to configuration.', 'warning');
+  if (adminToken && !durable && typeof showToast === 'function') {
+    showToast('The audit event could not be confirmed.', 'warning');
   }
-  return { success: true, durable: durable, configPersisted: false, log_id: logId, entry: entry };
+  return { success: true, durable: durable, log_id: logId, entry: entry };
 }
 
 /**
@@ -2533,8 +2532,11 @@ async function getAuditLogs(filter) {
     else if (typeof window !== 'undefined' && typeof window.getSupa === 'function') client = window.getSupa();
     else if (typeof window !== 'undefined' && window.supabaseClient) client = window.supabaseClient;
 
-    if (client && typeof client.rpc === 'function') {
-      var rpcRes = await client.rpc('rpc_get_audit_logs', {
+    var adminToken = typeof window !== 'undefined' && typeof window.getAdminSessionToken === 'function'
+      ? window.getAdminSessionToken() : null;
+    if (adminToken && client && typeof client.rpc === 'function') {
+      var rpcRes = await client.rpc('rpc_get_admin_audit_logs', {
+        p_token: adminToken,
         p_limit: limit,
         p_offset: offset,
         p_action: action,

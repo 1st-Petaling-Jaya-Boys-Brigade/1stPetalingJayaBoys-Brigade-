@@ -505,8 +505,8 @@ const supa = {
     return supa.req('PATCH', path, body, headers, options);
   },
 
-  delete(path) {
-    return supa.req('DELETE', path);
+  delete(path, extraHeaders, options) {
+    return supa.req('DELETE', path, null, extraHeaders, options);
   },
 
   upsert(table, body, onConflict) {

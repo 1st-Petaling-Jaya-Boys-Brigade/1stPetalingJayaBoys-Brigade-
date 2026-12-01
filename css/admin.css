@@ -2503,6 +2503,34 @@
   margin: 0 0 16px 0;
 }
 
+.gf-draft-badge {
+  margin-inline-start: 8px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-card-subtle);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.gf-autosave {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  max-width: 820px;
+  min-height: 1.5em;
+  margin: 0 auto 8px;
+  padding-inline: 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.gf-autosave-retry[hidden] {
+  display: none;
+}
+
 .gf-topbar-left {
   flex: 1;
   display: flex;

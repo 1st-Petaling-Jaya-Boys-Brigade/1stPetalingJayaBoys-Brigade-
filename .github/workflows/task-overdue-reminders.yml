@@ -45,13 +45,35 @@ jobs:
           if (!issued.ok) throw new Error('GitHub job identity unavailable (HTTP ' + issued.status + ').');
           const { value } = await issued.json();
           if (typeof value !== 'string' || !value) throw new Error('GitHub job identity was empty.');
-          const response = await fetch(endpoint, {
+          const call = body => fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Portal-Reminder-Identity': value },
-            body: JSON.stringify({ action: 'scheduled_remind', dryRun: process.env.REMINDER_DRY_RUN === 'true' }),
+            body: JSON.stringify(body),
             redirect: 'error',
             signal: AbortSignal.timeout(120000)
           });
+          const dryRun = process.env.REMINDER_DRY_RUN === 'true';
+          const [reminders, cleanup] = await Promise.allSettled([
+            call({ action: 'scheduled_remind', dryRun }),
+            dryRun ? null : call({ action: 'scheduled_storage_cleanup' }),
+          ]);
+          if (cleanup.status === 'rejected') {
+            console.error('Portal maintenance request failed.');
+            process.exitCode = 1;
+          } else if (cleanup.value) {
+            const cleaned = await cleanup.value.json();
+            if (typeof cleaned.removed === 'number') {
+              console.log('Storage objects reconciled: ' + cleaned.removed + ', queued for retry: ' + cleaned.deferred + '.');
+            }
+            if (!cleanup.value.ok) {
+              console.error('Portal maintenance did not complete (HTTP ' + cleanup.value.status + ').');
+              if (cleaned.storageCleanupComplete === false) console.error('Storage cleanup is incomplete.');
+              if (cleaned.databaseCleanupComplete === false) console.error('Database cleanup is incomplete.');
+              process.exitCode = 1;
+            }
+          }
+          if (reminders.status === 'rejected') throw reminders.reason;
+          const response = reminders.value;
           if (!response.ok) throw new Error('Scheduled reminders failed (HTTP ' + response.status + ').');
           const result = await response.json();
           if (result.dryRun) {

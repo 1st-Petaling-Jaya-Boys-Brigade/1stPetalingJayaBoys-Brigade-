@@ -271,24 +271,26 @@ function extractAnnouncementStoragePaths(annOrStrings) {
   var values = Array.isArray(annOrStrings)
     ? annOrStrings
     : (annOrStrings ? [annOrStrings.image_url, annOrStrings.body] : []);
-  var seen = Object.create(null);
-  var paths = [];
-  var re = /\/storage\/v1\/object\/(?:(?:public|sign|authenticated)\/)?gallery\/([^?#\s"'<>]+)/gi;
+  var origin;
+  try {
+    origin = new URL(typeof SUPA_URL !== 'undefined' ? SUPA_URL : window.SUPA_URL).origin;
+  } catch (_) {
+    return [];
+  }
+  var paths = new Set();
   values.forEach(function(val) {
     if (typeof val !== 'string' || !val || val.startsWith('data:')) return;
-    re.lastIndex = 0;
-    var match;
-    while ((match = re.exec(val)) !== null) {
-      var rel = '';
-      try { rel = decodeURIComponent(match[1]); } catch (_) { rel = match[1]; }
-      rel = rel.replace(/^\/+/, '');
-      if (rel && !seen[rel]) {
-        seen[rel] = true;
-        paths.push(rel);
-      }
-    }
+    var urls = val.match(/https?:\/\/[^\s"'<>]+/gi) || [];
+    urls.forEach(function(address) {
+      try {
+        var url = new URL(address);
+        if (url.origin !== origin || url.username || url.password) return;
+        var match = decodeURIComponent(url.pathname).match(/^\/storage\/v1\/(?:object|render\/image)\/(?:(?:public|sign|authenticated)\/)?gallery\/((?:photo|video)_\d{13}_[a-z0-9]{1,7}\.[a-z0-9]+)$/);
+        if (match) paths.add(match[1]);
+      } catch (_) {}
+    });
   });
-  return paths;
+  return Array.from(paths);
 }
 
 async function syncAnnouncementImageConfig(annId, imgUrl) {
@@ -1450,14 +1452,11 @@ async function addAnnouncement() {
     }
 
     // Embed resilient hidden marker inside body to survive without migration 017
+    sanitizedBody = sanitizedBody.replace(/<img[^>]*class=["'][^"']*ann-embedded-infographic[^"']*["'][^>]*>/gi, '');
     if (infographicUrl) {
       var safeInfographic = escapeHtml(infographicUrl);
       var markerTag = '<img src="' + safeInfographic + '" class="ann-embedded-infographic" style="display:none;" data-infographic-url="' + safeInfographic + '" alt="Announcement Infographic" />';
-      if (!sanitizedBody.includes('ann-embedded-infographic')) {
-        sanitizedBody += markerTag;
-      }
-    } else if (!_stagedAnnouncementImage) {
-      sanitizedBody = sanitizedBody.replace(/<img[^>]*class=["'][^"']*ann-embedded-infographic[^"']*["'][^>]*>/gi, '');
+      sanitizedBody += markerTag;
     }
 
     var pinCheck = (typeof document !== 'undefined') ? document.querySelector('.ann-pinned-check') : null;
@@ -1668,7 +1667,9 @@ async function deleteAnnouncement(idx) {
       syncAnnouncementAllowedReactionsConfig(a.id, null),
       syncAnnouncementImageConfig(a.id, null)
     ]);
-    var candidatePaths = extractAnnouncementStoragePaths([a.image_url, a.body, removedImgUrl]);
+    var embeddedInfographic = (a.body || '').match(/data-infographic-url=["']([^"']+)["']/i);
+    var candidatePaths = extractAnnouncementStoragePaths([a.image_url, embeddedInfographic && embeddedInfographic[1], removedImgUrl]);
+    var cleanupFailed = false;
     if (candidatePaths.length && typeof supa.deleteFile === 'function') {
       var retainedPaths = Object.create(null);
       announcements.forEach(function(other) {
@@ -1676,18 +1677,27 @@ async function deleteAnnouncement(idx) {
       });
       var galList = (typeof window !== 'undefined' && Array.isArray(window.galleryImages)) ? window.galleryImages : [];
       galList.forEach(function(g) {
-        extractAnnouncementStoragePaths([g && g.url]).forEach(function(p) { retainedPaths[p] = true; });
+        extractAnnouncementStoragePaths([typeof g === 'string' ? g : g && g.url]).forEach(function(p) { retainedPaths[p] = true; });
+      });
+      var highlights = (typeof window !== 'undefined' && Array.isArray(window.storyHighlights)) ? window.storyHighlights : [];
+      highlights.forEach(function(story) {
+        if (!story) return;
+        var media = [story.cover].concat(Array.isArray(story.items) ? story.items.map(function(item) { return item && item.url; }) : []);
+        extractAnnouncementStoragePaths(media).forEach(function(p) { retainedPaths[p] = true; });
       });
       var pathsToDelete = candidatePaths.filter(function(p) { return !retainedPaths[p]; });
       if (pathsToDelete.length) {
-        await Promise.allSettled(pathsToDelete.map(function(p) { return supa.deleteFile('gallery', p); }));
+        var cleanupResults = await Promise.allSettled(pathsToDelete.map(function(p) { return supa.deleteFile('gallery', p); }));
+        cleanupFailed = cleanupResults.some(function(result) { return result.status === 'rejected' || result.value === false; });
       }
     }
     await publishAnnouncementChange('delete');
     if (typeof logAuditEvent === 'function') {
       logAuditEvent({ action: 'announcement.delete', targetType: 'announcement', targetId: String(a.id), actorRole: 'officer_admin' });
     }
-    if (typeof showToast === 'function') showToast('Announcement deleted.', 'success');
+    if (typeof showToast === 'function') {
+      showToast(cleanupFailed ? 'Announcement deleted. Its infographic could not be removed from storage.' : 'Announcement deleted.', cleanupFailed ? 'warning' : 'success');
+    }
   } catch (_) {
     if (removed && !announcements.some(function(item) { return item.id === a.id; })) {
       _announcementLoadVersion++;

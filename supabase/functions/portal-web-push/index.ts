@@ -18,6 +18,9 @@ const REMINDER_WORKFLOW = '1st-Petaling-Jaya-Boys-Brigade/1stPetalingJayaBoys-Br
 const PROOF_IMAGE_MAX_BYTES = 256 * 1024;
 const PROOF_PDF_MAX_BYTES = 2 * 1024 * 1024;
 const PROOF_BUCKET = 'uniform-payment-proofs';
+const FORM_SIGNATURE_BUCKET = 'form-signatures';
+const formOrderPattern = /^FORM-[A-F0-9]{8}-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{12}$/;
+const formSignaturePattern = /^form-signature:(FORM-[A-F0-9-]{36}\/[0-9]{1,3}\.png)$/;
 const proofOrderPattern = /^BB-(?:[0-9]{4}(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[A-Z][0-9]{2}|[A-F0-9]{16})$/;
 const MESSAGES: Record<string, [string, string, string]> = {
   announcement: ['Company announcement', 'A new announcement is available in the portal.', 'home'],
@@ -39,6 +42,7 @@ type ReminderAssignment = { assignee_ic?: string; assignee_email?: string; assig
 type SignIn = { email: string; expires_at: string };
 type FcmServiceAccount = { project_id: string; client_email: string; private_key: string };
 type PushMeta = { title?: string; body?: string; tab?: string; eventId?: string };
+type SavedTaskComment = { id?: string; author_email?: string; text?: string; created_at?: string; edited_at?: string };
 
 const ALLOWED_TABS = new Set(['home', 'parade', 'tasks', 'resources', 'member', 'forum', 'orders', 'order', 'calendar', 'gallery', 'attendance', 'badges', 'admin']);
 let fcmAccountCache: FcmServiceAccount | null | undefined;
@@ -102,6 +106,15 @@ function cleanPushText(value: unknown, maxLen: number): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLen);
+}
+
+function taskCommentPreview(value: unknown, maxLen: number): string {
+  if (typeof value !== 'string') return '';
+  return cleanPushText(value
+    .replace(/[\u202A-\u202E\u2066-\u2069]/g, ' ')
+    .replace(/\b(?:https?:\/\/|www\.)\S+/gi, '[link]')
+    .replace(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/gu, '[email]')
+    .replace(/(?<![\p{L}\p{N}])\+?\d(?:[ .()-]*\d){7,}(?![\p{L}\p{N}])/gu, '[number]'), maxLen);
 }
 
 async function getFcmAccessToken(account: FcmServiceAccount): Promise<string> {
@@ -378,12 +391,7 @@ async function scheduledReminderTopics() {
   }
   if (!assignments.length) return { overdueTopics: [] as string[], dueSoonTopics: [] as string[] };
 
-  const members: Member[] = [];
-  for (let offset = 0; ; offset += 200) {
-    const page = await db<Member[]>('bb_members?select=ic,email,name,department&order=ic.asc&limit=200&offset=' + offset);
-    members.push(...page);
-    if (page.length < 200) break;
-  }
+  const members = await listPushMembers();
   const activeMembers = members.filter(active);
   const topicCounts = new Map<string, number>();
   for (const member of activeMembers) {
@@ -428,6 +436,99 @@ function targetTopics(member: Member) {
     ...(officer(member) || normalize(member.rank) === 'staff sergeant' ? ['dept_officers'] : []),
     ...[member.ic, member.email, accountEmail(member), member.name, member.name?.replace(/\s+/g, '')].filter(Boolean).map(id => 'user_' + topicPart(id)),
   ]);
+}
+
+async function listPushMembers() {
+  const members: Member[] = [];
+  for (let offset = 0; ; offset += 200) {
+    const page = await db<Member[]>('bb_members?select=' + MEMBER_FIELDS + '&order=ic.asc&limit=200&offset=' + offset);
+    members.push(...page);
+    if (page.length < 200) return members;
+  }
+}
+
+function taskCommentIdentity(value: unknown) {
+  const key = normalize(value).replace(/\s+/g, ' ');
+  return /^\d[\d -]*\d$/.test(key) ? key.replace(/[ -]/g, '') : key;
+}
+
+function taskCommentDepartmentTopic(member: Member) {
+  const department = normalize(member.department);
+  if (department === 'officer' || department === 'officers') return 'dept_officers';
+  for (const group of ['secretariat', 'logistics', 'media', 'hq']) {
+    if (department.includes(group)) return 'dept_' + group;
+  }
+  return departmentTopic(member);
+}
+
+function taskCommentAudience(members: Member[], actor: Member, blocked: Set<string>, topics: string[], recipientKeys?: unknown[]) {
+  const matched = new Set<string>();
+  const owners = new Map<string, string | null>();
+  const groups = topics.filter(topic => !topic.startsWith('user_'));
+  for (const member of members) {
+    const subscriptions = targetTopics(member);
+    const name = normalize(member.name);
+    const shortName = name.split(/\s+/)[0];
+    const emailPrefix = accountEmail(member).split('@')[0];
+    for (const alias of [shortName, emailPrefix, taskCommentIdentity(member.ic)]) {
+      if (alias) subscriptions.add('user_' + topicPart(alias));
+    }
+    for (const topic of subscriptions) {
+      if (!topic.startsWith('user_')) continue;
+      if (!owners.has(topic)) owners.set(topic, member.ic);
+      else if (owners.get(topic) !== member.ic) owners.set(topic, null);
+    }
+    if (groups.some(group => subscriptions.has(group) || group === taskCommentDepartmentTopic(member))) {
+      matched.add(member.ic);
+    }
+  }
+  if (Array.isArray(recipientKeys)) {
+    const keys = recipientKeys.slice(0, 100).filter(value => typeof value === 'string' && value.length <= 254)
+      .map(taskCommentIdentity).filter(key => key && key !== 'unassigned');
+    for (const key of new Set(keys)) {
+      const icMatches = members.filter(member => taskCommentIdentity(member.ic) === key);
+      const emailMatches = icMatches.length ? icMatches : members.filter(member => accountEmail(member) === key);
+      const matches = emailMatches.length ? emailMatches : members.filter(member => taskCommentIdentity(member.name) === key);
+      if (matches.length === 1) matched.add(matches[0].ic);
+    }
+  } else {
+    for (const topic of topics) {
+      const owner = owners.get(topic);
+      if (owner) matched.add(owner);
+    }
+  }
+  const recipients = members.filter(member => matched.has(member.ic) && member.ic !== actor.ic &&
+    active(member) && !blocked.has(accountEmail(member)));
+  const fcmTopics = recipients.flatMap(member => {
+    const identity = [accountEmail(member), member.ic].find(value => value && owners.get('user_' + topicPart(value)) === member.ic);
+    return identity ? ['user_' + topicPart(identity)] : [];
+  });
+  return { memberIds: recipients.map(member => member.ic), fcmTopics };
+}
+
+async function devicesForMemberIds(ids: string[]) {
+  const devices: Device[] = [];
+  for (let index = 0; index < ids.length; index += 50) {
+    const chunk = ids.slice(index, index + 50).map(id => '"' + id.replace(/["\\]/g, '\\$&') + '"').join(',');
+    for (let offset = 0; ; offset += 200) {
+      const page = await db<Device[]>('bb_portal_push_devices?select=*&member_ic=in.(' + encodeURIComponent(chunk) +
+        ')&order=endpoint.asc&limit=200&offset=' + offset);
+      devices.push(...page);
+      if (page.length < 200) break;
+    }
+  }
+  return devices;
+}
+
+async function savedTaskComment(targetId: string, eventId: string, actor: Member) {
+  if (!targetId || !eventId) return null;
+  const [row] = await db<{ value?: string | SavedTaskComment[] }[]>('bb_config?select=value&' +
+    filter('key', 'bb_task_comments_' + targetId));
+  const comments: unknown = typeof row?.value === 'string' ? JSON.parse(row.value) : row?.value;
+  if (!Array.isArray(comments)) return null;
+  const id = eventId.slice('notif-mention-'.length);
+  return comments.find((comment: SavedTaskComment) => comment?.id === id &&
+    normalize(comment.author_email) === accountEmail(actor) && typeof comment.text === 'string') as SavedTaskComment | undefined;
 }
 
 async function recipients(topics: string[]) {
@@ -562,6 +663,57 @@ function proofStorage(path: string, method: string, body?: BodyInit, headers: Re
   });
 }
 
+type StorageDeletion = { bucket_id: string; object_path: string };
+
+async function retryStorageDeletions() {
+  const pending = await db<StorageDeletion[]>(
+    'bb_portal_storage_deletions?select=bucket_id,object_path&deleted_at=is.null&next_attempt_at=lte.'
+      + encodeURIComponent(new Date().toISOString()) + '&order=next_attempt_at.asc&limit=24',
+  );
+  let removed = 0;
+  let deferred = 0;
+  for (let offset = 0; offset < pending.length; offset += 6) {
+    await Promise.all(pending.slice(offset, offset + 6).map(async item => {
+      const { bucket_id, object_path } = item;
+      const row = 'bb_portal_storage_deletions?' + filter('bucket_id', bucket_id) + '&' + filter('object_path', object_path) + '&deleted_at=is.null';
+      try {
+        const path = [bucket_id, ...object_path.split('/')].map(encodeURIComponent).join('/');
+        const result = await proofStorage(path, 'DELETE');
+        const message = !result.ok && result.status === 400 ? await result.text() : '';
+        if (result.ok || result.status === 404 || /not_found|not found/i.test(message)) {
+          if (!message) await result.body?.cancel();
+          await db(row, 'PATCH', { deleted_at: new Date().toISOString() });
+          removed++;
+          return;
+        }
+        if (!message) await result.body?.cancel();
+      } catch {
+        // Leave the entry in the queue when the Storage request or confirmation fails.
+      }
+      await db(row, 'PATCH', { next_attempt_at: new Date(Date.now() + 3_600_000).toISOString() });
+      deferred++;
+    }));
+  }
+  return { removed, deferred };
+}
+
+async function findFormSignature(orderId: unknown, reference: unknown, memberId?: string) {
+  if (typeof orderId !== 'string' || !formOrderPattern.test(orderId) || typeof reference !== 'string') return null;
+  const path = formSignaturePattern.exec(reference)?.[1];
+  if (!path || !path.startsWith(orderId + '/')) return null;
+  const [order] = await db<{ ic: string; items: unknown }[]>('bb_orders?select=ic,items&' + filter('order_number', orderId) + '&limit=1');
+  if (!order || (memberId !== undefined && order.ic !== memberId)) return null;
+  const items = typeof order.items === 'string' ? JSON.parse(order.items) : order.items;
+  const answers = items?.answers;
+  if (!answers || !Object.values(answers).includes(reference)) return null;
+  const result = await proofStorage('sign/' + FORM_SIGNATURE_BUCKET + '/' + path, 'POST',
+    JSON.stringify({ expiresIn: 120 }), { 'Content-Type': 'application/json' });
+  if (!result.ok) return null;
+  const { signedURL } = await result.json();
+  if (typeof signedURL !== 'string' || !signedURL.startsWith('/object/sign/' + FORM_SIGNATURE_BUCKET + '/')) return null;
+  return { url: PROJECT + '/storage/v1' + signedURL };
+}
+
 Deno.serve(async request => {
   const origin = request.headers.get('origin');
   const trustedOrigin = Boolean(origin && CLIENT_ORIGINS.has(origin));
@@ -580,7 +732,10 @@ Deno.serve(async request => {
       if (!trustedOrigin || !request.body) return json({ error: 'Invalid upload request' }, 403);
       const form = await readPaymentUpload(request);
       if (!form) return json({ error: 'Proof of payment exceeds the upload limit' }, 413);
-      data = { action: 'payment_proof_upload', token: form.get('token'), member: form.get('member'), order: form.get('order') };
+      const signature = form.get('action') === 'form_signature_upload';
+      data = { action: signature ? 'form_signature_upload' : 'payment_proof_upload',
+        token: form.get('token'), member: form.get('member'), order: form.get('order'),
+        formId: form.get('formId'), index: form.get('index') };
       proof = form.get('proof');
     } else {
       const raw = await request.text();
@@ -588,7 +743,23 @@ Deno.serve(async request => {
       data = JSON.parse(raw);
     }
     const action = data?.action;
-    if (!hasWebPush && !hasFcm && !['session', 'signout', 'payment_proof_upload', 'payment_proof_view', 'payment_proof_delete'].includes(action)) {
+    if (action === 'scheduled_storage_cleanup') {
+      if (!await isScheduledReminderJob(request)) return json({ error: 'Unauthorized' }, 401);
+      const [storage, database] = await Promise.allSettled([
+        (async () => {
+          const signatureInventoryComplete = await db('rpc/rpc_queue_abandoned_form_signatures', 'POST', {})
+            .then(() => true, () => false);
+          return { ...await retryStorageDeletions(), signatureInventoryComplete };
+        })(),
+        db('rpc/rpc_cleanup_portal_data', 'POST', {}),
+      ]);
+      const result = storage.status === 'fulfilled' ? storage.value : null;
+      const storageCleanupComplete = result !== null && result.signatureInventoryComplete && result.deferred === 0;
+      const databaseCleanupComplete = database.status === 'fulfilled';
+      return json({ ...result, storageCleanupComplete, databaseCleanupComplete },
+        storageCleanupComplete && databaseCleanupComplete ? 200 : 502);
+    }
+    if (!hasWebPush && !hasFcm && !['session', 'signout', 'payment_proof_upload', 'payment_proof_view', 'payment_proof_delete', 'uniform_order_delete', 'form_signature_upload', 'form_signature_view', 'form_signature_view_admin'].includes(action)) {
       return json({ error: 'Push service is unavailable' }, 503);
     }
     const rawTopics = Array.isArray(data?.topics) ? data.topics : [];
@@ -618,12 +789,6 @@ Deno.serve(async request => {
         });
       }
       const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
-      const expired = encodeURIComponent(new Date().toISOString());
-      await Promise.all([
-        db('bb_portal_push_sessions?expires_at=lt.' + expired, 'DELETE'),
-        db('bb_portal_push_limits?resets_at=lt.' + expired, 'DELETE'),
-        db('bb_task_reminder_deliveries?reminder_day=lt.' + new Date(Date.now() - 7 * dayMs).toISOString().slice(0, 10), 'DELETE'),
-      ]);
       const [webOverdue, fcmOverdue, webDueSoon, fcmDueSoon] = await Promise.all([
         hasWebPush && overdueTopics.length ? fanout(await recipients(overdueTopics), 'task_overdue', day, '', undefined, true) : Promise.resolve({ sent: 0, failed: 0 }),
         hasFcm && overdueTopics.length ? fanoutFcm(overdueTopics, 'task_overdue', day, '', undefined, true) : Promise.resolve({ sent: 0, failed: 0 }),
@@ -650,7 +815,33 @@ Deno.serve(async request => {
       const result = await issueSession(data, request);
       return result ? json(result) : json({ error: 'Portal sign-in could not be verified' }, 401);
     }
-    if (action === 'payment_proof_view' || action === 'payment_proof_delete') {
+    if (action === 'payment_proof_delete') {
+      return json({ error: 'Refresh the portal to delete the order and its receipt together' }, 403);
+    }
+    if (action === 'uniform_order_delete') {
+      if (typeof data.token !== 'string' || !tokenPattern.test(data.token) || typeof data.order !== 'string'
+          || !proofOrderPattern.test(data.order) || typeof data.member !== 'string' || !data.member || data.member.length > 256) {
+        return json({ error: 'Invalid order deletion request' }, 400);
+      }
+      const result = await db<{ authorized: boolean; deleted?: boolean; receiptPending?: boolean }>(
+        'rpc/rpc_delete_uniform_order', 'POST', { p_token: data.token, p_order: data.order, p_member: data.member },
+      );
+      if (!result?.authorized) return json({ error: 'Uniform order access required' }, 403);
+      if (!result.deleted) return json({ error: 'Order could not be found' }, 404);
+      return json({ deleted: true, receiptPending: result.receiptPending === true });
+    }
+    if (action === 'form_signature_view_admin') {
+      if (typeof data.token !== 'string' || !tokenPattern.test(data.token)) return json({ error: 'Forms administration session required' }, 403);
+      const admin = await db<{ valid: boolean; scope: string; permissions?: string[] }>(
+        'rpc/rpc_verify_admin_session', 'POST', { p_token: data.token }
+      );
+      if (!admin?.valid || (admin.scope !== 'super_admin' && !admin.permissions?.includes('orders'))) {
+        return json({ error: 'Forms administration session required' }, 403);
+      }
+      const result = await findFormSignature(data.order, data.reference);
+      return result ? json(result) : json({ error: 'Signature unavailable' }, 404);
+    }
+    if (action === 'payment_proof_view') {
       if (typeof data.token !== 'string' || !tokenPattern.test(data.token) || !proofOrderPattern.test(data.order)) {
         return json({ error: 'Invalid proof request' }, 400);
       }
@@ -659,29 +850,6 @@ Deno.serve(async request => {
       );
       if (!admin?.valid || (admin.scope !== 'super_admin' && !admin.permissions?.includes('uniform'))) {
         return json({ error: 'Uniform order access required' }, 403);
-      }
-      if (action === 'payment_proof_delete') {
-        const [order] = await db<{ ic: string; has_payment_proof?: boolean }[]>(
-          'bb_orders?select=ic,has_payment_proof&' + filter('order_number', data.order) + '&limit=1'
-        );
-        if (!order || !order.ic) return json({ ok: true, deleted: 0 });
-        const basePath = PROOF_BUCKET + '/' + await hash(order.ic) + '/' + data.order;
-        let deleted = 0;
-        let deleteFailed = false;
-        for (const ext of ['.jpg', '.pdf']) {
-          const res = await proofStorage(basePath + ext, 'DELETE');
-          if (res.ok) {
-            deleted++;
-            await res.body?.cancel();
-          } else {
-            const errText = await res.text().catch(() => '');
-            if (res.status !== 404 && !(res.status === 400 && /not_found|not found/i.test(errText))) {
-              deleteFailed = true;
-            }
-          }
-        }
-        if (deleteFailed) return json({ error: 'Payment proof could not be deleted' }, 502);
-        return json({ ok: true, deleted });
       }
       const [order] = await db<{ ic: string }[]>('bb_orders?select=ic&has_payment_proof=eq.true&' + filter('order_number', data.order) + '&limit=1');
       if (!order) return json({ error: 'Payment proof is unavailable' }, 404);
@@ -717,10 +885,42 @@ Deno.serve(async request => {
       return json({ ok: true });
     }
     const [session] = await db<SignIn[]>('bb_portal_push_sessions?select=email,expires_at&' + filter('token_hash', tokenHash));
-    if (!session || Date.parse(session.expires_at) <= Date.now() || (await blockedEmails()).has(session.email)) return json({ error: 'Sign in to use notifications' }, 401);
+    if (!session || Date.parse(session.expires_at) <= Date.now()) return json({ error: 'Sign in to use notifications' }, 401);
+    const blocked = await blockedEmails();
+    if (blocked.has(session.email)) return json({ error: 'Sign in to use notifications' }, 401);
     const [actor] = await db<Member[]>('bb_members?select=' + MEMBER_FIELDS + '&' + filter('ic', String(data.member || '').slice(0, 254)));
     if (!actor || !active(actor) || accountEmail(actor) !== session.email) return json({ error: 'Member could not be verified' }, 403);
 
+    if (action === 'form_signature_view') {
+      const result = await findFormSignature(data.order, data.reference, actor.ic);
+      return result ? json(result) : json({ error: 'Signature unavailable' }, 404);
+    }
+    if (action === 'form_signature_upload') {
+      if (!(proof instanceof File) || proof.type !== 'image/png' || proof.size < 24 || proof.size > 375_000 ||
+          !formOrderPattern.test(data.order) || typeof data.formId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(data.formId) ||
+          typeof data.index !== 'string' || !/^(0|[1-9][0-9]{0,2})$/.test(data.index)) {
+        return json({ error: 'Invalid form signature' }, 400);
+      }
+      const pngHeader = [137, 80, 78, 71, 13, 10, 26, 10];
+      const fileHeader = new Uint8Array(await proof.slice(0, pngHeader.length).arrayBuffer());
+      if (!pngHeader.every((byte, i) => fileHeader[i] === byte)) return json({ error: 'Invalid PNG signature' }, 400);
+      const [row] = await db<{ value: unknown }[]>('bb_config?select=value&key=eq.bb_custom_forms&limit=1');
+      const catalog = typeof row?.value === 'string' ? JSON.parse(row.value) : row?.value;
+      const form = Array.isArray(catalog) ? catalog.find(item => item?.id === data.formId && item?.type === 'builtin') : null;
+      const fields = form?.items?.length ? form.items : form?.fields;
+      if (!form || form.status === 'paused' || form.active === false || fields?.[Number(data.index)]?.type !== 'signature') {
+        return json({ error: 'This form signature field is unavailable' }, 409);
+      }
+      if (!await budget('form-signature:' + await hash(session.email), 60, 86400)) {
+        return json({ error: 'Signature upload limit reached' }, 429);
+      }
+      const [existing] = await db<unknown[]>('bb_orders?select=order_number&' + filter('order_number', data.order) + '&limit=1');
+      if (existing) return json({ error: 'Form response already submitted' }, 409);
+      const path = data.order + '/' + data.index + '.png';
+      const result = await proofStorage(FORM_SIGNATURE_BUCKET + '/' + path, 'POST', proof, { 'Content-Type': 'image/png' });
+      if (!result.ok) return json({ error: 'Signature could not be stored' }, 502);
+      return json({ reference: 'form-signature:' + path });
+    }
     if (action === 'payment_proof_upload') {
       const extension = await paymentProofExtension(proof);
       if (!proofOrderPattern.test(data.order) || !(proof instanceof File) || !extension) {
@@ -729,7 +929,12 @@ Deno.serve(async request => {
       if (!await budget('payment-proof:' + await hash(session.email), 16, 86400)) {
         return json({ error: 'Too many payment proof uploads' }, 429);
       }
-      const path = PROOF_BUCKET + '/' + await hash(actor.ic) + '/' + data.order + extension;
+      const proofPath = await hash(actor.ic) + '/' + data.order + extension;
+      const retired = await db<StorageDeletion[]>(
+        'bb_portal_storage_deletions?select=object_path&' + filter('bucket_id', PROOF_BUCKET) + '&' + filter('object_path', proofPath) + '&limit=1',
+      );
+      if (retired.length) return json({ error: 'This order number is closed' }, 410);
+      const path = PROOF_BUCKET + '/' + proofPath;
       const result = await proofStorage(path, 'POST', proof, {
         'Content-Type': proof.type,
         'Cache-Control': 'private, no-store',
@@ -781,18 +986,39 @@ Deno.serve(async request => {
       return json({ error: 'Task access required' }, 403);
     }
     const isTaskReminderCategory = category === 'task_due_soon' || category === 'task_overdue';
-    const permitted = topics.filter(topic => topic.startsWith('user_') || (!isTaskReminderCategory && (staff || (category !== 'forum_reply' && topic === departmentTopic(actor)))));
+    const actorDepartment = category === 'task_comment' ? taskCommentDepartmentTopic(actor) : departmentTopic(actor);
+    let permitted = topics.filter(topic => topic.startsWith('user_') ||
+      (!isTaskReminderCategory && (staff || (category !== 'forum_reply' && topic === actorDepartment))));
     const targetId = String(data.target || '').replace(/[^\w-]/g, '').slice(0, 80);
     const target = targetId || String(Date.now());
-    const meta: PushMeta = {
+    let meta: PushMeta = {
       title: typeof data.title === 'string' ? data.title : undefined,
       body: typeof data.body === 'string' ? data.body : undefined,
       tab: typeof data.tab === 'string' ? data.tab : undefined,
       eventId: category === 'task_comment' && typeof data.eventId === 'string' && /^notif-mention-[\w-]{1,80}$/.test(data.eventId)
         ? data.eventId : undefined,
     };
+    let commentMemberIds: string[] | undefined;
+    if (category === 'task_comment') {
+      const comment = await savedTaskComment(targetId, meta.eventId || '', actor);
+      if (!comment) return json({ error: 'Task comment could not be verified' }, 404);
+      const version = comment.edited_at || comment.created_at;
+      const hasVersion = typeof data.commentVersion === 'string' && data.commentVersion.length > 0;
+      if (hasVersion && data.commentVersion !== version) return json({ sent: 0, fcmSent: 0 });
+      const commenter = taskCommentPreview(actor.name, 42) || 'A member';
+      meta = {
+        ...meta,
+        title: commenter + (comment.edited_at ? ' mentioned you in a task comment' : ' commented on a task'),
+        body: hasVersion ? taskCommentPreview(comment.text, 140) : undefined,
+        tab: 'tasks',
+      };
+      const audience = taskCommentAudience(await listPushMembers(), actor, blocked, permitted, data.recipientKeys);
+      permitted = audience.fcmTopics;
+      commentMemberIds = audience.memberIds;
+    }
     const [webResult, fcmResult] = await Promise.all([
-      hasWebPush ? recipients(permitted).then(devices => fanout(devices, category, target, targetId, meta, false))
+      hasWebPush ? (commentMemberIds ? devicesForMemberIds(commentMemberIds) : recipients(permitted))
+        .then(devices => fanout(devices, category, target, targetId, meta, false))
         .catch(() => ({ sent: 0, failed: 1 })) : Promise.resolve({ sent: 0, failed: 0 }),
       hasFcm ? fanoutFcm(permitted, category, target, targetId, meta, false) : Promise.resolve({ sent: 0, failed: 0 }),
     ]);

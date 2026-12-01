@@ -65,6 +65,7 @@ async function browser(options = {}) {
       requests.push(body);
       sequence.push(body.action);
       if (body.action === 'session') return Response.json({ token, expiresAt: new Date(Date.now() + 10000).toISOString() });
+      if (body.action === 'notify' && options.expireOnNotify) return Response.json({}, { status: 401 });
       return Response.json({ sent: 1 });
     }
   });
@@ -120,13 +121,103 @@ test('an account change cannot send alerts with the previous account token', asy
   assert.equal(requests.length, 2);
 });
 
-test('deletePaymentProof dispatches payment_proof_delete action with order and admin token', async () => {
+test('a saved comment can report missing or expired push sign-in without sending an unauthenticated request', async () => {
+  const { push, requests, localStorage } = await browser({ expireOnNotify: true });
+  let signInRequired = 0;
+  const meta = { onSignInRequired: () => { signInRequired++; } };
+  assert.equal(await push.notify('task_comment', ['user_recipient'], '1', meta), false);
+  assert.equal(signInRequired, 1);
+  assert.equal(requests.length, 0);
+  await push.authorize('member@example.org', 'example-password', true);
+  assert.equal(await push.notify('task_comment', ['user_recipient'], '1', meta), false);
+  assert.equal(signInRequired, 2);
+  assert.equal(requests.length, 2);
+  assert.equal(localStorage.getItem('bb_web_push_signin'), null);
+});
+
+test('legacy task assignee names do not need to produce an ASCII push topic', async () => {
   const { push, requests } = await browser();
-  await push.deletePaymentProof('BB-2026JanA01', 'a'.repeat(64));
-  const deleteReq = requests.find(r => r.action === 'payment_proof_delete');
-  assert.ok(deleteReq, 'Must send payment_proof_delete request');
+  await push.authorize('member@example.org', 'example-password', true);
+  const module = { exports: {} };
+  const fcmSource = readFileSync(join(__dirname, '../js/api/fcm.js'), 'utf8');
+  runInNewContext(fcmSource, { module, PortalWebPush: push });
+  assert.equal(await module.exports.sendPortalPushNotification({
+    type: 'task_comment', title: 'New task comment', targetUsers: ['王小明'], targetId: 'task-fixture'
+  }), true);
+  assert.deepEqual(requests.at(-1).topics, []);
+  assert.deepEqual(requests.at(-1).recipientKeys, ['王小明']);
+});
+
+test('deleteUniformOrder asks the server to retire one order and its receipt', async () => {
+  const { push, requests } = await browser();
+  await push.deleteUniformOrder('BB-2026JanA01', 'fixture-member', 'a'.repeat(64));
+  const deleteReq = requests.find(r => r.action === 'uniform_order_delete');
+  assert.ok(deleteReq, 'Must send uniform_order_delete request');
   assert.equal(deleteReq.order, 'BB-2026JanA01');
+  assert.equal(deleteReq.member, 'fixture-member');
   assert.equal(deleteReq.token, 'a'.repeat(64));
+});
+
+test('edge receipt cleanup requires verified authority and retains transient failures for retry', async () => {
+  const edge = readFileSync(join(__dirname, '../supabase/functions/portal-web-push/index.ts'), 'utf8')
+    .replace(/^import .*;\r?\n/gm, '');
+  const project = 'https://example.supabase.co';
+  const jpeg = 'a'.repeat(64) + '/BB-2026JanA01.jpg';
+  const pdf = 'a'.repeat(64) + '/BB-2026JanA01.pdf';
+  const requests = [];
+  let serve;
+  let authorized = false;
+  const context = {
+    URL, Request, Response, TextEncoder, AbortSignal,
+    createRemoteJWKSet() {},
+    jwtVerify: async () => ({ payload: {
+      repository_id: '1188705089', ref: 'refs/heads/main',
+      workflow_ref: '1st-Petaling-Jaya-Boys-Brigade/1stPetalingJayaBoys-Brigade-/.github/workflows/task-overdue-reminders.yml@refs/heads/main',
+      event_name: 'schedule'
+    } }),
+    Deno: {
+      env: { get: key => ({ SUPABASE_URL: project, SUPABASE_SERVICE_ROLE_KEY: 'fixture', PORTAL_PUSH_ORIGIN: 'https://localhost' }[key] || '') },
+      serve: handler => { serve = handler; }
+    },
+    fetch: async (endpoint, options) => {
+      const target = new URL(endpoint);
+      const body = options.body && JSON.parse(options.body);
+      requests.push({ target, method: options.method, body });
+      if (target.pathname.endsWith('/rpc_delete_uniform_order')) {
+        return Response.json(authorized ? { authorized: true, deleted: true, receiptPending: true } : { authorized: false });
+      }
+      if (target.pathname.endsWith('/bb_portal_storage_deletions') && options.method === 'GET') {
+        return Response.json([jpeg, pdf].map(object_path => ({ bucket_id: 'uniform-payment-proofs', object_path })));
+      }
+      if (target.pathname.endsWith(jpeg)) return new Response(null, { status: 404 });
+      if (target.pathname.endsWith(pdf)) return new Response(null, { status: 503 });
+      return new Response(null, { status: 204 });
+    }
+  };
+  runInNewContext(stripTypeScriptTypes(edge), context);
+  const call = (body, headers) => serve(new Request(url, {
+    method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...headers }
+  }));
+  const order = { order: 'BB-2026JanA01', member: 'fixture-member', token };
+  assert.equal((await call({ action: 'payment_proof_delete', ...order }, { Origin: 'https://localhost' })).status, 403);
+  assert.equal((await call({ action: 'scheduled_storage_cleanup' })).status, 401);
+  assert.equal(requests.length, 0);
+  assert.equal((await call({ action: 'uniform_order_delete', ...order }, { Origin: 'https://localhost' })).status, 403);
+  authorized = true;
+  const deleted = await call({ action: 'uniform_order_delete', ...order }, { Origin: 'https://localhost' });
+  assert.deepEqual(await deleted.json(), { deleted: true, receiptPending: true });
+  assert.ok(requests.every(({ target, method, body }) =>
+    target.pathname.endsWith('/rpc_delete_uniform_order') && method === 'POST' && body.p_member === order.member));
+
+  const cleaned = await call({ action: 'scheduled_storage_cleanup' }, { 'X-Portal-Reminder-Identity': 'scheduler-fixture' });
+  assert.equal(cleaned.status, 502);
+  const cleanupStatus = await cleaned.json();
+  assert.equal(cleanupStatus.removed, 1);
+  assert.equal(cleanupStatus.deferred, 1);
+  assert.equal(cleanupStatus.storageCleanupComplete, false);
+  const attempts = requests.filter(request => request.method === 'PATCH');
+  assert.ok(attempts.find(({ target, body }) => target.searchParams.get('object_path') === 'eq.' + jpeg && body.deleted_at));
+  assert.ok(attempts.find(({ target, body }) => target.searchParams.get('object_path') === 'eq.' + pdf && body.next_attempt_at && !body.deleted_at));
 });
 
 
@@ -214,6 +305,152 @@ test('edge delivers supported notification categories and rejects non-provider e
     'https://user@web.push.apple.com/path', 'https://example.notify.windows.com:8443/path']) {
     assert.equal(api.webPushEndpoint(endpoint), '');
   }
+});
+
+test('a task comment edit compares against saved mentions and includes a newly mentioned assignee', async () => {
+  const taskSource = readFileSync(join(__dirname, '../js/modules/tasks.js'), 'utf8');
+  const fcmSource = readFileSync(join(__dirname, '../js/api/fcm.js'), 'utf8');
+  const { getMentionDirectoryMembers, normalizeMentionName, createMentionMatcher } = require('../js/core/utils.js');
+  const module = { exports: {} };
+  runInNewContext(fcmSource, { module, getMentionDirectoryMembers, normalizeMentionName, createMentionMatcher });
+  const author = { ic: 'author-id', email: 'author@example.test', name: 'Comment Author', department: 'HQ' };
+  const directory = [
+    author,
+    { name: 'Existing Member', email: 'existing@example.test' },
+    { name: 'Assignee Name', email: 'assignee@example.test' }
+  ];
+  const task = { id: 'task-comment-edit', department: 'HQ', assignee_email: 'assignee@example.test' };
+  const comment = { id: 'cmt_fixture', text: 'Original prose', author_email: author.email, assignee_notification: [task.assignee_email] };
+  let remote = [{ ...comment, text: 'Original @everyone and @Existing Member' }];
+  const pushed = [];
+  const editor = {
+    dataset: { taskId: task.id, editCid: comment.id },
+    isContentEditable: true,
+    isConnected: true,
+    closest: () => ({ querySelector: () => ({}), remove: () => { editor.isConnected = false; } }),
+    focus() {}
+  };
+  const tasks = runInNewContext(taskSource + '\n;getSupaClient = commentClient; ({ saveEditTaskComment, _taskMap, _taskCommentsMap });', {
+    window: {},
+    document: {
+      querySelector: selector => selector === '.tb-comment-edit-input' && editor.isConnected ? editor : null,
+      querySelectorAll: () => [],
+      addEventListener() {}
+    },
+    sessionGet: key => author[key],
+    localStorage: storage(),
+    commentClient: () => ({
+      get: async () => [{ value: JSON.stringify(remote) }],
+      upsert: async (_table, row) => { remote = JSON.parse(row.value); }
+    }),
+    showToast() {},
+    withSmartButtonLock: (_button, save) => save(),
+    resolveMentionTargets: (text, _, keys) => module.exports.resolveMentionTargets(text, directory, keys),
+    sendPortalPushNotification: async data => { pushed.push(data); return true; }
+  });
+  tasks._taskMap[task.id] = task;
+  tasks._taskCommentsMap[task.id] = [comment];
+  const mentions = '@all and @Existing Member and @Assignee Name and @Media and @Comment Author';
+  editor.innerText = 'Edited ' + mentions;
+  await tasks.saveEditTaskComment(task.id, comment.id);
+  assert.equal(remote[0].text, editor.innerText);
+  assert.equal(pushed.length, 1);
+  assert.equal(pushed[0].targetUsers.join(','), 'assignee@example.test');
+  assert.equal(pushed[0].targetTopics.join(','), 'dept_media');
+  assert.equal(pushed[0].eventId, 'notif-mention-cmt_fixture');
+  assert.equal(pushed[0].commentVersion, remote[0].edited_at);
+
+  editor.isConnected = true;
+  editor.innerText = 'Updated prose ' + mentions;
+  await tasks.saveEditTaskComment(task.id, comment.id);
+  assert.equal(remote[0].text, editor.innerText);
+  assert.equal(pushed.length, 1);
+});
+
+test('task comment Web Push uses saved, redacted previews and excludes the author from group delivery', async () => {
+  const edge = readFileSync(join(__dirname, '../supabase/functions/portal-web-push/index.ts'), 'utf8')
+    .replace(/^import .*;\r?\n/gm, '');
+  const actor = { ic: 'author-id', name: 'Comment Author', email: 'actor@example.test', department: 'HQ', rank: 'Captain' };
+  const members = [
+    actor,
+    { ic: '100-222-3333', name: 'IC Assignee', email: 'ic@example.test', department: 'Media', rank: 'Corporal' },
+    { ic: 'email-id', name: 'Email Assignee', email: 'email@example.test', department: 'HQ', rank: 'Sergeant' },
+    { ic: 'name-id', name: 'Name Assignee', email: 'name@example.test', department: 'Media team', rank: 'Corporal' },
+    { ic: 'blocked-id', name: 'Blocked Account', email: 'blocked@example.test', department: 'HQ', rank: 'Member' },
+    { ic: 'unrelated-id', name: 'Unrelated Account', email: 'other@example.test', department: 'Logistics', rank: 'Member' }
+  ];
+  const store = {
+    id: 'cmt_fixture',
+    author_email: actor.email,
+    created_at: '2026-12-01T01:00:00.000Z',
+    text: '<b>Delivery update</b> alice@example.test 010-555-0123 https://example.test/private\u202e'
+  };
+  const sent = [];
+  let handle;
+  runInNewContext(stripTypeScriptTypes(edge), {
+    URL, URLSearchParams, Request, Response, TextEncoder, Uint8Array, AbortSignal, crypto, atob, btoa,
+    createRemoteJWKSet: () => {},
+    Deno: {
+      env: { get: key => ({ SUPABASE_URL: 'https://example.supabase.co', PORTAL_VAPID_PUBLIC_KEY: 'public',
+        PORTAL_VAPID_PRIVATE_KEY: 'private' })[key] || '' },
+      serve: handler => { handle = handler; }
+    },
+    webPush: {
+      generateRequestDetails(subscription, payload) {
+        sent.push({ endpoint: subscription.endpoint, ...JSON.parse(payload) });
+        return { headers: {}, body: Buffer.from(subscription.endpoint) };
+      }
+    },
+    fetch: async rawUrl => {
+      const target = new URL(rawUrl);
+      const table = target.pathname.split('/').at(-1);
+      if (target.hostname === 'web.push.apple.com') return new Response(null, { status: 201 });
+      if (table === 'bb_portal_push_sessions') {
+        return Response.json([{ email: actor.email, expires_at: new Date(Date.now() + 60000).toISOString() }]);
+      }
+      if (table === 'rpc_claim_portal_push_limit') return Response.json(true);
+      if (table === 'bb_members') return Response.json(target.searchParams.has('ic') ? [actor] : members);
+      if (table === 'bb_config') {
+        const key = target.searchParams.get('key');
+        return Response.json(key === 'eq.bb_blocked_emails'
+          ? [{ value: ['blocked@example.test'] }]
+          : key === 'eq.bb_task_comments_task-fixture' ? [{ value: JSON.stringify([store]) }] : []);
+      }
+      if (table === 'bb_portal_push_devices') {
+        const filter = target.searchParams.get('member_ic');
+        return Response.json(members.filter(member => filter.includes('"' + member.ic + '"')).map(member => ({
+          member_ic: member.ic, endpoint: 'https://web.push.apple.com/' + member.ic
+        })));
+      }
+      throw new Error('Unexpected mock request for ' + table);
+    }
+  });
+  const request = body => new Request(url, {
+    method: 'POST',
+    headers: { Origin: 'https://localhost' },
+    body: JSON.stringify({ token, member: actor.ic, action: 'notify', category: 'task_comment',
+      target: 'task-fixture', eventId: 'notif-mention-cmt_fixture', commentVersion: store.created_at,
+      title: 'Untrusted title', body: 'Untrusted body', ...body })
+  });
+
+  const response = await handle(request({
+    topics: ['dept_hq'],
+    recipientKeys: ['1002223333', 'EMAIL@example.test', 'name  assignee', actor.email]
+  }));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).sent, 3);
+  assert.deepEqual(sent.map(push => push.endpoint.split('/').at(-1)).sort(), ['100-222-3333', 'email-id', 'name-id']);
+  for (const push of sent) {
+    assert.equal(push.title, 'Comment Author commented on a task');
+    assert.equal(push.body, 'Delivery update [email] [number] [link]');
+    assert.equal(push.notifId, 'notif-mention-cmt_fixture');
+    assert.match(push.url, /notif_target=task-fixture/);
+  }
+  assert.equal((await handle(request({ eventId: 'notif-mention-cmt_other', topics: ['announcements'] }))).status, 404);
+  const stale = await handle(request({ commentVersion: '2026-11-30T01:00:00.000Z', topics: ['announcements'] }));
+  assert.equal(stale.status, 200);
+  assert.equal((await stale.json()).sent, 0);
+  assert.equal(sent.length, 3);
 });
 
 
