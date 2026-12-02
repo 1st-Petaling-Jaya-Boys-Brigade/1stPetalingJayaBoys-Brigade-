@@ -1043,7 +1043,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261202d'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261202e'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1058,7 +1058,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261202d'
+          remotePortalVersion: '20261202e'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1089,7 +1089,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261202d',
+      portalVersion: '20261202e',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -5388,6 +5388,8 @@ async function getJson(url) {
           department: 'hq', status: 'todo', priority: 'medium', parent_task_id: null };
         const child = { ...parent, id: childId, parent_task_id: parent.id, title: 'Clickable subtask', due_date: '2026-12-15', attachments: [], links: [] };
         let checklist = [{ id: 'sub_test', text: 'Existing checklist item', completed: false }];
+        let statusWrites = 0;
+        let checklistSavedBeforeStatus = false;
         const title = () => document.getElementById('tdm-title').textContent;
         const modal = document.getElementById('task-detail-modal');
         const waitFor = async (condition) => {
@@ -5412,7 +5414,15 @@ async function getJson(url) {
               checklist = update(checklist);
               return checklist;
             },
-            patch: async () => [],
+            patch: async (path, patch) => {
+              if (String(path).startsWith('bb_tasks?id=eq.' + parent.id) && Object.hasOwn(patch, 'status')) {
+                statusWrites++;
+                if (patch.status === 'completed') checklistSavedBeforeStatus = checklist.every(item => item.completed);
+                Object.assign(parent, patch);
+                return [{ ...parent }];
+              }
+              return [];
+            },
             post: async () => [],
             uploadFile: async () => ({})
           });
@@ -5464,7 +5474,7 @@ async function getJson(url) {
           const unassignedOutlineVisible = getComputedStyle(row.querySelector('.task-avatar-unassigned svg')).stroke ===
             getComputedStyle(row.querySelector('.tb-subtask-date')).color;
           const mobileRowFits = window.innerWidth === 360 && row.clientWidth > 0 && row.scrollWidth <= row.clientWidth;
-          const canCopy = !document.querySelector('.task-brief-copy-btn').hidden;
+          const copyRemoved = !document.querySelector('.task-brief-copy-btn');
           document.querySelector('.tb-subtask-title')?.click();
           const opensChild = await waitFor(() => title() === child.title);
           await fetchAllRemoteTasks(true, { cache: false });
@@ -5520,7 +5530,18 @@ async function getJson(url) {
           const projectUrl = location.hash === '#tasks/Portal%20Development';
           openTaskDetail(parent.id);
           const taskUrl = location.hash.endsWith('?task=' + parent.id);
-          const legacyCopyAvailable = !document.querySelector('.task-brief-copy-btn').hidden;
+          const codeColor = getComputedStyle(document.querySelector('.task-brief-id-label')).color;
+          const breadcrumbStyle = Array.from(document.querySelectorAll('.task-brief-bc-root,.task-brief-dept-name')).every(crumb => {
+            const style = getComputedStyle(crumb);
+            return style.color === codeColor && style.textDecorationLine === 'none';
+          });
+          document.querySelector('.task-brief-dept-name').click();
+          const projectCrumbWorks = await waitFor(() => location.hash === '#tasks/Portal%20Development' && modal.style.display === 'none');
+          openTaskDetail(parent.id);
+          document.querySelector('.task-brief-bc-root').click();
+          const projectsCrumbWorks = await waitFor(() => location.hash === '#tasks' && _tasksViewMode === 'projects' && modal.style.display === 'none');
+          openProjectBoard(parent.project_name);
+          openTaskDetail(parent.id);
           history.back();
           const browserBackReturnsToProject = await waitFor(() => location.hash === '#tasks/Portal%20Development' && modal.style.display === 'none');
           openTaskDetail(parent.id);
@@ -5534,6 +5555,13 @@ async function getJson(url) {
           const legacyLinkOpensParent = await waitFor(() => modal.style.display !== 'none' && title() === parent.title);
           const legacyRow = await waitFor(() => document.querySelector('button.tb-legacy-subtask'));
           const checklistButton = document.querySelector('button.tb-legacy-subtask');
+          const legacyRowHasMetadata = checklistButton.querySelector('.tb-subtask-code')?.textContent ===
+            document.querySelector('.task-brief-id-label').textContent + '-1' &&
+            checklistButton.querySelector('.task-avatar-unassigned')?.getAttribute('aria-label') === 'Unassigned' &&
+            checklistButton.querySelector('.tb-subtask-date')?.textContent === 'No due date' &&
+            checklistButton.querySelector('.tb-subtask-estimate')?.textContent === '—' &&
+            Boolean(checklistButton.querySelector('.tb-subtask-status > span')) &&
+            checklistButton.clientWidth > 0 && checklistButton.scrollWidth <= checklistButton.clientWidth;
           const opensChildWithoutInlineEditing = legacyRow && !checklistButton.querySelector('input,[contenteditable]');
           checklistButton?.click();
           const legacyForm = document.querySelector('.task-checklist-fields');
@@ -5548,11 +5576,33 @@ async function getJson(url) {
           await waitFor(() => document.querySelector('#portal-modal-ok')?.textContent === 'Delete subtask');
           document.querySelector('#portal-modal-ok')?.click();
           const legacyDeleteSaved = await waitFor(() => checklist.length === 1 && checklist[0]?.text === 'Second checklist item');
-          return { opensParent, childLink, canCopy, opensChild, hasParent, subtaskTrail, fullContent, savesChildLink, savesChildFile, savesChildEstimate, returnsToParent,
+          await memberUpdateTaskStatus(parent.id, 'todo');
+          const legacyCancel = memberUpdateTaskStatus(parent.id, 'completed');
+          const legacyWarns = await waitFor(() => document.querySelector('#portal-modal-ok')?.textContent === 'Complete task and 1 subtask');
+          const noEarlyWrite = statusWrites === 1 && parent.status === 'todo' && !checklist[0]?.completed;
+          const confirmButton = document.querySelector('#portal-modal-ok');
+          const bounds = confirmButton.getBoundingClientRect();
+          const legacyWarningVisible = confirmButton.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
+          document.querySelector('#portal-modal-cancel')?.click();
+          const legacyCancelLeavesOpen = !(await legacyCancel) && statusWrites === 1 && !checklist[0]?.completed;
+          const staleCompletion = memberUpdateTaskStatus(parent.id, 'completed');
+          await waitFor(() => document.querySelector('#portal-modal-ok')?.textContent === 'Complete task and 1 subtask');
+          checklist = checklist.concat({ id: 'sub_added_remotely', text: 'Added in another tab', completed: false });
+          document.querySelector('#portal-modal-ok')?.click();
+          const legacyRejectsStaleReview = !(await staleCompletion) && statusWrites === 1 && checklist.every(item => !item.completed);
+          const legacyComplete = memberUpdateTaskStatus(parent.id, 'completed');
+          await waitFor(() => document.querySelector('#portal-modal-ok')?.textContent === 'Complete task and 2 subtasks');
+          document.querySelector('#portal-modal-ok')?.click();
+          const legacyCompletesBoth = !!(await legacyComplete) && statusWrites === 2 && checklistSavedBeforeStatus &&
+            parent.status === 'completed' && checklist.every(item => item.completed);
+          await memberUpdateTaskStatus(parent.id, 'todo');
+          const legacyReopenPreservesChildren = parent.status === 'todo' && checklist.every(item => item.completed);
+          return { opensParent, childLink, copyRemoved, opensChild, hasParent, subtaskTrail, fullContent, savesChildLink, savesChildFile, savesChildEstimate, returnsToParent,
             projectHidesChildren, projectShowsChildren, tasksIncludeChildren, missingStaysClosed, survivesParentRefresh,
             refreshedBeforeOpening, rowHasMetadata, unassignedOutlineVisible, mobileRowFits, showsConfirmation, cancelLeavesOpen, confirmCompletesBoth,
-            projectUrl, taskUrl, legacyCopyAvailable, browserBackReturnsToProject, returnToProjectUrl, sharedProjectOpensBoard, legacyLinkOpensParent,
-            opensChildWithoutInlineEditing, legacyEditSaved, legacyCreateSaved, legacyDeleteSaved };
+            projectUrl, taskUrl, breadcrumbStyle, projectCrumbWorks, projectsCrumbWorks, browserBackReturnsToProject, returnToProjectUrl, sharedProjectOpensBoard, legacyLinkOpensParent,
+            legacyRowHasMetadata, opensChildWithoutInlineEditing, legacyEditSaved, legacyCreateSaved, legacyDeleteSaved,
+            legacyWarns, noEarlyWrite, legacyWarningVisible, legacyCancelLeavesOpen, legacyRejectsStaleReview, legacyCompletesBoth, legacyReopenPreservesChildren };
         } finally {
           closeTaskDetail();
           getSupaClient = originalClient;
@@ -5572,12 +5622,15 @@ async function getJson(url) {
     });
     assert.ok(!sharedTaskDiag.exceptionDetails, sharedTaskDiag.exceptionDetails?.exception?.description || 'The task navigation browser fixture threw');
     assert.deepStrictEqual(sharedTaskDiag.result?.value, {
-      opensParent: true, childLink: true, canCopy: true, opensChild: true, hasParent: true, subtaskTrail: true, fullContent: true, savesChildLink: true, savesChildFile: true,
+      opensParent: true, childLink: true, copyRemoved: true, opensChild: true, hasParent: true, subtaskTrail: true, fullContent: true, savesChildLink: true, savesChildFile: true,
       savesChildEstimate: true, returnsToParent: true, projectHidesChildren: true, projectShowsChildren: true,
       tasksIncludeChildren: true, missingStaysClosed: true, survivesParentRefresh: true, refreshedBeforeOpening: true,
       rowHasMetadata: true, unassignedOutlineVisible: true, mobileRowFits: true, showsConfirmation: true, cancelLeavesOpen: true, confirmCompletesBoth: true,
-      projectUrl: true, taskUrl: true, legacyCopyAvailable: true, browserBackReturnsToProject: true, returnToProjectUrl: true, sharedProjectOpensBoard: true, legacyLinkOpensParent: true,
-      opensChildWithoutInlineEditing: true, legacyEditSaved: true, legacyCreateSaved: true, legacyDeleteSaved: true
+      projectUrl: true, taskUrl: true, breadcrumbStyle: true, projectCrumbWorks: true, projectsCrumbWorks: true,
+      browserBackReturnsToProject: true, returnToProjectUrl: true, sharedProjectOpensBoard: true, legacyLinkOpensParent: true,
+      legacyRowHasMetadata: true, opensChildWithoutInlineEditing: true, legacyEditSaved: true, legacyCreateSaved: true, legacyDeleteSaved: true,
+      legacyWarns: true, noEarlyWrite: true, legacyWarningVisible: true, legacyCancelLeavesOpen: true, legacyRejectsStaleReview: true,
+      legacyCompletesBoth: true, legacyReopenPreservesChildren: true
     }, 'Shared routes must resolve by saved ID and open, update, and return from a subtask brief');
     console.log('  ✔ Project and task URLs, legacy subtask editing, protected subtask rows, and cancel/confirm completion verified');
 
