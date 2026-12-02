@@ -77,6 +77,9 @@ async function main() {
   await db.exec(migration);
   await db.exec(readFileSync('supabase/migrations/051_subtask_due_notifications.sql','utf8'));
   await db.exec(readFileSync('supabase/migrations/052_task_parent_completion.sql','utf8'));
+  await db.exec(readFileSync('supabase/migrations/053_subtask_brief_sections.sql','utf8'));
+  await db.exec(readFileSync('supabase/migrations/056_bind_task_sessions_to_members.sql','utf8'));
+  await db.exec("update public.bb_portal_push_sessions set member_ic = email; insert into public.bb_portal_push_sessions(token_hash, email, expires_at) values (repeat('d', 64), 'logistics@example.invalid', now() + interval '10 minutes')");
 
   assert.equal((await db.query('select count(*)::int as count from public.bb_task_subtasks')).rows[0].count, 2);
   assert.equal((await db.query(`select count(*)::int as count from public.bb_config where key like 'bb_task_subtasks_%'`)).rows[0].count, 6);
@@ -110,6 +113,7 @@ async function main() {
   assert.equal((await signedBrief('logistics', 'a')).task.id, '42');
   assert.equal((await signedBrief('logistics', 'b')).code, 'unauthenticated');
   assert.equal((await signedBrief('logistics', 'c')).code, 'forbidden');
+  assert.equal((await signedBrief('logistics', 'd')).code, 'unauthenticated');
   assert.equal((await rpc('task_brief', 'nodept', '42')).code, 'forbidden');
   assert.equal((await rpc('task_brief', 'logistics', '42', null, 0, 100, {}, {}, 'media')).code, 'forbidden');
   const root = await rpc('task_brief', 'media', '9223372036854775807');
@@ -122,6 +126,8 @@ async function main() {
   assert.equal(list.tasks[0].department, 'Logistics');
   assert.equal(list.tasks[0].project_name, 'Big Project');
   assert.equal(Object.hasOwn(list.tasks[0], 'description'), false);
+  assert.equal(Object.hasOwn(list.tasks[0], 'attachments'), false);
+  assert.equal(Object.hasOwn(list.tasks[0], 'links'), false);
   assert.equal((await rpc('task_children', 'media', null, 42, 1, 1)).hasMore, false);
   assert.equal((await rpc('task_child_create', 'media', id, 42, 0, 100, { title: 'Denied' })).code, 'forbidden');
   assert.equal((await rpc('task_child_create', 'otheradmin', id, 42, 0, 100, { title: 'Denied' })).code, 'forbidden');
@@ -133,6 +139,18 @@ async function main() {
   assert.equal((await rpc('task_child_create', 'media', id, 43, 0, 100, { title: 'UUID conflict' })).code, 'conflict');
   assert.equal((await rpc('task_child_create', 'superadmin', id2, 42, 0, 100, { title: 'Super admin allowed' })).task.id, id2);
   assert.equal((await rpc('task_brief', 'media', id)).parent.title, 'Parent A');
+  const content = async (actor, hash, section, items, expected) => (await db.query(
+    'select public.rpc_portal_task_child_content($1,$2,$3,$4,$5,$6) as result',
+    [actor + '@example.invalid', hash.repeat(64), id, section, JSON.stringify(items), JSON.stringify(expected)],
+  )).rows[0].result;
+  const links = [{ id: 'lnk_reference', title: 'Reference', url: 'https://example.invalid/reference', created_at: '2026-12-02T00:00:00Z' }];
+  const files = [{ id: 'att_reference', name: 'Reference.pdf', bucket: 'resources',
+    path: 'tasks/' + id + '/1796169600000_reference.pdf', size: '1 KB', uploadedAt: '2026-12-02T00:00:00Z' }];
+  assert.equal((await content('media', 'c', 'links', links, [])).code, 'forbidden');
+  assert.deepEqual((await content('logistics', 'a', 'links', links, [])).task.links, links);
+  assert.equal((await content('logistics', 'a', 'links', [], [])).saved, false);
+  assert.equal((await content('logistics', 'a', 'attachments', files, [])).saved, true);
+  assert.deepEqual((await rpc('task_brief', 'media', id)).task.attachments, files);
   assert.equal((await rpc('task_child_patch', 'media', id, null, 0, 100, { title: 'Forbidden' })).code, 'forbidden');
   assert.equal((await rpc('task_child_patch', 'taskadmin', id, null, 0, 100, { assignee_ic: 'missing@example.invalid' })).code, 'invalid');
   assert.equal((await rpc('task_child_patch', 'taskadmin', id, null, 0, 100, { status: 'unknown' })).code, 'invalid');
@@ -152,6 +170,7 @@ async function main() {
   assert.equal((await rpc('task_child_patch', 'officer', id, null, 0, 100, { status: 'todo' })).task.completed_at, null);
   assert.equal((await rpc('task_child_delete', 'media', id)).code, 'forbidden');
   assert.equal((await rpc('task_child_delete', 'officer', id)).deleted, true);
+  assert.equal((await db.query('select object_path from public.bb_task_subtask_storage_deletions')).rows[0].object_path, files[0].path);
   assert.equal((await rpc('task_child_delete', 'officer', id)).code, 'missing');
   await db.exec(`reset role;
     update public.bb_tasks set status = 'completed', due_date = '2025-01-03' where id = 42;

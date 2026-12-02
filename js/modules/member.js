@@ -471,38 +471,15 @@ async function updateMemberMediaConsent(newConsent) {
   var id = (typeof sessionGet === 'function') ? (sessionGet('ic') || sessionGet('email')) : null;
   if (!id) return;
   try {
-    var client = getSupa();
     var consentVal = !!newConsent;
-
-    if (!client || typeof client.patch !== 'function') {
-      throw new Error('Member service unavailable');
-    }
-    var updated = await client.patch('bb_members?ic=eq.' + encodeURIComponent(id), { media_consent: consentVal });
-    if (!updated || (Array.isArray(updated) && updated.length === 0)) throw new Error('Member record unavailable');
+    var profile = typeof window !== 'undefined' && window.PortalWebPush;
+    if (!profile?.updateMemberProfile) throw new Error('Member service unavailable.');
+    await profile.updateMemberProfile(id, { media_consent: consentVal });
 
     // Update active session state
     if ((sessionGet('ic') || sessionGet('email')) !== id) return;
     if (typeof sessionSet === 'function') {
       sessionSet('media_consent', consentVal);
-    }
-
-    // Update durable audit trail in bb_config
-    if (client && typeof client.upsert === 'function') {
-      try {
-        var consentKey = 'bb_consent_' + id.replace(/[^a-zA-Z0-9_-]/g, '_');
-        var rows = (typeof client.get === 'function') ? await client.get('bb_config?key=eq.' + encodeURIComponent(consentKey) + '&select=value') : null;
-        var audit = (rows && rows.length && rows[0].value) ? (typeof rows[0].value === 'string' ? JSON.parse(rows[0].value) : rows[0].value) : { email: id };
-        audit.media_consent = consentVal;
-        audit.media_consent_updated_at = new Date().toISOString();
-        audit.governance = 'Portal-Privacy-Terms';
-        await client.upsert('bb_config', { key: consentKey, value: JSON.stringify(audit) }, 'key');
-      } catch (cfgErr) {
-        if (typeof showToast === 'function') {
-          showToast('Media preference saved. The consent history could not be updated.', 'warning');
-        }
-        if (typeof renderDashboard === 'function') renderDashboard();
-        return;
-      }
     }
 
     var feedbackMsg = consentVal ? 'Media Release updated: Opted-in to official photos.' : 'Media Release updated: Marked as Media Private (No Photos).';
@@ -514,7 +491,8 @@ async function updateMemberMediaConsent(newConsent) {
     }
   } catch (e) {
     if (typeof showToast === 'function') {
-      showToast('Failed to update media preference. Please try again.', 'error');
+      var authRequired = e?.status === 401 || e?.status === 403;
+      showToast(authRequired ? 'Sign in again to update your media preference.' : 'Failed to update media preference. Please try again.', 'error');
     }
   }
 }
@@ -1770,6 +1748,7 @@ async function loginMember() {
     var queryEmail = identifier.toLowerCase();
     var loginSuccess = false;
     var accounts = null;
+    var needsPasswordUpgrade = false;
 
     // Check if server-side RPC authentication is available
     if (client && typeof client.rpc === 'function') {
@@ -1881,26 +1860,7 @@ async function loginMember() {
       _authFailures.count = 0;
       _authFailures.lockedUntil = 0;
 
-      // Auto-migrate legacy credentials to PBKDF2/SHA-256 on successful login
-      if (check.needsUpgrade) {
-        try {
-          var upgradedHash = await hashPassword(pass);
-          await Promise.all(accounts.map(function(acc) {
-            return client.patch('bb_members?ic=eq.' + encodeURIComponent(acc.ic), { password: upgradedHash });
-          }));
-          if (typeof logAuditEvent === 'function') {
-            logAuditEvent({
-              action: 'auth.credential_migrated',
-              targetType: 'member',
-              targetId: accounts && accounts[0] ? accounts[0].ic : 'member',
-              actorRole: 'system',
-              details: { algorithm: 'PBKDF2-SHA256' }
-            });
-          }
-        } catch (upgErr) {
-          console.warn('Password upgrade note:', upgErr);
-        }
-      }
+      needsPasswordUpgrade = check.needsUpgrade;
     } else {
       // Reset lockout counters on successful login via RPC
       _authFailures.count = 0;
@@ -1920,6 +1880,20 @@ async function loginMember() {
 
     var rememberEl = document.getElementById('login-remember');
     var rememberMe = rememberEl ? rememberEl.checked : true;
+    // The family picker resolves the selected member before issuing a scoped credential.
+    var selected = accounts[0];
+    if (accounts.length > 1) {
+      selected = await showAccountPickerModal(accounts, rememberMe, undefined, { selectOnly: true });
+      if (!selected) return;
+    }
+    if (needsPasswordUpgrade) {
+      try {
+        await client.rpc('rpc_change_member_password', {
+          p_member_id: selected.ic, p_current_password: pass, p_new_password: pass, p_upgrade_only: true
+        }, { maxRetries: 0 });
+      } catch (_) {}
+    }
+
     var adminSignIn = null;
     if (client && typeof client.rpc === 'function' && typeof RBAC !== 'undefined') {
       try {
@@ -1935,22 +1909,15 @@ async function loginMember() {
 
     // Obtain a verified member credential for notifications and checkout uploads before login can reload the page.
     if (typeof window !== 'undefined') {
-      await window.PortalWebPush?.authorize(queryEmail, pass, rememberMe).catch(function () {});
+      await window.PortalWebPush?.authorize?.(queryEmail, pass, rememberMe, undefined, selected.ic).catch(function () {});
     }
-    // Multi-Account Family Selector Logic
-    if (accounts.length > 1) {
-      // Prompt user to select which account to sign in as
-      await showAccountPickerModal(accounts, rememberMe, adminSignIn);
-    } else {
-      // Single account -> direct login
-      completeLoginWithAccount(accounts[0], rememberMe, adminSignIn);
-      if (typeof window !== 'undefined' && window.location) {
-        var target = (typeof AuthGuard !== 'undefined' && typeof AuthGuard.getRedirectTarget === 'function')
-          ? AuthGuard.getRedirectTarget()
-          : null;
-        if (!applyPostLoginRedirectHash(target, adminSignIn)) return;
-        window.location.reload();
-      }
+    completeLoginWithAccount(selected, rememberMe, adminSignIn);
+    if (typeof window !== 'undefined' && window.location) {
+      var target = (typeof AuthGuard !== 'undefined' && typeof AuthGuard.getRedirectTarget === 'function')
+        ? AuthGuard.getRedirectTarget()
+        : null;
+      if (!applyPostLoginRedirectHash(target, adminSignIn)) return;
+      window.location.reload();
     }
   } catch (e) {
     if (typeof showToast === 'function') {
@@ -2520,31 +2487,31 @@ async function handleGoogleAuthResult(result, rememberMe, options) {
 
   var remember = rememberMe !== false;
   var adminSignIn = result.adminSignIn && result.adminSignIn.token ? result.adminSignIn : null;
-
-  if (typeof window !== 'undefined' && window.PortalWebPush && typeof window.PortalWebPush.saveSession === 'function' && result.pushSession && result.pushSession.token) {
-    window.PortalWebPush.saveSession(verifiedEmail, result.pushSession, remember);
-  }
-
+  var chosen = accounts[0];
   if (accounts.length > 1) {
-    var chosen = await showAccountPickerModal(accounts, remember, adminSignIn, {
+    chosen = await showAccountPickerModal(accounts, remember, adminSignIn, {
       viaGoogle: true,
       email: verifiedEmail,
-      skipReload: opts.skipReload === true
+      selectOnly: true
     });
-    return { ok: Boolean(chosen), multiAccount: true, account: chosen };
+    if (!chosen) return { ok: false, multiAccount: true, account: null };
   }
-
-  completeLoginWithAccount(accounts[0], remember, adminSignIn);
+  var pushSession = Array.isArray(result.pushSessions)
+    ? result.pushSessions.find(function(session) { return session?.memberIc === chosen.ic; })
+    : result.pushSession;
+  if (typeof window !== 'undefined' && pushSession?.token) {
+    window.PortalWebPush?.saveSession?.(verifiedEmail, pushSession, remember);
+  }
+  completeLoginWithAccount(chosen, remember, adminSignIn);
+  var outcome = { ok: true, multiAccount: accounts.length > 1, account: chosen };
   if (!opts.skipReload && typeof window !== 'undefined' && window.location) {
     var target = (typeof AuthGuard !== 'undefined' && typeof AuthGuard.getRedirectTarget === 'function')
       ? AuthGuard.getRedirectTarget()
       : null;
-    if (!applyPostLoginRedirectHash(target, adminSignIn)) {
-      return { ok: true, multiAccount: false, account: accounts[0] };
-    }
+    if (!applyPostLoginRedirectHash(target, adminSignIn)) return outcome;
     window.location.reload();
   }
-  return { ok: true, multiAccount: false, account: accounts[0] };
+  return outcome;
 }
 
 async function handleGoogleOidcCallback(hashString, options) {
@@ -3047,11 +3014,11 @@ function completeLoginWithAccount(m, rememberMe, adminSignIn) {
  * @returns {Promise<Object|null>}
  */
 function showAccountPickerModal(accounts, rememberMe, adminSignIn, options) {
+  var pickerOpts = (options && typeof options === 'object') ? options : {};
   if (typeof document === 'undefined') {
-    completeLoginWithAccount(accounts[0], rememberMe, adminSignIn);
+    if (!pickerOpts.selectOnly) completeLoginWithAccount(accounts[0], rememberMe, adminSignIn);
     return Promise.resolve(accounts[0]);
   }
-  var pickerOpts = (options && typeof options === 'object') ? options : {};
 
   return new Promise(function(resolve) {
     var old = document.querySelector('.account-picker-overlay');
@@ -3117,6 +3084,10 @@ function showAccountPickerModal(accounts, rememberMe, adminSignIn, options) {
 
       item.addEventListener('click', function() {
         if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        if (pickerOpts.selectOnly) {
+          resolve(acc);
+          return;
+        }
         completeLoginWithAccount(acc, rememberMe, adminSignIn);
         if (!pickerOpts.skipReload && typeof window !== 'undefined' && window.location) {
           var pickerTarget = (typeof AuthGuard !== 'undefined' && typeof AuthGuard.getRedirectTarget === 'function')
@@ -5399,14 +5370,11 @@ async function removePfp(e) {
         await client.deleteFile('avatars', targetFileNames[i]);
       }
     }
-    if (client && typeof client.patch === 'function' && (typeof window === 'undefined' || window.APP_CONFIG?.MEMBER_PHOTO_URL_COLUMN !== false)) {
+    if (typeof window !== 'undefined' && window.APP_CONFIG?.MEMBER_PHOTO_URL_COLUMN === true) {
       try {
-        var updateFilter = (ic && email && ic !== email)
-          ? ('bb_members?or=(ic.eq.' + encodeURIComponent(ic) + ',email.eq.' + encodeURIComponent(email) + ')')
-          : ('bb_members?or=(ic.eq.' + encodeURIComponent(id) + ',email.eq.' + encodeURIComponent(id) + ')');
-        await client.patch(updateFilter, { photo_url: null });
+        await window.PortalWebPush?.updateMemberProfile?.(id, { photo_url: null });
       } catch (_) {
-        // bb_members does not have photo_url column in PostgreSQL schema; storage and bb_config are authoritative
+        // Storage and the avatar directory remain authoritative if the optional mirror fails.
       }
     }
   } catch (_) {
@@ -6183,12 +6151,9 @@ async function uploadPfp(input) {
       pfpUrl = (signed && signed.signedUrl) ? signed.signedUrl : (client.fileUrl('avatars', cleanFileName) + '?t=' + Date.now());
     }
 
-    if (typeof client.patch === 'function' && (typeof window === 'undefined' || window.APP_CONFIG?.MEMBER_PHOTO_URL_COLUMN !== false)) {
+    if (typeof window !== 'undefined' && window.APP_CONFIG?.MEMBER_PHOTO_URL_COLUMN === true) {
       try {
-        var patchFilter = (curIc && curEmail && curIc !== curEmail)
-          ? ('bb_members?or=(ic.eq.' + encodeURIComponent(curIc) + ',email.eq.' + encodeURIComponent(curEmail) + ')')
-          : ('bb_members?or=(ic.eq.' + encodeURIComponent(id) + ',email.eq.' + encodeURIComponent(id) + ')');
-        await client.patch(patchFilter, { photo_url: pfpUrl });
+        await window.PortalWebPush?.updateMemberProfile?.(id, { photo_url: pfpUrl });
       } catch (_) {
         // Storage and the avatar directory remain authoritative if the optional mirror fails.
       }
@@ -7042,7 +7007,8 @@ async function handleSettingsPasswordUpdate() {
   var pConf = pConfEl.value || '';
 
   var email = (typeof sessionGet === 'function') ? (sessionGet('email') || sessionGet('bb_user_email')) : '';
-  if (!email) {
+  var memberId = (typeof sessionGet === 'function') ? (sessionGet('ic') || sessionGet('bb_user_ic') || email) : '';
+  if (!email || !memberId) {
     if (typeof showToast === 'function') {
       showToast('Please log in to update your password.', 'warning');
     }
@@ -7073,58 +7039,25 @@ async function handleSettingsPasswordUpdate() {
   try {
     _isUpdatingSettingsPassword = true;
     var client = (typeof getSupa === 'function') ? getSupa() : (typeof supa !== 'undefined' ? supa : null);
-    if (!client) {
+    if (!client || typeof client.rpc !== 'function') {
       if (typeof showToast === 'function') showToast('Network connection unavailable.', 'error');
       return;
     }
 
-    var cleanEmail = email.trim().toLowerCase();
-    var records = [];
-    if (typeof client.get === 'function') {
-      try {
-        records = await client.get('bb_members?email=eq.' + encodeURIComponent(cleanEmail) + '&select=id,password,email,ic');
-      } catch (_) {}
-      if (!records || !records.length) {
-        var userIc = (typeof sessionGet === 'function') ? (sessionGet('ic') || sessionGet('bb_user_ic')) : '';
-        if (userIc) {
-          try {
-            records = await client.get('bb_members?ic=eq.' + encodeURIComponent(userIc) + '&select=id,password,email,ic');
-          } catch (_) {}
-        }
+    var changed = await client.rpc('rpc_change_member_password', {
+      p_member_id: memberId, p_current_password: pCur, p_new_password: pNew
+    }, { maxRetries: 0 });
+    if (changed?.code === 'invalid_credentials' || changed?.code === 'rate_limited') {
+      if (typeof showToast === 'function') {
+        showToast(changed.code === 'rate_limited' ? 'Too many attempts. Please try again in 15 minutes.' : 'Current password is incorrect.', 'error');
       }
-    }
-
-    // Strict identity & password verification: prevent unauthenticated password overwrites
-    if (!records || !records.length || !records[0].password) {
-      throw new Error('Current credential unavailable');
-    }
-    var pwCheck = await verifyPassword(pCur, records[0].password);
-    if (!pwCheck.valid) {
-      if (typeof showToast === 'function') showToast('Current password is incorrect.', 'error');
       return;
     }
-
-    var newHash = await hashPassword(pNew);
-    var query = records[0].email
-      ? 'bb_members?email=eq.' + encodeURIComponent(cleanEmail)
-      : 'bb_members?ic=eq.' + encodeURIComponent(records[0].ic);
-    var updated = await client.patch(query, { password: newHash });
-    if (!updated || (Array.isArray(updated) && updated.length === 0)) throw new Error('Member record unavailable');
+    if (!changed?.saved) throw new Error('Password update was not confirmed.');
 
     pCurEl.value = '';
     pNewEl.value = '';
     pConfEl.value = '';
-
-    if (typeof logAuditEvent === 'function') {
-      logAuditEvent({
-        action: 'auth.password_change',
-        targetType: 'member',
-        targetId: cleanEmail,
-        actorId: cleanEmail,
-        actorRole: (typeof sessionGet === 'function' ? sessionGet('role') : '') || 'member',
-        details: { method: 'settings_self_service' }
-      });
-    }
 
     if (typeof showToast === 'function') {
       showToast('Password updated successfully!', 'success');

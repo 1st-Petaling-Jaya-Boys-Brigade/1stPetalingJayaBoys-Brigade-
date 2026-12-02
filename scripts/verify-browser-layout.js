@@ -142,6 +142,8 @@ async function getJson(url) {
     );
 
     // ── Authenticated Portal Gatekeeper CDP Verification ──
+    await evalWithRetry('window.PortalWebPush.parentTaskWritesAvailable = async () => false');
+
     const unauthedGatekeeper = await sendCmd('Runtime.evaluate', {
       expression: `(() => {
         const memberPage = document.getElementById('page-member');
@@ -1041,7 +1043,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261202c'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261202d'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1056,7 +1058,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261202c'
+          remotePortalVersion: '20261202d'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1087,7 +1089,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261202c',
+      portalVersion: '20261202d',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -5384,7 +5386,7 @@ async function getJson(url) {
         const childId = 'a8eb3404-b486-4fd4-898a-0670c25b08e5';
         const parent = { id: '741', title: 'Shared route parent', project_name: 'Portal Development',
           department: 'hq', status: 'todo', priority: 'medium', parent_task_id: null };
-        const child = { ...parent, id: childId, parent_task_id: parent.id, title: 'Clickable subtask', due_date: '2026-12-15' };
+        const child = { ...parent, id: childId, parent_task_id: parent.id, title: 'Clickable subtask', due_date: '2026-12-15', attachments: [], links: [] };
         let checklist = [{ id: 'sub_test', text: 'Existing checklist item', completed: false }];
         const title = () => document.getElementById('tdm-title').textContent;
         const modal = document.getElementById('task-detail-modal');
@@ -5411,7 +5413,8 @@ async function getJson(url) {
               return checklist;
             },
             patch: async () => [],
-            post: async () => []
+            post: async () => [],
+            uploadFile: async () => ({})
           });
           window.PortalWebPush.taskRequest = async (action, values) => {
             if (action === 'task_children') return { tasks: [child], hasMore: false };
@@ -5423,6 +5426,11 @@ async function getJson(url) {
             if (action === 'task_child_patch') {
               Object.assign(child, values.patch);
               return { saved: true, task: child };
+            }
+            if (action === 'task_child_content') {
+              const saved = JSON.stringify(values.expected) === JSON.stringify(child[values.section]);
+              if (saved) child[values.section] = values.items;
+              return { saved, task: child };
             }
             if (action === 'task_parent_complete') {
               if (!values.confirmation) return { openCount: 1, confirmation: 'a'.repeat(32) };
@@ -5463,6 +5471,18 @@ async function getJson(url) {
           const survivesParentRefresh = modal.style.display !== 'none' && title() === child.title;
           const parentLink = document.querySelector('.task-brief-parent-link');
           const hasParent = !parentLink.hidden && parentLink.hash.includes('task=' + parent.id);
+          const projectCrumb = document.querySelector('a.task-brief-dept-name');
+          const subtaskTrail = projectCrumb.hash === '#tasks/Portal%20Development' &&
+            parentLink.hash.includes('task=' + parent.id) &&
+            document.querySelector('.task-brief-id-label[aria-current="page"]').textContent.startsWith('SUB-') &&
+            location.hash.endsWith('?task=' + childId);
+          const fullContent = !document.querySelector('[data-subtask-content="attachments"]').hidden &&
+            !document.querySelector('[data-subtask-content="links"]').hidden;
+          await saveTaskLinks(childId, [{ id: 'lnk_browser', title: 'Example file reference', url: 'https://example.invalid/notes', created_at: new Date().toISOString() }]);
+          const savesChildLink = !!document.querySelector('.tb-link-pill a[href="https://example.invalid/notes"]');
+          await handleTaskAttachmentUpload({ target: { files: [new File(['Notes'], 'notes.txt', { type: 'text/plain' })], value: 'fake' } });
+          const savesChildFile = child.attachments.length === 1 && child.attachments[0].path.startsWith('tasks/' + childId + '/') &&
+            document.querySelector('.tb-attachment-link')?.textContent === 'notes.txt';
           await saveTaskField(childId, 'estimate', '2h');
           const savesChildEstimate = child.estimate === '2h';
           parentLink.click();
@@ -5528,7 +5548,7 @@ async function getJson(url) {
           await waitFor(() => document.querySelector('#portal-modal-ok')?.textContent === 'Delete subtask');
           document.querySelector('#portal-modal-ok')?.click();
           const legacyDeleteSaved = await waitFor(() => checklist.length === 1 && checklist[0]?.text === 'Second checklist item');
-          return { opensParent, childLink, canCopy, opensChild, hasParent, savesChildEstimate, returnsToParent,
+          return { opensParent, childLink, canCopy, opensChild, hasParent, subtaskTrail, fullContent, savesChildLink, savesChildFile, savesChildEstimate, returnsToParent,
             projectHidesChildren, projectShowsChildren, tasksIncludeChildren, missingStaysClosed, survivesParentRefresh,
             refreshedBeforeOpening, rowHasMetadata, unassignedOutlineVisible, mobileRowFits, showsConfirmation, cancelLeavesOpen, confirmCompletesBoth,
             projectUrl, taskUrl, legacyCopyAvailable, browserBackReturnsToProject, returnToProjectUrl, sharedProjectOpensBoard, legacyLinkOpensParent,
@@ -5552,7 +5572,7 @@ async function getJson(url) {
     });
     assert.ok(!sharedTaskDiag.exceptionDetails, sharedTaskDiag.exceptionDetails?.exception?.description || 'The task navigation browser fixture threw');
     assert.deepStrictEqual(sharedTaskDiag.result?.value, {
-      opensParent: true, childLink: true, canCopy: true, opensChild: true, hasParent: true,
+      opensParent: true, childLink: true, canCopy: true, opensChild: true, hasParent: true, subtaskTrail: true, fullContent: true, savesChildLink: true, savesChildFile: true,
       savesChildEstimate: true, returnsToParent: true, projectHidesChildren: true, projectShowsChildren: true,
       tasksIncludeChildren: true, missingStaysClosed: true, survivesParentRefresh: true, refreshedBeforeOpening: true,
       rowHasMetadata: true, unassignedOutlineVisible: true, mobileRowFits: true, showsConfirmation: true, cancelLeavesOpen: true, confirmCompletesBoth: true,

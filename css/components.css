@@ -9137,7 +9137,8 @@ dialog.portal-update-dialog::backdrop {
   display: none;
 }
 
-.task-brief-parent-link {
+.task-brief-parent-link,
+.task-brief-breadcrumbs a {
   color: var(--accent);
   overflow-wrap: anywhere;
 }

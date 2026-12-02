@@ -169,6 +169,8 @@ test('edge receipt cleanup requires verified authority and retains transient fai
   let authorized = false;
   const context = {
     URL, Request, Response, TextEncoder, AbortSignal,
+    isTaskAction: () => false,
+    isParentTaskWriteAction: () => false,
     createRemoteJWKSet() {},
     jwtVerify: async () => ({ payload: {
       repository_id: '1188705089', ref: 'refs/heads/main',
@@ -389,6 +391,8 @@ test('task comment Web Push uses saved, redacted previews and excludes the autho
   let handle;
   runInNewContext(stripTypeScriptTypes(edge), {
     URL, URLSearchParams, Request, Response, TextEncoder, Uint8Array, AbortSignal, crypto, atob, btoa,
+    isTaskAction: () => false,
+    isParentTaskWriteAction: () => false,
     createRemoteJWKSet: () => {},
     Deno: {
       env: { get: key => ({ SUPABASE_URL: 'https://example.supabase.co', PORTAL_VAPID_PUBLIC_KEY: 'public',

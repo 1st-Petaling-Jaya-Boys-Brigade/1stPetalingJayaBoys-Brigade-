@@ -1,6 +1,7 @@
 import webPush from 'npm:web-push@3.6.7';
 import { createRemoteJWKSet, jwtVerify } from 'npm:jose@6.1.3';
 import { handleTaskRequest, isTaskAction } from './task-brief.ts';
+import { handleParentTaskWrite, isParentTaskWriteAction } from './parent-task.ts';
 
 const PROJECT = Deno.env.get('SUPABASE_URL')!;
 const SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -341,16 +342,18 @@ async function issueSession(input: Record<string, unknown>, request: Request) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || !password || password.length > 1024) return null;
   const ip = request.headers.get('x-real-ip') || request.headers.get('cf-connecting-ip') || 'unknown';
   if (!await budget('sign-in-ip:' + await hash(ip), 120, 900) || !await budget('sign-in-email:' + await hash(email), 8, 900)) return null;
+  const selected = typeof input.member === 'string' ? input.member.trim() : '';
+  if (selected.length > 254) return null;
   const [primary, accounts, blocked] = await Promise.all([
-    db<Member[]>('bb_members?select=' + MEMBER_FIELDS + ',password&' + filter('ic', email)),
-    db<Member[]>('bb_members?select=' + MEMBER_FIELDS + ',password&email=ilike.' + encodeURIComponent(email.replace(/[\\%_*]/g, '\\$&')) + '&order=ic.asc&limit=20'),
+    db<Member[]>('bb_members?select=' + MEMBER_FIELDS + ',password&' + filter('ic', selected || email)),
+    selected ? [] : db<Member[]>('bb_members?select=' + MEMBER_FIELDS + ',password&email=ilike.' + encodeURIComponent(email.replace(/[\\%_*]/g, '\\$&')) + '&order=ic.asc&limit=20'),
     blockedEmails(),
   ]);
   const account = [...primary, ...accounts].find(member => accountEmail(member) === email && active(member) && member.password);
   if (!account || blocked.has(email) || !await matchesPassword(password, account.password!)) return null;
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const expiresAt = new Date(Date.now() + (input.remember === false ? dayMs / 2 : 30 * dayMs)).toISOString();
-  await db('bb_portal_push_sessions', 'POST', { token_hash: await hash(token), email, expires_at: expiresAt });
+  await db('bb_portal_push_sessions', 'POST', { token_hash: await hash(token), email, member_ic: account.ic, expires_at: expiresAt });
   return { token, expiresAt };
 }
 
@@ -666,9 +669,9 @@ function proofStorage(path: string, method: string, body?: BodyInit, headers: Re
 
 type StorageDeletion = { bucket_id: string; object_path: string };
 
-async function retryStorageDeletions() {
+async function retryStorageDeletions(queue = 'bb_portal_storage_deletions') {
   const pending = await db<StorageDeletion[]>(
-    'bb_portal_storage_deletions?select=bucket_id,object_path&deleted_at=is.null&next_attempt_at=lte.'
+    queue + '?select=bucket_id,object_path&deleted_at=is.null&next_attempt_at=lte.'
       + encodeURIComponent(new Date().toISOString()) + '&order=next_attempt_at.asc&limit=24',
   );
   let removed = 0;
@@ -676,7 +679,7 @@ async function retryStorageDeletions() {
   for (let offset = 0; offset < pending.length; offset += 6) {
     await Promise.all(pending.slice(offset, offset + 6).map(async item => {
       const { bucket_id, object_path } = item;
-      const row = 'bb_portal_storage_deletions?' + filter('bucket_id', bucket_id) + '&' + filter('object_path', object_path) + '&deleted_at=is.null';
+      const row = queue + '?' + filter('bucket_id', bucket_id) + '&' + filter('object_path', object_path) + '&deleted_at=is.null';
       try {
         const path = [bucket_id, ...object_path.split('/')].map(encodeURIComponent).join('/');
         const result = await proofStorage(path, 'DELETE');
@@ -725,6 +728,7 @@ Deno.serve(async request => {
   if (request.method === 'GET') return json({
     applicationServerKey: PUBLIC_KEY,
     taskBriefsEnabled: Deno.env.get('PORTAL_TASK_BRIEFS_ENABLED') === 'true',
+    taskParentWritesEnabled: Deno.env.get('PORTAL_TASK_PARENT_WRITES_ENABLED') === 'true',
   });
   if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
   const hasWebPush = Boolean(PUBLIC_KEY && PRIVATE_KEY);
@@ -746,9 +750,18 @@ Deno.serve(async request => {
       if (raw.length > 96_000) return json({ error: 'Invalid request' }, 413);
       data = JSON.parse(raw);
       // A patch can include both the edited rich text and its previous value.
-      if (raw.length > 12_000 && data?.action !== 'task_child_patch') return json({ error: 'Invalid request' }, 413);
+      if (raw.length > 12_000 && !['task_child_patch', 'task_child_content'].includes(data?.action) && !isParentTaskWriteAction(data?.action)) {
+        return json({ error: 'Invalid request' }, 413);
+      }
     }
     const action = data?.action;
+    if (isParentTaskWriteAction(action)) {
+      if (Deno.env.get('PORTAL_TASK_PARENT_WRITES_ENABLED') !== 'true') return json({ error: 'Task editing is unavailable' }, 503);
+      if (typeof data.token !== 'string' || !tokenPattern.test(data.token)) return json({ error: 'Sign in to edit Tasks' }, 401);
+      if (typeof data.member !== 'string' || !data.member || data.member.length > 254) return json({ error: 'Invalid task request' }, 400);
+      const result = await handleParentTaskWrite(action, data, { ic: data.member, tokenHash: await hash(data.token) }, db);
+      return json(result.body, result.status);
+    }
     if (isTaskAction(action)) {
       // Parent tasks and member roles must be protected from legacy Data API writes first.
       if (Deno.env.get('PORTAL_TASK_BRIEFS_ENABLED') !== 'true') return json({ error: 'Task briefs are unavailable' }, 503);
@@ -763,7 +776,11 @@ Deno.serve(async request => {
         (async () => {
           const signatureInventoryComplete = await db('rpc/rpc_queue_abandoned_form_signatures', 'POST', {})
             .then(() => true, () => false);
-          return { ...await retryStorageDeletions(), signatureInventoryComplete };
+          const storage = await retryStorageDeletions();
+          const subtaskStorage = Deno.env.get('PORTAL_TASK_BRIEFS_ENABLED') === 'true'
+            ? await retryStorageDeletions('bb_task_subtask_storage_deletions')
+            : null;
+          return { ...storage, signatureInventoryComplete, subtaskStorage };
         })(),
         db('rpc/rpc_cleanup_portal_data', 'POST', {}),
       ]);

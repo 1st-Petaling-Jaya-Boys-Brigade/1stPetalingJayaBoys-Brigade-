@@ -1395,11 +1395,7 @@
     var previousSection = section;
 
     try {
-      if (client.patch) {
-        await client.patch('bb_members?ic=eq.' + encodeURIComponent(ic), patchObj);
-      } else if (client.req) {
-        await client.req('PATCH', 'bb_members?ic=eq.' + encodeURIComponent(ic), patchObj);
-      }
+      await persistAdminMember(client, ic, false, patchObj);
 
       if (_adminMembers && _adminMembers[ic]) {
         Object.assign(_adminMembers[ic], patchObj);
@@ -3417,27 +3413,11 @@
   }
 
   async function persistAdminMember(client, memberId, create, updates) {
-    if (!client) throw new Error('Member service unavailable.');
-    try {
-      if (typeof client.rpc === 'function') {
-        var saved = await client.rpc('rpc_admin_save_member', {
-          p_token: getAdminSessionToken(), p_member_id: memberId, p_create: create, p_updates: updates
-        });
-        if (saved === true) return true;
-      }
-    } catch (_) {}
-
-    // Fall back to direct PostgREST table operations for seamless resilience
-    if (create) {
-      if (typeof client.post === 'function') {
-        await client.post('bb_members', Object.assign({ ic: memberId }, updates));
-      }
-    } else {
-      if (typeof client.patch === 'function') {
-        await client.patch('bb_members?ic=eq.' + encodeURIComponent(memberId), updates);
-      }
-    return false;
-    }
+    if (!client || typeof client.rpc !== 'function') throw new Error('Member service unavailable.');
+    var saved = await client.rpc('rpc_admin_save_member', {
+      p_token: getAdminSessionToken(), p_member_id: memberId, p_create: create, p_updates: updates
+    });
+    if (saved !== true) throw new Error('Member update was not confirmed.');
   }
 
   var _isSavingEditMember = false;
@@ -3580,16 +3560,7 @@
         };
 
         if (!hasAdminModuleAccess('members')) return false;
-        var createAudited = await persistAdminMember(client, ic, true, newPayload);
-        if (!createAudited && typeof logAuditEvent === 'function') {
-          logAuditEvent({
-            action: 'member.create',
-            targetType: 'member',
-            targetId: ic,
-            actorRole: 'officer_admin',
-            details: { rank: rank, previous_rank: (_adminMembers[originalIc] || {}).rank || null, squad: squad, department: department, section: att_section }
-          });
-        }
+        await persistAdminMember(client, ic, true, newPayload);
         if (typeof showToast === 'function') {
           showToast('Member added. Ask them to use password reset to set their password.', 'success', 5000);
         }
@@ -3607,16 +3578,7 @@
         if (date_of_birth) updates.date_of_birth = date_of_birth;
 
         if (!hasAdminModuleAccess('members')) return false;
-        var updateAudited = await persistAdminMember(client, originalIc, false, updates);
-        if (!updateAudited && typeof logAuditEvent === 'function') {
-          logAuditEvent({
-            action: 'member.update',
-            targetType: 'member',
-            targetId: originalIc || ic,
-            actorRole: 'officer_admin',
-            details: { name: name, rank: rank, squad: squad, department: department, section: att_section }
-          });
-        }
+        await persistAdminMember(client, originalIc, false, updates);
         if (typeof showToast === 'function') showToast('Member updated!', 'success');
       }
 
@@ -3909,7 +3871,9 @@
 
     try {
       if (editId) {
-        await client.patch('bb_tasks?id=eq.' + encodeURIComponent(editId), payload);
+        await (typeof window.patchTaskInDatabase === 'function'
+          ? window.patchTaskInDatabase(client, editId, payload)
+          : client.patch('bb_tasks?id=eq.' + encodeURIComponent(editId), payload));
         if (typeof showToast === 'function') showToast('✅ Task updated!', 'success');
         if (typeof logAuditEvent === 'function') {
           logAuditEvent({
@@ -3921,7 +3885,9 @@
           });
         }
       } else {
-        var taskRes = await client.post('bb_tasks', payload);
+        var taskRes = await (typeof window.persistTaskToDatabase === 'function'
+          ? window.persistTaskToDatabase(client, payload)
+          : client.post('bb_tasks', payload));
         if (typeof showToast === 'function') showToast('✅ Task added!', 'success');
         if (typeof logAuditEvent === 'function') {
           logAuditEvent({
@@ -4074,7 +4040,9 @@
     var client = getSupabaseClient();
     if (!client || !client.patch) return;
     try {
-      await client.patch('bb_tasks?id=eq.' + encodeURIComponent(id), { status: status });
+      await (typeof window.patchTaskInDatabase === 'function'
+        ? window.patchTaskInDatabase(client, id, { status: status })
+        : client.patch('bb_tasks?id=eq.' + encodeURIComponent(id), { status: status }));
       renderAdminTasks(_adminTaskFilter);
     } catch (e) {
       if (typeof showToast === 'function') showToast('Failed to update status.', 'error');
@@ -4135,7 +4103,9 @@
     if (!client || !client.delete) return;
 
     try {
-      var rows = await client.delete('bb_tasks?id=eq.' + encodeURIComponent(id), { Prefer: 'return=representation' }, { maxRetries: 0 });
+      var rows = await (typeof window.deleteParentTaskInDatabase === 'function'
+        ? window.deleteParentTaskInDatabase(client, id)
+        : client.delete('bb_tasks?id=eq.' + encodeURIComponent(id), { Prefer: 'return=representation' }, { maxRetries: 0 }));
       if (!Array.isArray(rows) || rows.length !== 1 || String(rows[0].id) !== String(id)) throw new Error('Task deletion was not confirmed');
       renderAdminTasks(_adminTaskFilter);
       if (typeof showToast === 'function') showToast('Task deleted successfully.', 'success');
@@ -4971,28 +4941,37 @@
 
   var _blockListWrite = false;
 
-  async function saveBlockedEmails(list) {
+  async function saveBlockedEmailChange(action, email, reason) {
     if (!await authorizeAdminMutation('members') || _blockListWrite) return false;
     _blockListWrite = true;
     try {
       var client = getSupabaseClient();
-      if (!client || typeof client.req !== 'function') return false;
-      var next = makeBlockedEmailsArray(list);
-      await client.req('POST', 'bb_config?on_conflict=key', {
-        key: 'bb_blocked_emails', value: JSON.stringify(next), updated_at: new Date().toISOString()
+      if (!client || typeof client.rpc !== 'function') throw new Error('Member service unavailable.');
+      var result = await client.rpc('rpc_admin_update_block_list', {
+        p_token: getAdminSessionToken(), p_action: action, p_email: email, p_reason: reason || null
       });
-      _blockedEmails = next;
-      try { localStorage.setItem('bb_blocked_emails', JSON.stringify(next)); } catch (_) {}
+      if (!result?.saved || !Array.isArray(result.entries)) {
+        var messages = {
+          already_blocked: 'This email is already in the blocklist.',
+          not_blocked: 'This email is no longer in the blocklist.',
+          protected_account: 'This administrator account cannot be blocked here.'
+        };
+        if (!Object.hasOwn(messages, result?.code)) throw new Error('Blocklist update was not confirmed.');
+        if (typeof showToast === 'function') showToast(messages[result.code], 'warning');
+        return false;
+      }
+      _blockedEmails = makeBlockedEmailsArray(result.entries);
+      try { localStorage.setItem('bb_blocked_emails', JSON.stringify(_blockedEmails)); } catch (_) {}
       updateBlockedEmailsCountBadge();
       if (typeof window !== 'undefined' && window.PortalRealtime && typeof window.PortalRealtime.broadcast === 'function') {
-      window.PortalRealtime.broadcast('blocklist', 'update');
-      window.PortalRealtime.broadcast('members', 'update');
-    } else if (global.PortalRealtime && typeof global.PortalRealtime.broadcast === 'function') {
-      global.PortalRealtime.broadcast('blocklist', 'update');
-      global.PortalRealtime.broadcast('members', 'update');
-    }
+        window.PortalRealtime.broadcast('blocklist', 'update');
+        window.PortalRealtime.broadcast('members', 'update');
+      } else if (typeof global !== 'undefined' && global.PortalRealtime && typeof global.PortalRealtime.broadcast === 'function') {
+        global.PortalRealtime.broadcast('blocklist', 'update');
+        global.PortalRealtime.broadcast('members', 'update');
+      }
       if (typeof verifyActiveMemberSession === 'function') verifyActiveMemberSession(true).catch(function() {});
-      return next;
+      return true;
     } catch (_) {
       if (typeof showToast === 'function') showToast('The blocklist update could not be saved.', 'error');
       return false;
@@ -5008,7 +4987,6 @@
   }
 
   async function addBlockedEmail(email, reason, _blockedBy) {
-    if (!await authorizeAdminMutation('members')) return false;
     var em = String(email || '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) {
       if (typeof showToast === 'function') showToast('Please enter a valid email address.', 'warning');
@@ -5018,86 +4996,26 @@
       if (typeof showToast === 'function') showToast('The creator and your active account cannot be blocked here.', 'error');
       return false;
     }
-    await loadBlockedEmails();
-    if (_blockedEmails.some(function(item) { return item.email === em; })) {
-      if (typeof showToast === 'function') showToast('This email is already in the blocklist.', 'warning');
-      return false;
-    }
-
-    var currentAdmin = _adminSessionData.officerEmail;
-    if (typeof getAdminSessionData === 'function') {
-      var s = getAdminSessionData();
-      if (s && (s.name || s.username)) currentAdmin = s.name || s.username;
-    }
-    var nextList = _blockedEmails.concat({
-      email: em,
-      date: new Date().toISOString().split('T')[0],
-      reason: String(reason || '').trim() || 'Account restricted by administrator',
-      blocked_by: currentAdmin
-    });
-    if (!await saveBlockedEmails(nextList)) return false;
-    if (typeof logAuditEvent === 'function') {
-      logAuditEvent({
-        action: 'admin.block_email',
-        targetType: 'account',
-        targetId: em,
-        actorRole: 'officer_admin',
-        details: { reason: String(reason || '').trim(), blocked_by: currentAdmin }
-      });
-    }
+    if (!await saveBlockedEmailChange('block', em, reason)) return false;
     if (typeof showToast === 'function') showToast('Email ' + em + ' has been blocked.', 'success');
     renderBlockedEmailsList();
     return true;
   }
 
   async function removeBlockedEmail(email) {
-    if (!await authorizeAdminMutation('members')) return false;
     var em = String(email || '').trim().toLowerCase();
-    await loadBlockedEmails();
-    var remaining = _blockedEmails.filter(function(x) {
-      var itmEmail = (x && typeof x === 'object' && x.email) ? String(x.email).toLowerCase().trim() : String(x || '').toLowerCase().trim();
-      return itmEmail !== em;
-    });
-    if (!await saveBlockedEmails(remaining)) return false;
-    if (typeof logAuditEvent === 'function') {
-      logAuditEvent({
-        action: 'admin.unblock_email',
-        targetType: 'account',
-        targetId: em,
-        actorRole: 'officer_admin'
-      });
-    }
+    if (!await saveBlockedEmailChange('unblock', em)) return false;
     if (typeof showToast === 'function') showToast('Email ' + em + ' has been unblocked.', 'info');
     renderBlockedEmailsList();
     return true;
   }
 
   async function updateBlockedEmailReason(email, newReason) {
-    if (!await authorizeAdminMutation('members')) return false;
     var em = String(email || '').trim().toLowerCase();
-    await loadBlockedEmails();
-    var found = false;
-    var nextList = _blockedEmails.map(function(item) {
-      var itmEmail = (item && typeof item === 'object' && item.email) ? String(item.email).toLowerCase().trim() : String(item || '').toLowerCase().trim();
-      if (itmEmail === em) {
-        found = true;
-        return Object.assign({}, item, { reason: String(newReason || '').trim() || 'Account restricted by administrator' });
-      }
-      return item;
-    });
-    if (found && await saveBlockedEmails(nextList)) {
-      if (typeof logAuditEvent === 'function') {
-        logAuditEvent({
-          action: 'admin.update_block_reason',
-          targetType: 'account',
-          targetId: em,
-          actorRole: 'officer_admin',
-          details: { reason: String(newReason || '').trim() }
-        });
-      }
-      if (typeof showToast === 'function') showToast('Updated blocking reason for ' + em, 'success');
-      renderBlockedEmailsList();
-    }
+    if (!await saveBlockedEmailChange('update_reason', em, newReason)) return false;
+    if (typeof showToast === 'function') showToast('Updated blocking reason for ' + em, 'success');
+    renderBlockedEmailsList();
+    return true;
   }
 
   function toggleBlockedEmailsEditMode() {
@@ -5321,7 +5239,6 @@
     global.selectAllRbacPerms        = selectAllRbacPerms;
     global.saveMemberRbacPermissions = saveMemberRbacPermissions;
     global.loadBlockedEmails         = loadBlockedEmails;
-    global.saveBlockedEmails         = saveBlockedEmails;
     global.addBlockedEmail           = addBlockedEmail;
     global.removeBlockedEmail        = removeBlockedEmail;
     global.updateBlockedEmailReason  = updateBlockedEmailReason;
@@ -5470,7 +5387,6 @@
       selectAllRbacPerms: selectAllRbacPerms,
       saveMemberRbacPermissions: saveMemberRbacPermissions,
       loadBlockedEmails: loadBlockedEmails,
-      saveBlockedEmails: saveBlockedEmails,
       addBlockedEmail: addBlockedEmail,
       removeBlockedEmail: removeBlockedEmail,
       updateBlockedEmailReason: updateBlockedEmailReason,

@@ -47,7 +47,8 @@
 
   function activeToken() {
     const signedIn = savedSignIn();
-    return signedIn?.email === email() && Date.parse(signedIn.expiresAt) > Date.now() ? signedIn.token : '';
+    return signedIn?.email === email() && (!signedIn.memberIc || signedIn.memberIc === member()) &&
+      Date.parse(signedIn.expiresAt) > Date.now() ? signedIn.token : '';
   }
 
   async function request(action, values = {}, timeout = 8000) {
@@ -77,18 +78,34 @@
       (remember !== false ? localStorage : sessionStorage).setItem(signInKey, JSON.stringify({
         token: session.token,
         expiresAt: session.expiresAt,
-        email: cleanEmail
+        email: cleanEmail,
+        memberIc: session.memberIc
       }));
     } catch (_) {}
     return session.token;
   }
 
-  async function authorize(memberEmail, password, remember, timeout = 3500) {
+  async function authorize(memberEmail, password, remember, timeout = 3500, memberId) {
     if (!memberEmail || !password) return '';
     const version = sessionVersion;
-    const result = await request('session', { email: memberEmail, password, remember }, timeout);
+    const result = await request('session', { email: memberEmail, password, remember, member: memberId }, timeout);
     if (version !== sessionVersion) return '';
     return saveSession(memberEmail, result, remember);
+  }
+
+  async function updateMemberProfile(memberId, updates) {
+    const token = activeToken();
+    if (!token || !memberId || memberId !== member()) {
+      const error = new Error('Sign in again to update your profile.');
+      error.status = 401;
+      throw error;
+    }
+    const client = window.getSupaClient?.() || window.supa;
+    if (typeof client?.rpc !== 'function') throw new Error('Member service unavailable.');
+    const saved = await client.rpc('rpc_update_member_profile', {
+      p_token: token, p_member_id: memberId, p_updates: updates
+    });
+    if (saved !== true) throw new Error('Profile update was not confirmed.');
   }
 
   function readPortalSettings() {
@@ -176,7 +193,7 @@
         });
         if (!password) throw new Error('Notification setup cancelled.');
         if (version !== sessionVersion || currentMember !== member()) throw new Error('Sign in again to enable notifications.');
-        token = await authorize(currentEmail, password, sessionGet('remember') !== false, 8000);
+        token = await authorize(currentEmail, password, sessionGet('remember') !== false, 8000, currentMember);
       }
       if (!token || version !== sessionVersion || currentMember !== member()) throw new Error('Sign in again to enable notifications.');
       await request('register', { token, member: currentMember, deviceKey, subscription: subscription.toJSON() });
@@ -281,7 +298,7 @@
         confirmText: 'Continue'
       });
       if (password && checkoutMember() === memberId) {
-        token = await authorize(email(), password, false, 8000);
+        token = await authorize(email(), password, false, 8000, member());
       }
     }
     if (!token || checkoutMember() !== memberId) throw new Error('Portal verification is required.');
@@ -319,7 +336,7 @@
       subtitle: 'Verify your account to access this form signature.',
       confirmText: 'Continue'
     });
-    return password && email() === account ? authorize(account, password, false, 8000) : '';
+    return password && email() === account ? authorize(account, password, false, 8000, member()) : '';
   }
 
   async function uploadFormSignature(order, formId, index, pngDataUrl) {
@@ -385,6 +402,11 @@
     return readPortalSettings().then(settings => settings.taskBriefsEnabled === true).catch(() => null);
   }
 
-  window.PortalWebPush = { isIOS, supportsBackgroundPush, isEnabled, readyForSetup, authorize, saveSession, enable, disable, signOut, test, notify, uploadPaymentProof, viewPaymentProof, deleteUniformOrder, uploadFormSignature, viewFormSignature, taskRequest, taskBriefsAvailable };
+  async function parentTaskWritesAvailable() {
+    if (!endpoint) return false;
+    return readPortalSettings().then(settings => settings.taskParentWritesEnabled === true).catch(() => null);
+  }
+
+  window.PortalWebPush = { isIOS, supportsBackgroundPush, isEnabled, readyForSetup, authorize, saveSession, enable, disable, signOut, test, notify, uploadPaymentProof, viewPaymentProof, deleteUniformOrder, uploadFormSignature, viewFormSignature, taskRequest, taskBriefsAvailable, parentTaskWritesAvailable, updateMemberProfile };
   prepare();
 })();
