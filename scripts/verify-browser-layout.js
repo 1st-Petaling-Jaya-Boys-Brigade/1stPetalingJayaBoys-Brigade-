@@ -1041,7 +1041,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261201d'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261202a'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1056,7 +1056,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261201d'
+          remotePortalVersion: '20261202a'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1087,7 +1087,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261201d',
+      portalVersion: '20261202a',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -5372,6 +5372,112 @@ async function getJson(url) {
     assert.strictEqual(dlRes.memberPageActive, true, 'Order status notification click must navigate to Member Hub (My Orders)');
     assert.strictEqual(dlRes.forumPageActive, true, 'Forum reply notification click must navigate to Support Forum');
     console.log('  ✔ Mobile & portal notification click deep-link routing verified across Home, Tasks, Member Orders, and Forum');
+
+    const sharedTaskDiag = await sendCmd('Runtime.evaluate', {
+      expression: `(async () => {
+        const originalClient = getSupaClient;
+        const originalRequest = window.PortalWebPush.taskRequest;
+        const originalCapability = window.PortalWebPush.taskBriefsAvailable;
+        const originalProfileRefresh = refreshLoggedInUserProfile;
+        const originalDepartment = sessionGet('department');
+        const childId = 'a8eb3404-b486-4fd4-898a-0670c25b08e5';
+        const parent = { id: '741', title: 'Shared route parent', project_name: 'Portal Development',
+          department: 'hq', status: 'todo', priority: 'medium', parent_task_id: null };
+        const child = { ...parent, id: childId, parent_task_id: parent.id, title: 'Clickable subtask' };
+        const title = () => document.getElementById('tdm-title').textContent;
+        const modal = document.getElementById('task-detail-modal');
+        const waitFor = async (condition) => {
+          for (let i = 0; i < 60 && !condition(); i++) await new Promise(resolve => setTimeout(resolve, 16));
+          return Boolean(condition());
+        };
+        try {
+          getSupaClient = () => ({
+            get: async (path) => {
+              if (String(path).startsWith('bb_tasks?')) return [parent];
+              if (String(path).startsWith('bb_members?')) return [{
+                ic: sessionGet('ic'), email: sessionGet('email'), name: sessionGet('name'),
+                department: 'HQ', rank: 'Sergeant', section: 'Senior'
+              }];
+              return [];
+            },
+            patch: async () => [],
+            post: async () => []
+          });
+          window.PortalWebPush.taskRequest = async (action, values) => {
+            if (action === 'task_children') return { tasks: [child], hasMore: false };
+            if (action === 'task_brief') {
+              if (values.id === childId) return { task: child, parent };
+              if (values.id === parent.id) return { task: parent, parent: null };
+              throw Object.assign(new Error('Not found'), { status: 404 });
+            }
+            if (action === 'task_child_patch') {
+              Object.assign(child, values.patch);
+              return { saved: true, task: child };
+            }
+          };
+          _taskBriefServiceDisabled = false;
+          _linkedSubtaskFetchedAt = 0;
+          window.PortalWebPush.taskBriefsAvailable = async () => true;
+          switchTabNav('home', true);
+          sessionSet('department', '', { localOnly: true });
+          let refreshedProfile = false;
+          refreshLoggedInUserProfile = async () => {
+            await new Promise(resolve => setTimeout(resolve, 40));
+            sessionSet('department', 'HQ', { localOnly: true });
+            refreshedProfile = true;
+          };
+          history.replaceState({}, '', '#tasks/old-project/OLD-1?task=' + parent.id);
+          handleHashNavigation();
+          const opensParent = await waitFor(() => modal.style.display !== 'none' && title() === parent.title);
+          const refreshedBeforeOpening = refreshedProfile && opensParent;
+          const childLink = await waitFor(() => document.querySelector('.tb-subtask-title'));
+          const canCopy = !document.querySelector('.task-brief-copy-btn').hidden;
+          document.querySelector('.tb-subtask-title')?.click();
+          const opensChild = await waitFor(() => title() === child.title);
+          await fetchAllRemoteTasks(true, { cache: false });
+          const survivesParentRefresh = modal.style.display !== 'none' && title() === child.title;
+          const parentLink = document.querySelector('.task-brief-parent-link');
+          const hasParent = !parentLink.hidden && parentLink.hash.includes('task=' + parent.id);
+          await saveTaskField(childId, 'estimate', '2h');
+          const savesChildEstimate = child.estimate === '2h';
+          parentLink.click();
+          const returnsToParent = await waitFor(() => title() === parent.title);
+          closeTaskDetail();
+          const projectHidesChildren = !document.querySelector('#tasks-columns [data-task-id="' + childId + '"]');
+          toggleProjectSubtasks();
+          const projectShowsChildren = !!document.querySelector('#tasks-columns [data-task-id="' + childId + '"]');
+          toggleProjectSubtasks();
+          setTasksViewMode('mytasks');
+          setMyTasksScopeFilter('all');
+          const tasksIncludeChildren = getFilteredMyTasks().filtered.some(task => task.id === childId);
+          window.location.hash = '#tasks/portal-development/MISSING-1?task=832';
+          await waitFor(() => document.body.textContent.includes('This task is unavailable'));
+          const missingStaysClosed = modal.style.display === 'none';
+          return { opensParent, childLink, canCopy, opensChild, hasParent, savesChildEstimate, returnsToParent,
+            projectHidesChildren, projectShowsChildren, tasksIncludeChildren, missingStaysClosed, survivesParentRefresh,
+            refreshedBeforeOpening };
+        } finally {
+          closeTaskDetail();
+          getSupaClient = originalClient;
+          window.PortalWebPush.taskRequest = originalRequest;
+          window.PortalWebPush.taskBriefsAvailable = originalCapability;
+          refreshLoggedInUserProfile = originalProfileRefresh;
+          sessionSet('department', originalDepartment, { localOnly: true });
+          _linkedSubtasks.clear();
+          delete _taskMap[childId];
+          _linkedSubtaskFetchedAt = 0;
+          _taskBriefServiceEnabled = false;
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    assert.deepStrictEqual(sharedTaskDiag.result?.value, {
+      opensParent: true, childLink: true, canCopy: true, opensChild: true, hasParent: true,
+      savesChildEstimate: true, returnsToParent: true, projectHidesChildren: true, projectShowsChildren: true,
+      tasksIncludeChildren: true, missingStaysClosed: true, survivesParentRefresh: true, refreshedBeforeOpening: true
+    }, 'Shared routes must resolve by saved ID and open, update, and return from a subtask brief');
+    console.log('  ✔ Shared task URLs, nested subtask navigation, scoped save, and missing tasks verified');
 
     // ── Project Calendar View & All-Tasks 3-View Overview (Desktop + Mobile 390px) ──
     await sendCmd('Emulation.clearDeviceMetricsOverride');

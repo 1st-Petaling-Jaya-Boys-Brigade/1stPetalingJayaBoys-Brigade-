@@ -10,6 +10,7 @@
   let registration;
   let applicationKey;
   let pendingKey;
+  let portalSettings;
   let changeInProgress;
   let sessionVersion = 0;
 
@@ -56,7 +57,7 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...values, action }),
       credentials: 'omit',
-      keepalive: action !== 'session',
+      keepalive: action !== 'session' && !action.startsWith('task_'),
       signal: AbortSignal.timeout(timeout)
     });
     if (!response.ok) {
@@ -90,14 +91,25 @@
     return saveSession(memberEmail, result, remember);
   }
 
+  function readPortalSettings() {
+    if (!portalSettings) {
+      portalSettings = fetch(endpoint, { credentials: 'omit', signal: AbortSignal.timeout(8000) })
+        .then(response => {
+          if (!response.ok) throw new Error('Portal service is unavailable.');
+          return response.json();
+        }).catch(error => {
+          portalSettings = null;
+          throw error;
+        });
+    }
+    return portalSettings;
+  }
+
   function prepare() {
     if (!pendingKey && endpoint && supportsBackgroundPush()) {
       pendingKey = Promise.all([
         navigator.serviceWorker.ready,
-        fetch(endpoint, { credentials: 'omit', signal: AbortSignal.timeout(8000) }).then(response => {
-          if (!response.ok) throw new Error('Push service is unavailable.');
-          return response.json();
-        })
+        readPortalSettings()
       ]).then(([ready, settings]) => {
         const key = settings.applicationServerKey;
         if (typeof key !== 'string' || !/^[\w-]{87}$/.test(key)) throw new Error('Invalid application server key.');
@@ -106,6 +118,7 @@
         return true;
       }).catch(() => {
         pendingKey = null;
+        portalSettings = null;
         return false;
       });
     }
@@ -356,6 +369,22 @@
     return request('uniform_order_delete', { order, member: memberId, token: adminToken });
   }
 
-  window.PortalWebPush = { isIOS, supportsBackgroundPush, isEnabled, readyForSetup, authorize, saveSession, enable, disable, signOut, test, notify, uploadPaymentProof, viewPaymentProof, deleteUniformOrder, uploadFormSignature, viewFormSignature };
+  async function taskRequest(action, values) {
+    const token = activeToken();
+    const memberId = member();
+    if (!token || !memberId) {
+      const error = new Error('Sign in again to access Tasks.');
+      error.status = 401;
+      throw error;
+    }
+    return request(action, { ...values, member: memberId, token });
+  }
+
+  async function taskBriefsAvailable() {
+    if (!endpoint) return false;
+    return readPortalSettings().then(settings => settings.taskBriefsEnabled === true).catch(() => null);
+  }
+
+  window.PortalWebPush = { isIOS, supportsBackgroundPush, isEnabled, readyForSetup, authorize, saveSession, enable, disable, signOut, test, notify, uploadPaymentProof, viewPaymentProof, deleteUniformOrder, uploadFormSignature, viewFormSignature, taskRequest, taskBriefsAvailable };
   prepare();
 })();

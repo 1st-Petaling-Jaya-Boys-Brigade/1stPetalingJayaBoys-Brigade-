@@ -9116,6 +9116,46 @@ dialog.portal-update-dialog::backdrop {
   }
 }
 
+.task-brief-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-card-subtle);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.task-brief-copy-btn[hidden],
+.project-subtasks-filter[hidden],
+.task-brief-section[hidden],
+.tb-comment-box[hidden],
+.task-brief-parent-link[hidden],
+.task-brief-parent-separator[hidden] {
+  display: none;
+}
+
+.task-brief-parent-link,
+.tb-subtask-title {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.tb-linked-subtask {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.tb-subtask-title {
+  flex: 1;
+  padding: 8px 0;
+}
+
 .task-brief-delete-btn {
   background: var(--bg-card-subtle);
   border: 1px solid var(--border-subtle);
