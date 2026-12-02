@@ -1041,7 +1041,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261202b'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261202c'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1056,7 +1056,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261202b'
+          remotePortalVersion: '20261202c'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1087,7 +1087,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261202b',
+      portalVersion: '20261202c',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -5385,6 +5385,7 @@ async function getJson(url) {
         const parent = { id: '741', title: 'Shared route parent', project_name: 'Portal Development',
           department: 'hq', status: 'todo', priority: 'medium', parent_task_id: null };
         const child = { ...parent, id: childId, parent_task_id: parent.id, title: 'Clickable subtask', due_date: '2026-12-15' };
+        let checklist = [{ id: 'sub_test', text: 'Existing checklist item', completed: false }];
         const title = () => document.getElementById('tdm-title').textContent;
         const modal = document.getElementById('task-detail-modal');
         const waitFor = async (condition) => {
@@ -5395,11 +5396,19 @@ async function getJson(url) {
           getSupaClient = () => ({
             get: async (path) => {
               if (String(path).startsWith('bb_tasks?')) return [parent];
+              if (String(path).includes('bb_task_subtasks_' + parent.id)) {
+                return [{ key: 'bb_task_subtasks_' + parent.id, value: JSON.stringify(checklist) }];
+              }
               if (String(path).startsWith('bb_members?')) return [{
                 ic: sessionGet('ic'), email: sessionGet('email'), name: sessionGet('name'),
                 department: 'HQ', rank: 'Sergeant', section: 'Senior'
               }];
               return [];
+            },
+            safeConfigUpdate: async (key, update, options) => {
+              if (key !== 'bb_task_subtasks_' + parent.id || !options?.requireRemoteRead) throw new Error('Unexpected checklist write');
+              checklist = update(checklist);
+              return checklist;
             },
             patch: async () => [],
             post: async () => []
@@ -5481,9 +5490,49 @@ async function getJson(url) {
           window.location.hash = '#tasks/portal-development/MISSING-1?task=832';
           await waitFor(() => document.body.textContent.includes('This task is unavailable'));
           const missingStaysClosed = modal.style.display === 'none';
+          _taskBriefServiceEnabled = false;
+          _taskBriefServiceDisabled = true;
+          window.PortalWebPush.taskBriefsAvailable = async () => false;
+          window.PortalWebPush.taskRequest = () => { throw new Error('The compatibility path should not call the protected API'); };
+          history.replaceState({}, '', '#tasks');
+          setTasksViewMode('projects');
+          openProjectBoard(parent.project_name);
+          const projectUrl = location.hash === '#tasks/Portal%20Development';
+          openTaskDetail(parent.id);
+          const taskUrl = location.hash.endsWith('?task=' + parent.id);
+          const legacyCopyAvailable = !document.querySelector('.task-brief-copy-btn').hidden;
+          history.back();
+          const browserBackReturnsToProject = await waitFor(() => location.hash === '#tasks/Portal%20Development' && modal.style.display === 'none');
+          openTaskDetail(parent.id);
+          closeTaskDetail();
+          const returnToProjectUrl = location.hash === '#tasks/Portal%20Development';
+          setTasksViewMode('projects');
+          handleHashNavigation();
+          const sharedProjectOpensBoard = await waitFor(() => _tasksViewMode === 'board' && _activeProject === parent.project_name);
+          history.replaceState({}, '', '#tasks/older-slug/OLD-1?task=' + parent.id);
+          handleHashNavigation();
+          const legacyLinkOpensParent = await waitFor(() => modal.style.display !== 'none' && title() === parent.title);
+          const legacyRow = await waitFor(() => document.querySelector('button.tb-legacy-subtask'));
+          const checklistButton = document.querySelector('button.tb-legacy-subtask');
+          const opensChildWithoutInlineEditing = legacyRow && !checklistButton.querySelector('input,[contenteditable]');
+          checklistButton?.click();
+          const legacyForm = document.querySelector('.task-checklist-fields');
+          legacyForm.querySelector('.task-checklist-title').value = 'Edited checklist item';
+          legacyForm.querySelector('.task-checklist-status').value = 'completed';
+          document.querySelector('.task-checklist-save')?.click();
+          const legacyEditSaved = await waitFor(() => checklist[0]?.text === 'Edited checklist item' && checklist[0]?.completed);
+          await addActiveTaskSubtask('Second checklist item');
+          const legacyCreateSaved = checklist.length === 2 && checklist[1].text === 'Second checklist item';
+          document.querySelector('button.tb-legacy-subtask')?.click();
+          document.querySelector('.task-checklist-delete')?.click();
+          await waitFor(() => document.querySelector('#portal-modal-ok')?.textContent === 'Delete subtask');
+          document.querySelector('#portal-modal-ok')?.click();
+          const legacyDeleteSaved = await waitFor(() => checklist.length === 1 && checklist[0]?.text === 'Second checklist item');
           return { opensParent, childLink, canCopy, opensChild, hasParent, savesChildEstimate, returnsToParent,
             projectHidesChildren, projectShowsChildren, tasksIncludeChildren, missingStaysClosed, survivesParentRefresh,
-            refreshedBeforeOpening, rowHasMetadata, unassignedOutlineVisible, mobileRowFits, showsConfirmation, cancelLeavesOpen, confirmCompletesBoth };
+            refreshedBeforeOpening, rowHasMetadata, unassignedOutlineVisible, mobileRowFits, showsConfirmation, cancelLeavesOpen, confirmCompletesBoth,
+            projectUrl, taskUrl, legacyCopyAvailable, browserBackReturnsToProject, returnToProjectUrl, sharedProjectOpensBoard, legacyLinkOpensParent,
+            opensChildWithoutInlineEditing, legacyEditSaved, legacyCreateSaved, legacyDeleteSaved };
         } finally {
           closeTaskDetail();
           getSupaClient = originalClient;
@@ -5495,18 +5544,22 @@ async function getJson(url) {
           delete _taskMap[childId];
           _linkedSubtaskFetchedAt = 0;
           _taskBriefServiceEnabled = false;
+          _taskBriefServiceDisabled = false;
         }
       })()`,
       awaitPromise: true,
       returnByValue: true
     });
+    assert.ok(!sharedTaskDiag.exceptionDetails, sharedTaskDiag.exceptionDetails?.exception?.description || 'The task navigation browser fixture threw');
     assert.deepStrictEqual(sharedTaskDiag.result?.value, {
       opensParent: true, childLink: true, canCopy: true, opensChild: true, hasParent: true,
       savesChildEstimate: true, returnsToParent: true, projectHidesChildren: true, projectShowsChildren: true,
       tasksIncludeChildren: true, missingStaysClosed: true, survivesParentRefresh: true, refreshedBeforeOpening: true,
-      rowHasMetadata: true, unassignedOutlineVisible: true, mobileRowFits: true, showsConfirmation: true, cancelLeavesOpen: true, confirmCompletesBoth: true
+      rowHasMetadata: true, unassignedOutlineVisible: true, mobileRowFits: true, showsConfirmation: true, cancelLeavesOpen: true, confirmCompletesBoth: true,
+      projectUrl: true, taskUrl: true, legacyCopyAvailable: true, browserBackReturnsToProject: true, returnToProjectUrl: true, sharedProjectOpensBoard: true, legacyLinkOpensParent: true,
+      opensChildWithoutInlineEditing: true, legacyEditSaved: true, legacyCreateSaved: true, legacyDeleteSaved: true
     }, 'Shared routes must resolve by saved ID and open, update, and return from a subtask brief');
-    console.log('  ✔ Shared task URLs, 360px subtask rows, unassigned avatar, and cancel/confirm completion verified');
+    console.log('  ✔ Project and task URLs, legacy subtask editing, protected subtask rows, and cancel/confirm completion verified');
 
     // ── Project Calendar View & All-Tasks 3-View Overview (Desktop + Mobile 390px) ──
     await sendCmd('Emulation.clearDeviceMetricsOverride');

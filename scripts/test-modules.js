@@ -4234,6 +4234,33 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     '  ✔ supa.safeConfigUpdate updates bb_config blobs with snapshot tracking and concurrency lock'
   );
 
+  const checklistKey = 'bb_task_subtasks_test';
+  const checklistItem = { id: 'new-item', text: 'Second subtask' };
+  let checklistRow = null;
+  const checklistMethods = [];
+  const concurrentChecklist = {
+    get: async () => checklistRow ? [checklistRow] : [],
+    req: async (method, path, payload) => {
+      checklistMethods.push(method);
+      if (method === 'POST') {
+        assert.equal(path, 'bb_config');
+        checklistRow = { key: checklistKey, updated_at: '2026-12-02T08:00:00Z', value: '[{"id":"existing-item"}]' };
+        throw new Error('Duplicate key');
+      }
+      assert.ok(path.includes('&updated_at=eq.'));
+      return [payload];
+    }
+  };
+  const updatedChecklist = await supaApi.supa.safeConfigUpdate.call(
+    concurrentChecklist, checklistKey, rows => (rows || []).concat(checklistItem), { requireRemoteRead: true, maxRetries: 2 }
+  );
+  assert.deepStrictEqual(checklistMethods, ['POST', 'PATCH']);
+  assert.deepStrictEqual(updatedChecklist, [{ id: 'existing-item' }, checklistItem]);
+  await assert.rejects(supaApi.supa.safeConfigUpdate.call({
+    get: async () => { throw new Error('Network unavailable'); },
+    req: async () => { assert.fail('Checklist writes require a successful read'); }
+  }, checklistKey, () => [], { requireRemoteRead: true, maxRetries: 1 }), /Config read could not be confirmed/);
+
   // 3. validateFormAnswers
   const sampleForm = {
     id: 'f_test',
@@ -4654,8 +4681,8 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
   );
   assert.strictEqual(
     swMod.CACHE_VERSION,
-    '20261202b',
-    'sw.js CACHE_VERSION must be 20261202b'
+    '20261202c',
+    'sw.js CACHE_VERSION must be 20261202c'
   );
 
   // 4g. Network-First navigation caching for HTML document app shell (fixes stale reload issue)
@@ -4683,7 +4710,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
   // 4i. Explicit browser reload requests (request.cache === 'reload' / 'no-cache') fetch fresh from network
   const reloadScriptReq = {
     method: 'GET',
-    url: 'https://localhost:3000/js/modules/arcade.js?v=20261202b',
+    url: 'https://localhost:3000/js/modules/arcade.js?v=20261202c',
     cache: 'reload'
   };
   let reloadFetchCalled = false;
@@ -7620,7 +7647,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
 
     // 6. index.html Navigation & Exact 385 Unique DOM IDs Invariant
     assert.ok(idxHtml.includes('data-nav="forum"'), 'index.html must include sidebar navigation button for Support Forum');
-    assert.ok(idxHtml.includes('js/modules/forum.js?v=20261202b'), 'index.html must load forum.js with cache bust version');
+    assert.ok(idxHtml.includes('js/modules/forum.js?v=20261202c'), 'index.html must load forum.js with cache bust version');
 
     const idMatches = idxHtml.match(/\bid=["']([^"']+)["']/g) || [];
     const extractedIds = idMatches.map(m => m.replace(/^id=["']/, '').slice(0, -1));
@@ -9108,12 +9135,12 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
 
     // 3. Service Worker Precaching of Sound Asset
     const swMod = require('../sw.js');
-    assert.strictEqual(swMod.CACHE_VERSION, '20261202b', 'Service Worker cache version must be 20261202b');
+    assert.strictEqual(swMod.CACHE_VERSION, '20261202c', 'Service Worker cache version must be 20261202c');
     assert.ok(
       swMod.PRECACHE_ASSETS.some(a => a.includes('Notification%20Sound_PopSound')),
       'PRECACHE_ASSETS in sw.js must precache notification sound effect'
     );
-    console.log('  ✔ Service Worker cache version 20261202b and sound effect precaching verified');
+    console.log('  ✔ Service Worker cache version 20261202c and sound effect precaching verified');
 
     // 4. Strict 385 Unique DOM IDs Invariant
     const idxHtmlCheck = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
@@ -10409,25 +10436,25 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     console.log('  ✔ clearPortalCache purges CacheStorage, cleans local state, and reports status');
 
     // 2. Service Worker Cache Version & Precache Alignment
-    assert.strictEqual(swMod.CACHE_VERSION, '20261202b', 'sw.js CACHE_VERSION must be 20261202b');
-    assert.strictEqual(swMod.STATIC_CACHE_NAME, 'bb-portal-static-20261202b', 'Static cache name must match version');
-    assert.strictEqual(swMod.DATA_CACHE_NAME, 'bb-portal-data-20261202b', 'Data cache name must match version');
+    assert.strictEqual(swMod.CACHE_VERSION, '20261202c', 'sw.js CACHE_VERSION must be 20261202c');
+    assert.strictEqual(swMod.STATIC_CACHE_NAME, 'bb-portal-static-20261202c', 'Static cache name must match version');
+    assert.strictEqual(swMod.DATA_CACHE_NAME, 'bb-portal-data-20261202c', 'Data cache name must match version');
 
     const swRaw = fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8');
     assert.ok(swRaw.includes("addEventListener('message'"), 'sw.js must implement message event listener');
     assert.ok(swRaw.includes('CLEAR_CACHES'), 'sw.js message listener must handle CLEAR_CACHES');
     assert.ok(swRaw.includes('SKIP_WAITING'), 'sw.js message listener must handle SKIP_WAITING');
-    console.log('  ✔ Service Worker 20261202b cache version and postMessage CLEAR_CACHES support verified');
+    console.log('  ✔ Service Worker 20261202c cache version and postMessage CLEAR_CACHES support verified');
 
     // 3. index.html Cache Query Strings Uniformity
     const indexRaw = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
     assert.ok(!indexRaw.includes('v=20261106a'), 'index.html must not contain obsolete v=20261106a parameters');
     assert.ok(!indexRaw.includes('v=20261106b'), 'index.html must not contain obsolete v=20261106b parameters');
-    assert.ok(indexRaw.includes('js/config.js?v=20261202b'), 'config.js must use v=20261202b');
-    assert.ok(indexRaw.includes('js/modules/forum.js?v=20261202b'), 'forum.js must use v=20261202b');
-    assert.ok(indexRaw.includes('css/variables.css?v=20261202b'), 'variables.css must use v=20261202b');
-    assert.ok(indexRaw.includes('css/base.css?v=20261202b'), 'base.css must use v=20261202b');
-    console.log('  ✔ index.html scripts and stylesheets strictly synchronized to ?v=20261202b');
+    assert.ok(indexRaw.includes('js/config.js?v=20261202c'), 'config.js must use v=20261202c');
+    assert.ok(indexRaw.includes('js/modules/forum.js?v=20261202c'), 'forum.js must use v=20261202c');
+    assert.ok(indexRaw.includes('css/variables.css?v=20261202c'), 'variables.css must use v=20261202c');
+    assert.ok(indexRaw.includes('css/base.css?v=20261202c'), 'base.css must use v=20261202c');
+    console.log('  ✔ index.html scripts and stylesheets strictly synchronized to ?v=20261202c');
   }
 
   // ── 44. Arcade Multi-Device Sync, Default Light Mode, Mobile Mentions & Bug Forum Screenshots ──
@@ -15991,84 +16018,12 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
   }
 
   // =========================================================================
-  // SUITE 83: Subtask Focus Integrity, Cloud Storage Attachments & Task Creation Durability
+  // SUITE 83: Cloud Storage Attachments & Task Creation Durability
   // =========================================================================
   {
-    console.log('\n--- Suite 83: Subtask Focus Integrity, Cloud Storage Attachments & Task Creation Durability ---');
+    console.log('\n--- Suite 83: Cloud Storage Attachments & Task Creation Durability ---');
     const tasksMod = require('../js/modules/tasks.js');
     const supaMod = require('../js/api/supabase.js');
-
-    // 1. Subtask Typing & Non-Destructive Focus Preservation
-    const testTaskId = 'task_suite83_focus';
-    tasksMod.saveTaskSubtasks(testTaskId, [
-      { id: 'sub_1', text: 'Draft agenda', completed: false },
-      { id: 'sub_2', text: 'Book logistics vehicle', completed: true }
-    ]);
-
-    // Setup mock DOM list container
-    const mockList = {
-      innerHTML: '',
-      children: [],
-      querySelectorAll: (sel) => {
-        if (sel === '.tb-subtask-item') {
-          return mockList.children;
-        }
-        return [];
-      },
-      querySelector: () => null,
-      contains: (el) => mockList.children.some(c => c === el || (c.span && c.span === el))
-    };
-
-    const mockSpan1 = {
-      textContent: 'Draft agenda',
-      style: { textDecoration: 'none', opacity: '1' }
-    };
-    const mockChk1 = { checked: false };
-    const mockItem1 = {
-      getAttribute: (attr) => attr === 'data-subtask-id' ? 'sub_1' : null,
-      querySelector: (sel) => sel.includes('checkbox') ? mockChk1 : (sel.includes('contenteditable') ? mockSpan1 : null),
-      span: mockSpan1
-    };
-
-    const mockSpan2 = {
-      textContent: 'Book logistics vehicle',
-      style: { textDecoration: 'line-through', opacity: '0.6' }
-    };
-    const mockChk2 = { checked: true };
-    const mockItem2 = {
-      getAttribute: (attr) => attr === 'data-subtask-id' ? 'sub_2' : null,
-      querySelector: (sel) => sel.includes('checkbox') ? mockChk2 : (sel.includes('contenteditable') ? mockSpan2 : null),
-      span: mockSpan2
-    };
-
-    mockList.children = [mockItem1, mockItem2];
-
-    const prevDoc = global.document;
-    global.document = {
-      querySelector: (sel) => {
-        if (sel === '.tb-subtasks-list') return mockList;
-        return null;
-      },
-      querySelectorAll: () => [],
-      activeElement: mockSpan1
-    };
-
-    // User types into subtask 1
-    mockSpan1.textContent = 'Draft agenda updated with details';
-    tasksMod.handleSubtaskTextInput(testTaskId, 'sub_1', mockSpan1);
-
-    const subtasksState = tasksMod.getTaskSubtasks(testTaskId);
-    assert.strictEqual(subtasksState[0].text, 'Draft agenda updated with details', 'In-memory subtask text updates instantly on input');
-
-    // While user is focused on mockSpan1, trigger renderTaskSubtasks
-    const prevInnerHTML = mockList.innerHTML;
-    tasksMod.renderTaskSubtasks(testTaskId);
-    // Non-destructive update must NOT overwrite innerHTML or destroy mockSpan1
-    assert.strictEqual(mockList.innerHTML, prevInnerHTML, 'Non-destructive live patching preserves active DOM elements without wiping innerHTML');
-    console.log('  ✔ Subtask typing updates in-memory immediately without cursor focus disruption');
-
-    // Restore original document
-    global.document = prevDoc;
 
     // 2. Cloud Storage Attachments & Session Scoped Blob Protection
     let openedUrl = null;
@@ -19101,11 +19056,11 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(compCss102.includes('#page-parade.page,\n  #page-parade.page.active {\n    padding-top: 12px !important;'), 'Calendar tab must align top padding (12px) with all other mobile tabs');
 
     // 3. Cache version bumped consistently and strict 385 DOM IDs preserved
-    assert.ok(swSrc102.includes("const CACHE_VERSION = '20261202b';"), 'sw.js must bump CACHE_VERSION to 20261202b');
-    assert.ok(indexHtml102.includes('css/base.css?v=20261202b') && indexHtml102.includes('css/components.css?v=20261202b'), 'index.html must reference cache-busted 20261202b CSS assets');
+    assert.ok(swSrc102.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
+    assert.ok(indexHtml102.includes('css/base.css?v=20261202c') && indexHtml102.includes('css/components.css?v=20261202c'), 'index.html must reference cache-busted 20261202c CSS assets');
     const ids102 = (indexHtml102.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids102).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
-    console.log('  ✔ Unified mobile tab fitting rules across all portal tabs, cache version 20261202b, and 385 DOM IDs verified');
+    console.log('  ✔ Unified mobile tab fitting rules across all portal tabs, cache version 20261202c, and 385 DOM IDs verified');
   }
 
   // --- Suite 103: Mobile Uniform Store 2-Column Grid & Full Product Detail Dialog ---
@@ -19190,11 +19145,11 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     const mobileHeaderBlock104 = navCss104.slice(navCss104.indexOf('@media (max-width: 1023px)'));
     assert.ok(mobileHeaderBlock104.includes('background: var(--bg-card) !important;'), 'Mobile .nav header must use solid opaque var(--bg-card) background');
     assert.ok(mobileHeaderBlock104.includes('backdrop-filter: none !important;'), 'Mobile .nav header must disable translucent backdrop-filter');
-    assert.ok(swSrc104.includes("const CACHE_VERSION = '20261202b';"), 'sw.js must bump CACHE_VERSION to 20261202b');
-    assert.ok(indexHtml104.includes('css/nav.css?v=20261202b'), 'index.html must reference cache-busted 20261202b nav.css');
+    assert.ok(swSrc104.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
+    assert.ok(indexHtml104.includes('css/nav.css?v=20261202c'), 'index.html must reference cache-busted 20261202c nav.css');
     const ids104 = (indexHtml104.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids104).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
-    console.log('  ✔ Mobile opaque top header bar rules, cache version 20261202b, and 385 DOM IDs verified');
+    console.log('  ✔ Mobile opaque top header bar rules, cache version 20261202c, and 385 DOM IDs verified');
   }
 
   // --- Suite 105: Login with Google (Server-Verified OAuth, Family Account Picker & "Couldn't find your Google Account" Dialog) ---
@@ -19352,7 +19307,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(compCss106.includes('body.tasks-board-viewport-lock .tasks-board-columns .task-col-body > * {\n  flex-shrink: 0;\n}'), 'Cards inside each scrolling column body must set flex-shrink: 0 so they never compress vertically');
     assert.ok(compCss106.includes('@supports not (scrollbar-color: auto) {') && compCss106.includes('scrollbar-color: var(--board-scrollbar-thumb) var(--board-scrollbar-track);'), 'Bottom horizontal board scrollbar must use standard scrollbar-color with @supports fallback');
     assert.ok(indexHtml106.includes('syncTasksBoardViewportLock()'), 'index.html switchTab must sync tasks board viewport lock on tab transitions');
-    assert.ok(swSrc106.includes("const CACHE_VERSION = '20261202b';"), 'sw.js must bump CACHE_VERSION to 20261202b');
+    assert.ok(swSrc106.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
     const ids106 = (indexHtml106.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids106).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
 
@@ -19473,7 +19428,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(!idx107.includes('PDPA 2010') && !idx107.includes('COPPA guidelines'), 'Privacy modal must not contain COPPA or PDPA copy');
     assert.ok(!forum107.includes('Under COPPA') && !forum107.includes('PDPA 2010'), 'Stedfast Helper FAQ must not reference removed COPPA/PDPA registration flow');
     assert.ok(!att107.includes('(PDPA / COPPA)'), 'Attendance integration summary must not reference PDPA / COPPA');
-    assert.ok(sw107.includes("const CACHE_VERSION = '20261202b';"), 'sw.js must bump CACHE_VERSION to 20261202b');
+    assert.ok(sw107.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
     const ids107 = (idx107.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids107).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Registration COPPA/PDPA box removed, onboarding T&C preserved, and 385 DOM IDs verified');
@@ -19529,7 +19484,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.strictEqual(restored108.consent, undefined, 'Legacy stored consent filter must be stripped on restore');
     await adminModule.clearAllAdminMemberFilters();
 
-    assert.ok(sw108.includes("const CACHE_VERSION = '20261202b';"), 'sw.js must bump CACHE_VERSION to 20261202b');
+    assert.ok(sw108.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
     const ids108 = (idx108.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids108).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Admin Members Management COPPA/PDPA controls, table column & filters removed with 385 DOM IDs preserved');
@@ -19634,7 +19589,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     if (origGoogle109 === undefined) delete global.window.google; else global.window.google = origGoogle109;
     if (origGoogleCfg109 === undefined) delete global.window.__GOOGLE_AUTH_CONFIG__; else global.window.__GOOGLE_AUTH_CONFIG__ = origGoogleCfg109;
 
-    assert.ok(sw109.includes("const CACHE_VERSION = '20261202b';"), 'sw.js must bump CACHE_VERSION to 20261202b');
+    assert.ok(sw109.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
     const ids109 = (idx109.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids109).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Google Sign-In Android APK deep-link bridge, PWA redirect_uri normalization, Referrer-Policy & 385 DOM IDs verified');
@@ -19674,7 +19629,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
       versionCode: 1106,
       minNativeVersionCode: 1106,
       versionName: '1.0.106',
-      portalVersion: '20261202b',
+      portalVersion: '20261202c',
       commitSha: '1234567890ab',
       sha256: 'a'.repeat(64),
       sizeBytes: 12345678,
@@ -19690,9 +19645,9 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.throws(() => buildApkVersionManifest({ versionCode: 1106, sha256: 'short', sizeBytes: 100, bundleSha256: 'c'.repeat(64), bundleSizeBytes: 100 }), /SHA-256/);
 
     // 4. Synchronized portal version & CSS dialog safeguards
-    assert.strictEqual(cfg110.PORTAL_APP_VERSION, '20261202b', 'js/config.js PORTAL_APP_VERSION must match sw.js CACHE_VERSION');
+    assert.strictEqual(cfg110.PORTAL_APP_VERSION, '20261202c', 'js/config.js PORTAL_APP_VERSION must match sw.js CACHE_VERSION');
     assert.ok(cfg110.PORTAL_APK_MANIFEST_URL.endsWith('/releases/download/v1.0.0/app-version.json'));
-    assert.ok(sw110.includes("const CACHE_VERSION = '20261202b';"), 'sw.js must match 20261202b');
+    assert.ok(sw110.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must match 20261202c');
     assert.ok(idx110.includes('window.checkForPortalUpdates({ force: true })'), 'index.html SW updatefound listener must trigger immediate mandatory update check');
     assert.ok(compCss110.includes('dialog.portal-update-dialog[open] {\n  display: block;'), 'Mandatory update dialog display rule must be scoped to [open]');
     assert.ok(compCss110.includes('dialog.portal-update-dialog:modal {\n  overscroll-behavior: contain;') && compCss110.includes('dialog.portal-update-dialog::backdrop {'), 'Mandatory update dialog must prevent page scroll behind modal');
@@ -19703,7 +19658,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     const origPortalUpdate110 = global.window.PortalUpdate;
     const origCap110 = global.window.Capacitor;
     const origPortalVer110 = global.window.PORTAL_APP_VERSION;
-    global.window.PORTAL_APP_VERSION = '20261202b';
+    global.window.PORTAL_APP_VERSION = '20261202c';
 
     const installMod110 = require('../js/core/install.js');
     global.window.getInstalledPortalVersionInfo = installMod110.getInstalledPortalVersionInfo;
@@ -19853,7 +19808,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
       global.window.location = origLoc111;
     }
 
-    assert.ok(sw111.includes("const CACHE_VERSION = '20261202b';"), 'sw.js must bump CACHE_VERSION to 20261202b');
+    assert.ok(sw111.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
     const ids111 = (idx111.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids111).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Default Starting Tab removed from Settings & Onboarding, Home default verified, and 385 DOM IDs intact');
@@ -19893,8 +19848,8 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(navCss112.includes('.mobile-inbox-open .bottom-nav'), 'css/nav.css must keep .bottom-nav above fullscreen mobile Inbox');
     assert.ok(forumJs112.includes('closeNotificationDropdown'), 'toggleHelperAgent must coordinate mutual exclusion with desktop notification sidebar');
 
-    assert.ok(sw112.includes("const CACHE_VERSION = '20261202b';"), 'sw.js must bump CACHE_VERSION to 20261202b');
-    assert.ok(cfg112.includes("'20261202b'"), 'js/config.js must bump PORTAL_APP_VERSION to 20261202b');
+    assert.ok(sw112.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
+    assert.ok(cfg112.includes("'20261202c'"), 'js/config.js must bump PORTAL_APP_VERSION to 20261202c');
     console.log('  ✔ Responsive Notification Inbox (mobile fullscreen + desktop docked sidebar + 385 DOM IDs) verified');
   }
 
@@ -19932,7 +19887,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     // 4. Cache bump & strict 385 DOM IDs invariant
     const ids113 = (idx113.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids113).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
-    assert.ok(sw113.includes("const CACHE_VERSION = '20261202b';"), 'sw.js must bump CACHE_VERSION to 20261202b');
+    assert.ok(sw113.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
     console.log('  ✔ Simplified Update Modal, clean Inbox search UI, fullscreen mobile Stedfast, and 385 DOM IDs verified');
   }
 
@@ -20073,7 +20028,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(scriptV3.includes('function ensureTrackerStatusDropdown(trackerSheet)'), 'Apps Script v3 must configure Order Tracker Status dropdown validation');
     assert.ok(scriptV3.includes('function applyOrderStatusStyle(cell, statusUpper)'), 'Apps Script v3 must apply status cell colors in Order Tracker');
     assert.ok(scriptV3.includes('if (!updatedTracker && data.order)'), 'Apps Script v3 update_status must backfill missing rows when order fallback is sent');
-    assert.ok(sw114.includes("const CACHE_VERSION = '20261202b';"), 'sw.js must bump CACHE_VERSION to 20261202b');
+    assert.ok(sw114.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
     const ids114 = (idx114.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids114).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Uniform Order 5-status workflow (PENDING..CANCELLED), unrestricted transitions, Apps Script v3 & 385 DOM IDs verified');

@@ -280,6 +280,54 @@
     });
   }
 
+  function showTaskChecklistItemDialog(item, canEdit) {
+    return new Promise(function(resolve) {
+      var overlay = document.createElement('div');
+      overlay.className = 'portal-modal-overlay';
+      overlay.setAttribute('role', 'dialog');
+      overlay.setAttribute('aria-modal', 'true');
+      overlay.setAttribute('aria-label', 'Subtask');
+      var modal = document.createElement('div');
+      modal.className = 'portal-modal-card';
+      modal.innerHTML = '<div class="portal-modal-header"><h3>Subtask</h3></div>'
+        + '<div class="portal-modal-body task-checklist-fields">'
+        + '<label>Title<input class="form-input task-checklist-title" type="text" /></label>'
+        + '<label>Status<select class="form-input task-checklist-status"><option value="todo">To Do</option><option value="completed">Complete</option></select></label>'
+        + '</div><div class="portal-modal-actions">'
+        + (canEdit ? '<button type="button" class="portal-btn portal-btn-secondary task-checklist-delete">Delete subtask</button>' : '')
+        + '<button type="button" class="portal-btn portal-btn-secondary task-checklist-close">' + (canEdit ? 'Cancel' : 'Close') + '</button>'
+        + (canEdit ? '<button type="button" class="portal-btn portal-btn-primary task-checklist-save">Save</button>' : '')
+        + '</div>';
+      var title = modal.querySelector('.task-checklist-title');
+      var status = modal.querySelector('.task-checklist-status');
+      var cancel = modal.querySelector('.task-checklist-close');
+      var save = modal.querySelector('.task-checklist-save');
+      var remove = modal.querySelector('.task-checklist-delete');
+      title.value = item.text || 'Subtask';
+      title.readOnly = !canEdit;
+      status.value = item.completed ? 'completed' : 'todo';
+      status.disabled = !canEdit;
+      var deleting = false;
+      var initialHash = window.location.hash;
+      var closeOnNavigation = function() {
+        if (window.location.hash !== initialHash) cancel.click();
+      };
+      window.addEventListener('hashchange', closeOnNavigation);
+      window.addEventListener('popstate', closeOnNavigation);
+      remove?.addEventListener('click', function() {
+        deleting = true;
+        save.click();
+      });
+      mountPortalDialog(overlay, modal, canEdit ? title : cancel, cancel, save, null, function() {
+        return deleting ? { delete: true } : { text: title.value.trim(), completed: status.value === 'completed' };
+      }, function(result) {
+        window.removeEventListener('hashchange', closeOnNavigation);
+        window.removeEventListener('popstate', closeOnNavigation);
+        resolve(result);
+      });
+    });
+  }
+
   var portalDialogStack = [];
 
   function mountPortalDialog(overlay, modal, initialFocus, cancelButton, confirmButton, cancelResult, confirmedValue, resolve) {
@@ -2480,6 +2528,7 @@
     global.dismissToast = dismissToast;
     global.showConfirmModal = showConfirmModal;
     global.showPromptModal = showPromptModal;
+    global.showTaskChecklistItemDialog = showTaskChecklistItemDialog;
     global.ensureToastContainer = ensureToastContainer;
     global.initGlobalButtonDebounce = initGlobalButtonDebounce;
     global.withButtonLock = withButtonLock;
