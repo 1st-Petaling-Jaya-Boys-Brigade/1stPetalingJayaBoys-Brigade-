@@ -240,7 +240,7 @@ async function getJson(url) {
     });
     await new Promise(r => setTimeout(r, 200));
 
-    for (const width of [1204, 768, 320]) {
+    for (const width of [1204, 900, 768, 320]) {
       await sendCmd('Emulation.setDeviceMetricsOverride', { width, height: 799, deviceScaleFactor: 1, mobile: width <= 768 });
       const toolbarCheck = await sendCmd('Runtime.evaluate', {
         expression: `(async () => {
@@ -249,6 +249,11 @@ async function getJson(url) {
           const originalTasks = _allLoadedTasks;
           const originalTaskMap = { ..._taskMap };
           const toolbar = document.getElementById('task-board-toolbar');
+          const bounds = (element) => {
+            const { left, top, width, height } = element.getBoundingClientRect();
+            return [left, top, width, height];
+          };
+          const sameBounds = (first, next) => first.every((value, index) => Math.abs(value - next[index]) < 0.5);
           const project = 'Toolbar Test Project';
           const task = { id: 'TOOLBAR-1', project_name: project, title: 'Toolbar search result', department: 'hq', status: 'todo' };
           getSupaClient = () => ({
@@ -266,6 +271,7 @@ async function getJson(url) {
             const compactHeight = innerWidth <= 768 ? 74 : 64;
             projectsTab.click();
             const projectsHeight = toolbar.offsetHeight;
+            const projectsToolbar = bounds(toolbar);
             const projectsCompact = !tools.getClientRects().length && projectsHeight > 0 && projectsHeight <= compactHeight;
             const projectRow = document.querySelector('.project-row[data-project-name="' + project + '"]');
             const projectsDeleteVisible = Boolean(projectRow?.querySelector('button[aria-label="Delete Project"]')?.getClientRects().length);
@@ -273,6 +279,22 @@ async function getJson(url) {
             const tasksCompact = !tools.getClientRects().length && toolbar.offsetHeight > 0 && toolbar.offsetHeight <= compactHeight;
             const tasksAdd = document.querySelector('.my-tasks-container .projects-overview-header .task-primary-btn');
             const tasksAddVisible = Boolean(tasksAdd?.getClientRects().length);
+            const tasksToolbars = new Map();
+            const tasksControls = new Map();
+            const tasksContentTops = [];
+            for (const mode of ['list', 'board', 'calendar']) {
+              const selector = '.my-tasks-view-btn[data-mytasks-vmode="' + mode + '"]';
+              document.querySelector(selector).click();
+              if (document.querySelector(selector).getAttribute('aria-pressed') !== 'true') {
+                throw new Error('Could not switch the Tasks overview to ' + mode);
+              }
+              tasksToolbars.set(mode, bounds(toolbar));
+              tasksControls.set(mode, bounds(document.querySelector('.my-tasks-controls-row')));
+              tasksContentTops.push(document.querySelector('.my-tasks-view-body').getBoundingClientRect().top);
+            }
+            const overviewToolbarAligned = [...tasksToolbars.values()].every(box => sameBounds(projectsToolbar, box));
+            const tasksControlsAligned = [...tasksControls.values()].every(box => sameBounds(tasksControls.get('list'), box));
+            const tasksContentAligned = tasksContentTops.every(top => Math.abs(top - tasksContentTops[0]) < 0.5);
             openProjectBoard(project, { skipRemoteFetch: true });
             const layout = tools.querySelector('.project-board-view-toggle');
             const search = tools.querySelector('input[type="search"]');
@@ -287,12 +309,23 @@ async function getJson(url) {
             const boardCompact = innerWidth < 1000 || toolbarBox.height <= 66;
             const noExtraHeading = !toolbar.textContent.includes('Projects & Tasks');
             const noBoardDelete = !toolbar.querySelector('[aria-label="Delete Project"]');
+            const projectToolbars = new Map([['initialBoard', bounds(toolbar)]]);
+            const projectControls = [...toolbar.querySelectorAll('.project-board-view-toggle, .task-view-toggle, .task-refresh-btn, .task-primary-btn'), search];
+            const controlsBeforeSwitch = projectControls.map(bounds);
+            search.blur();
+            let projectControlsAligned = true;
             const modesWork = ['list', 'calendar', 'board'].every(mode => {
               const button = layout.querySelector('[data-proj-vmode="' + mode + '"]');
               button.click();
+              projectToolbars.set(mode, bounds(toolbar));
+              projectControlsAligned = projectControlsAligned &&
+                projectControls.every((control, index) => sameBounds(controlsBeforeSwitch[index], bounds(control)));
               const view = document.querySelector({ list: '.tasks-board-list-view', calendar: '.tasks-board-calendar-view', board: '#tasks-columns' }[mode]);
               return button.getAttribute('aria-pressed') === 'true' && view.getClientRects().length > 0;
             });
+            const projectToolbarAligned = [...projectToolbars.values()].every(box =>
+              sameBounds(projectToolbars.get('initialBoard'), box) &&
+              sameBounds(innerWidth >= 1024 ? projectsToolbar : projectsToolbar.slice(0, 3), box));
             const board = document.getElementById('tasks-columns');
             const taskVisible = board.textContent.includes(task.title);
             search.value = 'no matches here';
@@ -302,7 +335,9 @@ async function getJson(url) {
             search.dispatchEvent(new Event('input'));
             return { projectsCompact, projectsDeleteVisible, tasksCompact, tasksAddVisible, layoutBeforeSearch, boardFits,
               boardCompact, noExtraHeading, noBoardDelete, modesWork, searchWorks,
-              measurements: { projectsHeight, toolbarWidth: toolbarBox.width, viewportWidth: innerWidth } };
+              overviewToolbarAligned, tasksControlsAligned, tasksContentAligned, projectToolbarAligned, projectControlsAligned,
+              measurements: { projectsToolbar, tasksToolbars: Object.fromEntries(tasksToolbars),
+                projectToolbars: Object.fromEntries(projectToolbars) } };
           } finally {
             toolbar.querySelectorAll('[data-last-click]').forEach(button => button.removeAttribute('data-last-click'));
             setTasksViewMode('projects', { updateRoute: true });
@@ -324,7 +359,8 @@ async function getJson(url) {
       }
     }
     await sendCmd('Emulation.clearDeviceMetricsOverride');
-    console.log('  ✔ Compact Projects and Tasks toolbar, project controls, and viewport fit verified at 1204, 768, and 320px');
+    await evalWithRetry('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))', true);
+    console.log('  ✔ Projects, Tasks, and project toolbars stay aligned across Board, List, and Calendar at 1204, 900, 768, and 320px');
 
     // 1. Verify layout elements exist & unpack getBoundingClientRect
     const evalResult1 = await sendCmd('Runtime.evaluate', {
@@ -1129,7 +1165,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261203a'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261203b'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1144,7 +1180,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261203a'
+          remotePortalVersion: '20261203b'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1175,7 +1211,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261203a',
+      portalVersion: '20261203b',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,

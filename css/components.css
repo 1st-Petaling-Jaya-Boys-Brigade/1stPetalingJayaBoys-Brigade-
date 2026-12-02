@@ -3656,6 +3656,16 @@ dialog.google-not-found-dialog[open] {
   border-color: var(--border-card);
 }
 
+/* Share the same frame across task views, including when Kanban locks page scrolling. */
+html:has(#page-tasks.page.active) {
+  scrollbar-gutter: stable;
+}
+
+#page-tasks.page.active {
+  padding-top: 12px !important;
+  animation: none;
+}
+
 .task-board-header-unified,
 .task-board-toolbar {
   background: var(--bg-card);
@@ -3674,6 +3684,7 @@ dialog.google-not-found-dialog[open] {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
+  min-height: 40px;
 }
 
 .task-refresh-btn {
@@ -3964,19 +3975,15 @@ body.tasks-board-viewport-lock #page-tasks.page.active {
   flex: 1 1 0 !important;
   min-height: 0 !important;
   overflow: hidden !important;
-  padding-top: 12px !important;
   padding-bottom: 8px !important;
   display: flex !important;
   flex-direction: column !important;
   align-items: stretch !important;
-  animation: none !important;
-  transform: none !important;
   transition-property: none !important;
 }
 
 @media (max-width: 1023px) {
   body.tasks-board-viewport-lock #page-tasks.page.active {
-    padding-top: 10px !important;
     padding-bottom: calc(var(--dock-clearance, 76px) - 8px) !important;
   }
 }
@@ -4101,14 +4108,6 @@ body.tasks-board-viewport-lock .task-col-add-status-wrapper {
 
   body.tasks-board-viewport-lock #tasks-columns .task-col.mobile-active {
     display: flex !important;
-  }
-
-  body.tasks-board-viewport-lock .my-tasks-container > .projects-overview-header {
-    margin-bottom: 6px;
-  }
-
-  body.tasks-board-viewport-lock .my-tasks-container > .my-tasks-summary-strip {
-    margin-bottom: 6px;
   }
 }
 
@@ -15436,7 +15435,6 @@ body.light-theme .tb-mention-pill,
 
 /* ── Project List View (Image 2) ── */
 .tasks-board-list-view {
-  margin-top: 14px;
   width: 100%;
 }
 .proj-list-wrapper {
@@ -18447,7 +18445,6 @@ body.light-theme .tb-mention-pill,
 
 /* ── Project Calendar View & All-Tasks 3-View Overview (Board / List / Calendar) ── */
 .tasks-board-calendar-view {
-  margin-top: 14px;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
@@ -19825,6 +19822,10 @@ body.light-theme .tb-mention-pill,
     margin-bottom: 10px;
     gap: 10px;
     padding-inline: 2px;
+  }
+
+  #page-tasks .my-tasks-summary-strip {
+    margin-bottom: 6px;
   }
 
   #page-tasks .projects-overview-title {
