@@ -2290,20 +2290,6 @@ function getTaskBriefHash(task) {
   return buildTaskBriefHash(getTaskProjectName(task), formatTaskId(task, 0), task.id);
 }
 
-async function copyActiveTaskBriefLink() {
-  var hash = getTaskBriefHash(_taskMap[_activeDetailTaskId]);
-  if (!hash) return;
-  var link = 'https://1st-petaling-jaya-boys-brigade.github.io/1stPetalingJayaBoys-Brigade-/' + hash;
-  try {
-    await navigator.clipboard.writeText(link);
-    if (typeof showToast === 'function') showToast('Task link copied.', 'success');
-  } catch (_) {
-    if (typeof showPromptModal === 'function') {
-      await showPromptModal('Copy task link', 'Task link', link, { confirmText: 'Done' });
-    }
-  }
-}
-
 var _openingTaskBriefHash = '';
 var _linkedSubtasks = new Map();
 var _linkedSubtaskOwner = '';
@@ -2354,8 +2340,6 @@ function syncLinkedSubtaskControls() {
     filter.hidden = !_taskBriefServiceEnabled || _tasksViewMode !== 'board' || !_activeProject;
     filter.setAttribute('aria-pressed', String(_includeProjectSubtasks));
   }
-  var copy = document.querySelector('.task-brief-copy-btn');
-  if (copy) copy.hidden = !getTaskBriefHash(_taskMap[_activeDetailTaskId]);
 }
 
 function paintLinkedSubtaskLists() {
@@ -2483,7 +2467,48 @@ async function saveLinkedSubtaskContent(task, section, items, expected) {
 
 var _parentCompletions = new Set();
 
-// null means the installed portal still uses the legacy checklist path.
+function confirmOpenSubtaskCompletion(count) {
+  var label = count + (count === 1 ? ' subtask' : ' subtasks');
+  return showConfirmModal(
+    'This task has ' + count + (count === 1 ? ' open subtask. ' : ' open subtasks. ') +
+    'Completing it completes the open subtasks too. Reopening the main task keeps them complete.',
+    'Complete this task and its subtasks?',
+    { cancelText: 'Keep open', confirmText: 'Complete task and ' + label }
+  );
+}
+
+function incompleteChecklistItems(items) {
+  return items.filter(function(item) { return item?.id && !item.completed; });
+}
+
+async function completeLegacyTaskChecklist(id, owner) {
+  var key = 'bb_task_subtasks_' + id;
+  var client = getSupaClient();
+  var rows = await client.get('bb_config?key=eq.' + encodeURIComponent(key) + '&select=value', { cache: false });
+  if (!Array.isArray(rows)) throw new Error('Subtask list unavailable');
+  var value = rows[0]?.value;
+  var items = typeof value === 'string' ? JSON.parse(value) : value;
+  if (items != null && !Array.isArray(items)) throw new Error('Invalid subtask list');
+  if (syncLinkedSubtaskOwner() !== owner) return false;
+  var open = incompleteChecklistItems(items || []);
+  if (!open.length) return true;
+  if (!await confirmOpenSubtaskCompletion(open.length) || syncLinkedSubtaskOwner() !== owner) return false;
+
+  var approved = JSON.stringify(open);
+  var saved = await client.safeConfigUpdate(key, function(current) {
+    if (syncLinkedSubtaskOwner() !== owner || !Array.isArray(current) ||
+        JSON.stringify(incompleteChecklistItems(current)) !== approved) {
+      throw new Error('Subtasks changed while the confirmation was open');
+    }
+    return current.map(function(item) { return item?.id && !item.completed ? { ...item, completed: true } : item; });
+  }, { requireRemoteRead: true, maxRetries: 1 });
+  if (!Array.isArray(saved)) throw new Error('Subtask completion was not confirmed');
+  if (syncLinkedSubtaskOwner() !== owner) return false;
+  rememberTaskChecklist(id, saved);
+  return true;
+}
+
+// null sends the caller through its normal parent status save.
 async function completeParentWithSubtasks(task, status) {
   var api = typeof window !== 'undefined' && window.PortalWebPush;
   if (!task || task.parent_task_id || !getTaskBriefHash(task) || !api?.taskBriefsAvailable) return null;
@@ -2496,21 +2521,14 @@ async function completeParentWithSubtasks(task, status) {
   var owner = syncLinkedSubtaskOwner();
   try {
     var enabled = _taskBriefServiceEnabled || (!_taskBriefServiceDisabled && await api.taskBriefsAvailable());
-    if (enabled === false) return null;
     if (!owner || syncLinkedSubtaskOwner() !== owner) return false;
+    if (enabled === false) return await completeLegacyTaskChecklist(id, owner) ? null : false;
     if (enabled !== true) throw new Error('Task service is unavailable');
 
     var result = await api.taskRequest('task_parent_complete', { id: id, status: status });
     while (Number.isSafeInteger(result?.openCount) && result.openCount > 0 && result.confirmation) {
       if (syncLinkedSubtaskOwner() !== owner) return false;
-      var count = result.openCount;
-      var label = count + (count === 1 ? ' subtask' : ' subtasks');
-      var confirmed = await showConfirmModal(
-        'This task has ' + count + (count === 1 ? ' open subtask. ' : ' open subtasks. ') +
-        'Completing it completes both the main task and its open subtasks. Reopening the main task keeps the subtasks complete.',
-        'Complete this task and its subtasks?',
-        { cancelText: 'Keep open', confirmText: 'Complete task and ' + label }
-      );
+      var confirmed = await confirmOpenSubtaskCompletion(result.openCount);
       if (!confirmed || syncLinkedSubtaskOwner() !== owner) return false;
       result = await api.taskRequest('task_parent_complete', { id: id, status: status, confirmation: result.confirmation });
     }
@@ -5254,8 +5272,6 @@ function openTaskDetail(id, options) {
     modal.style.display = 'block';
     if (document.documentElement && document.documentElement.classList) document.documentElement.classList.add('task-brief-open');
     var closeButton = document.querySelector('.task-brief-close-btn');
-    var copyButton = document.querySelector('.task-brief-copy-btn');
-    if (copyButton) copyButton.hidden = !hash;
     document.querySelectorAll('[data-main-task-section]').forEach(function(section) {
       section.hidden = Boolean(t.parent_task_id);
     });
@@ -5870,6 +5886,22 @@ async function fetchRemoteTaskSubtasks(taskId, prefetchedRows) {
 
 var TASK_UNASSIGNED_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="3.2"/><path d="M6.5 19v-1.5A3.5 3.5 0 0 1 10 14h4a3.5 3.5 0 0 1 3.5 3.5V19"/></svg>';
 
+function paintSubtaskRow(row, code, task, project) {
+  var status = findProjectTaskStatus(task.status, getProjectStatuses(project));
+  var statusLabel = status?.label || STATUS_CONFIG[task.status]?.label || task.status || 'To Do';
+  var dateLabel = task.due_date ? formatTaskDueDateStr(task.due_date) : 'No due date';
+  var estimate = getTaskEstimate(task);
+  row.innerHTML = '<span class="tb-subtask-name"><span class="tb-subtask-code">' + escapeHtml(code) + '</span>'
+    + '<span class="tb-subtask-title">' + escapeHtml(task.title) + '</span></span>'
+    + getAssigneeAvatarHtml(task.assignee_name, task.assignee_ic, 24)
+    + '<span class="tb-subtask-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg>' + escapeHtml(dateLabel) + '</span>'
+    + '<span class="tb-subtask-estimate" title="Estimate">' + escapeHtml(estimate || '—') + '</span>'
+    + '<span class="tb-subtask-status" title="' + escapeHtml(statusLabel) + '"><span aria-hidden="true"></span>' + escapeHtml(statusLabel) + '</span>';
+  var color = status?.color || STATUS_CONFIG[task.status]?.color;
+  row.querySelector('.tb-subtask-status > span').style.backgroundColor = color === 'var(--text-secondary)' && task.status === 'todo'
+    ? STATUS_CONFIG.inprogress.color : color || '';
+}
+
 /**
  * Renders the interactive subtasks list in the task brief modal
  * @param {string|number} taskId
@@ -5888,18 +5920,7 @@ function renderTaskSubtasks(taskId) {
       var row = document.createElement('a');
       row.className = 'tb-subtask-item tb-linked-subtask';
       row.href = getTaskBriefHash(task);
-      var project = getTaskProjectName(task);
-      var status = findProjectTaskStatus(task.status, getProjectStatuses(project));
-      var statusLabel = status?.label || task.status || 'To Do';
-      var dateLabel = task.due_date ? formatTaskDueDateStr(task.due_date) : 'No due date';
-      var estimate = getTaskEstimate(task);
-      row.innerHTML = '<span class="tb-subtask-name"><span class="tb-subtask-code">' + escapeHtml(formatTaskId(task, 0)) + '</span>'
-        + '<span class="tb-subtask-title">' + escapeHtml(task.title) + '</span></span>'
-        + getAssigneeAvatarHtml(task.assignee_name, task.assignee_ic, 24)
-        + '<span class="tb-subtask-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg>' + escapeHtml(dateLabel) + '</span>'
-        + '<span class="tb-subtask-estimate" title="Estimate">' + escapeHtml(estimate || '—') + '</span>'
-        + '<span class="tb-subtask-status" title="' + escapeHtml(statusLabel) + '"><span aria-hidden="true"></span>' + escapeHtml(statusLabel) + '</span>';
-      if (status?.color) row.querySelector('.tb-subtask-status > span').style.backgroundColor = status.color;
+      paintSubtaskRow(row, formatTaskId(task, 0), task, getTaskProjectName(task));
       list.append(row);
     });
     return;
@@ -5918,20 +5939,19 @@ function renderTaskSubtasks(taskId) {
   }
 
   var focusedId = list.contains(document.activeElement) ? document.activeElement.dataset.subtaskId : null;
+  var parent = _taskMap[tid];
+  var parentCode = formatTaskId(parent, 0);
+  var project = getTaskProjectName(parent);
   list.replaceChildren();
-  subtasks.forEach(function(item) {
+  subtasks.forEach(function(item, index) {
     if (!item?.id) return;
     var row = document.createElement('button');
     row.type = 'button';
     row.dataset.subtaskId = String(item.id);
     row.className = 'tb-subtask-item tb-linked-subtask tb-legacy-subtask';
-    var title = document.createElement('span');
-    title.className = 'tb-subtask-title';
-    title.textContent = item.text || 'Subtask';
-    var status = document.createElement('span');
-    status.className = 'tb-subtask-status';
-    status.textContent = item.completed ? 'Complete' : 'To Do';
-    row.append(title, status);
+    paintSubtaskRow(row, parentCode + '-' + (index + 1), {
+      title: item.text || 'Subtask', status: item.completed ? 'completed' : 'todo'
+    }, project);
     row.addEventListener('click', function() { void openTaskChecklistItem(tid, item); });
     list.append(row);
     if (row.dataset.subtaskId === focusedId) row.focus({ preventScroll: true });
@@ -5974,18 +5994,22 @@ async function commitTaskChecklist(tid, owner, change) {
       return change(items || []);
     }, { requireRemoteRead: true });
     if (!Array.isArray(saved) || syncLinkedSubtaskOwner() !== owner) return;
-    _taskSubtasksMap[tid] = saved;
-    if (window._taskSubtasksMap) window._taskSubtasksMap[tid] = saved;
-    var task = _taskMap[tid];
-    if (task) task.subtasks = saved;
-    try { localStorage.setItem(key, JSON.stringify(saved)); } catch (_) {}
-    publishTaskSubtaskChanges(tid, saved);
-    if (String(_activeDetailTaskId) === tid) renderTaskSubtasks(tid);
+    rememberTaskChecklist(tid, saved);
   } catch (_) {
     if (syncLinkedSubtaskOwner() !== owner) return;
     if (typeof showToast === 'function') showToast('Could not save the subtask change. Reopen it and try again.', 'warning');
     void fetchRemoteTaskSubtasks(tid);
   }
+}
+
+function rememberTaskChecklist(tid, items) {
+  _taskSubtasksMap[tid] = items;
+  if (window._taskSubtasksMap) window._taskSubtasksMap[tid] = items;
+  var task = _taskMap[tid];
+  if (task) task.subtasks = items;
+  try { localStorage.setItem('bb_task_subtasks_' + tid, JSON.stringify(items)); } catch (_) {}
+  publishTaskSubtaskChanges(tid, items);
+  if (String(_activeDetailTaskId) === tid) renderTaskSubtasks(tid);
 }
 
 /**
@@ -10232,7 +10256,6 @@ if (typeof window !== 'undefined') {
   window.toggleMyTasksStatus        = toggleMyTasksStatus;
   window.toggleTaskCheckbox         = toggleTaskCheckbox;
   window.openTaskDetail             = openTaskDetail;
-  window.copyActiveTaskBriefLink    = copyActiveTaskBriefLink;
   window.openSharedTaskBrief        = openSharedTaskBrief;
   window.openSharedTaskProject      = openSharedTaskProject;
   window.refreshLinkedSubtasks      = refreshLinkedSubtasks;
