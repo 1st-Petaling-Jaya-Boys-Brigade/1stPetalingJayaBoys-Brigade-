@@ -28,6 +28,15 @@ test('shared subtask routes are distinct and carry the stored child ID', () => {
   assert.deepEqual(parseTaskBriefHash(hash), { id: childId, child: true });
 });
 
+test('existing checklist brief routes preserve exact parent and item identity', () => {
+  const id = 'legacy-9007199254740993-sub_CaseSensitive';
+  const hash = buildTaskBriefHash('Recruitment Programme', 'REC-1', id, 'REC-1-1');
+  assert.equal(hash, '#tasks/recruitment-programme/REC-1/REC-1-1?task=' + id);
+  assert.deepEqual(parseTaskBriefHash(hash), { id, child: true });
+  assert.equal(parseTaskBriefHash('#tasks/project/POR-12/S1?task=legacy-9223372036854775808-sub_S1'), null);
+  assert.equal(parseTaskBriefHash('#tasks/project/POR-12?task=' + id), null);
+});
+
 test('malformed, ambiguous and unsaved shared routes are refused', () => {
   [
     '#tasks', '#tasks/project/POR-12', '#tasks/project/POR-12?task=temp_1',

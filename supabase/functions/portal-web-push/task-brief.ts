@@ -1,4 +1,4 @@
-const taskActions = ['task_brief', 'task_children', 'task_child_create', 'task_child_patch', 'task_child_content', 'task_child_delete', 'task_parent_complete'] as const;
+const taskActions = ['task_brief', 'task_children', 'task_child_create', 'task_child_patch', 'task_child_content', 'task_child_comment', 'task_child_delete', 'task_parent_complete'] as const;
 type TaskAction = typeof taskActions[number];
 type TaskSession = { ic: string; tokenHash: string };
 type Fields = Record<string, unknown>;
@@ -109,6 +109,19 @@ function validContentSection(section: unknown, input: unknown, id: string): inpu
 
 export async function handleTaskRequest(action: TaskAction, data: Fields, session: TaskSession, database: Database): Promise<RequestResult> {
   const args: Fields = { p_action: action, p_actor_id: session.ic, p_token_hash: session.tokenHash };
+  if (action === 'task_child_comment') {
+    const { id, operation, comment } = data;
+    if (!isChildId(id) || (operation !== 'add' && operation !== 'edit' && operation !== 'delete') ||
+        !isFields(comment) || typeof comment.id !== 'string' || !/^cmt_[a-f0-9-]{36}$/i.test(comment.id) ||
+        (operation !== 'delete' && (!validText(comment.text, 2000) || !comment.text.trim()))) return invalid;
+    const result = await database('rpc/rpc_portal_task_child_comment', 'POST', {
+      p_actor_id: session.ic, p_token_hash: session.tokenHash, p_task_id: id.toLowerCase(),
+      p_operation: operation, p_comment_id: comment.id, p_text: operation === 'delete' ? null : comment.text,
+    });
+    if (typeof result.code === 'string') return taskErrors.get(result.code) || invalid;
+    if (isFields(result.task) && result.saved === true) return { status: 200, body: { task: result.task, saved: true } };
+    return { status: 502, body: { error: 'Portal service could not verify the comment' } };
+  }
   if (action === 'task_child_content') {
     const { id, section, items, expected } = data;
     if (!isChildId(id) || !validContentSection(section, items, id) || !validContentSection(section, expected, id)) return invalid;

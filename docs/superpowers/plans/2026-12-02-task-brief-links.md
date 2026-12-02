@@ -38,6 +38,8 @@
 
 Migration 053 adds link and attachment metadata to full child briefs. Migration 054 introduces verified parent task and project writes, including the completion guard. It uses the project routines from 043. Migration 055 introduces verified profile, password, and block-list writes. It depends on the admin session and permission helpers from 023 and 024, the portal session and rate limiter from 032, and the audit ledger from 043. Migration 056 binds protected task sessions to the exact member selected at sign-in. The updated `portal-web-push` and `portal-google-auth` functions issue those sessions. Existing email-only sessions need to sign in again before using protected operations.
 
+Migration 057 and the corresponding `portal-web-push` deployment add protected child comments. Child lists still load only the summary fields. While the production portal uses checklists, the full brief is stored under each existing checklist item's `brief` field, and links resolve using the original parent and item IDs. Reconcile this metadata, its comments, and its storage references alongside checklist titles and status before enabling the dedicated child table. Keep resolution of existing checklist links in the cutover test plan.
+
 ## Production rollout dependency
 
 Keep the production task flags off and hold publishing the updated client until its server operations are available. Production still allows old clients to write directly to tables used for tasks and membership. Installing 050 introduces cascading subtask deletion through the parent even with the feature flag off. Run the following checks before applying the task migrations or switching over production.
