@@ -4063,6 +4063,14 @@
 
   async function updateTaskStatus(id, status) {
     if (!await authorizeAdminMutation('tasks')) return false;
+    var task = _allAdminTasks.find(function(row) { return String(row.id) === String(id); });
+    if (typeof window.completeParentWithSubtasks === 'function') {
+      var completionResult = await window.completeParentWithSubtasks(task, status);
+      if (completionResult !== null) {
+        if (completionResult) renderAdminTasks(_adminTaskFilter);
+        return completionResult;
+      }
+    }
     var client = getSupabaseClient();
     if (!client || !client.patch) return;
     try {

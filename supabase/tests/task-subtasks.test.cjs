@@ -76,6 +76,7 @@ async function main() {
   await db.exec(migration);
   await db.exec(migration);
   await db.exec(readFileSync('supabase/migrations/051_subtask_due_notifications.sql','utf8'));
+  await db.exec(readFileSync('supabase/migrations/052_task_parent_completion.sql','utf8'));
 
   assert.equal((await db.query('select count(*)::int as count from public.bb_task_subtasks')).rows[0].count, 2);
   assert.equal((await db.query(`select count(*)::int as count from public.bb_config where key like 'bb_task_subtasks_%'`)).rows[0].count, 6);
@@ -84,6 +85,10 @@ async function main() {
     { legacy_id: 'sub_12_ac', title: 'Open checklist', status: 'todo' },
   ]);
   const fn = 'public.rpc_portal_task_brief_session(text, text, text, text, bigint, integer, integer, jsonb, jsonb)';
+  const completeFn = 'public.rpc_portal_task_parent_complete(text, text, text, text, text)';
+  for (const role of ['anon', 'authenticated']) {
+    assert.equal((await db.query("select has_function_privilege($1,$2,'execute') as allowed", [role, completeFn])).rows[0].allowed, false);
+  }
   for (const role of ['anon', 'authenticated']) {
     assert.deepEqual((await db.query(`select has_table_privilege($1,'public.bb_task_subtasks','select, insert, update, delete') as "table", has_function_privilege($1,$2,'execute') as rpc`, [role, fn])).rows[0], { table: false, rpc: false });
   }
@@ -166,9 +171,37 @@ async function main() {
   assert.deepEqual(notices.find(item => item.assignee_name === 'Child Assignee'), {
     due_day: '2025-01-05', assignee_ic: null, assignee_email: null, assignee_name: 'Child Assignee', reminder_kind: 'overdue',
   });
+  const complete = async (hash, who = 'logistics', confirmation = null, target = 'finished', parentId = '42') => (await db.query(
+    'select public.rpc_portal_task_parent_complete($1, $2, $3, $4, $5) as result',
+    [who + '@example.invalid', hash.repeat(64), parentId, target, confirmation],
+  )).rows[0].result;
+  await db.exec("update public.bb_tasks set status = 'todo' where id = 42");
+  assert.equal((await complete('b')).code, 'unauthenticated');
+  assert.equal((await complete('c', 'media')).code, 'forbidden');
+  assert.equal((await complete('a', 'logistics', null, 'todo')).code, 'invalid');
+  const preview = await complete('a');
+  assert.equal(preview.openCount, 2);
+  assert.equal((await signedBrief('logistics', 'a')).task.status, 'todo');
+  // A newly added child changes what the member must confirm.
+  await rpc('task_child_create', 'logistics', id, 42, 0, 100, { title: 'Changed during confirmation' });
+  const changed = await complete('a', 'logistics', preview.confirmation);
+  assert.equal(changed.openCount, 3);
+  assert.notEqual(changed.confirmation, preview.confirmation);
+  assert.equal((await signedBrief('logistics', 'a')).task.status, 'todo');
+  const finished = await complete('a', 'logistics', changed.confirmation);
+  assert.equal(finished.task.status, 'finished');
+  assert.equal(finished.completedSubtasks, 3);
+  assert.ok(finished.task.completed_at);
+  const afterCompletion = await rpc('task_children', 'logistics', null, 42);
+  assert.equal(afterCompletion.tasks.find(item => item.title === 'Legacy title').status, 'completed');
+  assert.equal(afterCompletion.tasks.filter(item => item.status === 'finished').length, 3);
+  assert.equal((await complete('a', 'logistics', changed.confirmation)).completedSubtasks, 0);
+  await db.exec("update public.bb_tasks set status = 'todo' where id = 42");
+  assert.deepEqual((await rpc('task_children', 'logistics', null, 42)).tasks, afterCompletion.tasks);
+  assert.equal((await complete('c', 'media', null, 'completed', '43')).completedSubtasks, 0);
   await db.exec('reset role; delete from public.bb_tasks where id = 42');
   assert.equal((await db.query('select count(*)::int as count from public.bb_task_subtasks')).rows[0].count, 0);
-  console.log('PostgreSQL task-subtask migration, role grants, import replay, paging, authorization, CRUD, cascade, weekly summary and reminders passed.');
+  console.log('PostgreSQL task-subtask migration, authorization, CRUD, atomic parent completion, weekly summary and reminders passed.');
 
   if (process.argv.includes('--benchmark')) {
     await db.exec(`

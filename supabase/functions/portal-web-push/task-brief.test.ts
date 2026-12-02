@@ -67,3 +67,22 @@ test('returns fixed error messages and confirms deletes only on the protected re
   assert.deepEqual(await handleTaskRequest('task_child_delete', { id: uuid }, actor,
     () => Promise.resolve({ deleted: true })), { status: 200, body: { deleted: true } });
 });
+
+test('parent completion passes a confirmation only for an exact main task ID', async () => {
+  const confirmation = 'a'.repeat(32);
+  assert.equal((await handleTaskRequest('task_parent_complete', { id: uuid, status: 'completed' }, actor, noDatabase)).status, 400);
+  assert.equal((await handleTaskRequest('task_parent_complete', { id: '42', status: 'completed', confirmation: true }, actor, noDatabase)).status, 400);
+  for (const approved of [null, confirmation]) {
+    const body = approved ? { task: { id: '42', status: 'completed' }, completedSubtasks: 2 } : { openCount: 2, confirmation };
+    const result = await handleTaskRequest('task_parent_complete', { id: '42', status: 'completed', confirmation: approved }, actor,
+      (path, method, args) => {
+        assert.equal(path, 'rpc/rpc_portal_task_parent_complete');
+        assert.equal(method, 'POST');
+        assert.equal(args.p_confirmation, approved);
+        assert.equal(args.p_status, 'completed');
+        assert.equal(args.p_token_hash, actor.tokenHash);
+        return Promise.resolve(body);
+      });
+    assert.deepEqual(result, { status: 200, body });
+  }
+});

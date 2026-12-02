@@ -2385,6 +2385,67 @@ async function saveLinkedSubtaskFields(task, patch) {
   }
 }
 
+var _parentCompletions = new Set();
+
+// null means the installed portal still uses the legacy checklist path.
+async function completeParentWithSubtasks(task, status) {
+  var api = typeof window !== 'undefined' && window.PortalWebPush;
+  if (!task || task.parent_task_id || !getTaskBriefHash(task) || !api?.taskBriefsAvailable) return null;
+  var project = getTaskProjectName(task);
+  status = normalizeTaskStatus(status, project);
+  if (!isTaskCompleted({ status: status }, project) || isTaskCompleted(task, project)) return null;
+  var id = String(task.id);
+  if (_parentCompletions.has(id)) return false;
+  _parentCompletions.add(id);
+  var owner = syncLinkedSubtaskOwner();
+  try {
+    var enabled = _taskBriefServiceEnabled || (!_taskBriefServiceDisabled && await api.taskBriefsAvailable());
+    if (enabled === false) return null;
+    if (!owner || syncLinkedSubtaskOwner() !== owner) return false;
+    if (enabled !== true) throw new Error('Task service is unavailable');
+
+    var result = await api.taskRequest('task_parent_complete', { id: id, status: status });
+    while (Number.isSafeInteger(result?.openCount) && result.openCount > 0 && result.confirmation) {
+      if (syncLinkedSubtaskOwner() !== owner) return false;
+      var count = result.openCount;
+      var label = count + (count === 1 ? ' subtask' : ' subtasks');
+      var confirmed = await showConfirmModal(
+        'This task has ' + count + (count === 1 ? ' open subtask. ' : ' open subtasks. ') +
+        'Completing it completes both the main task and its open subtasks. Reopening the main task keeps the subtasks complete.',
+        'Complete this task and its subtasks?',
+        { cancelText: 'Keep open', confirmText: 'Complete task and ' + label }
+      );
+      if (!confirmed || syncLinkedSubtaskOwner() !== owner) return false;
+      result = await api.taskRequest('task_parent_complete', { id: id, status: status, confirmation: result.confirmation });
+    }
+    if (syncLinkedSubtaskOwner() !== owner) return false;
+    if (result?.task?.id !== id || !isTaskCompleted(result.task, project)) throw new Error('Task status could not be verified');
+    applyTaskBriefRow({ id: id, status: result.task.status, completed_at: result.task.completed_at, updated_at: result.task.updated_at });
+    Object.assign(task, { status: result.task.status, completed_at: result.task.completed_at });
+    _linkedSubtaskRevision++;
+    var pending = _linkedSubtaskRead;
+    if (pending) await pending;
+    if (syncLinkedSubtaskOwner() === owner) {
+      void loadLinkedSubtasks(true);
+      broadcastTaskBriefSaved(id);
+    }
+    if (typeof logAuditEvent === 'function') {
+      logAuditEvent({
+        action: 'task.status_update', targetType: 'task', targetId: id,
+        details: { status: result.task.status, department: task.department, completedSubtasks: result.completedSubtasks }
+      });
+    }
+    return true;
+  } catch (error) {
+    if (typeof showToast === 'function' && syncLinkedSubtaskOwner() === owner) {
+      showToast(error.status === 401 ? 'Sign in again to complete this task.' : 'Could not confirm the task completion. Refresh Tasks before retrying.', 'warning');
+    }
+    return false;
+  } finally {
+    _parentCompletions.delete(id);
+  }
+}
+
 async function openSharedTaskBrief(hash) {
   var route = parseTaskBriefHash(hash);
   if (_openingTaskBriefHash === hash || (route && String(_activeDetailTaskId) === route.id)) return;
@@ -2534,7 +2595,7 @@ function getAssigneeAvatarHtml(name, ic, size, extraStyle) {
   var styleAttr = extraStyle ? (' ' + extraStyle) : '';
 
   if (!name || name === 'Unassigned') {
-    return '<span class="task-card-avatar" style="width:' + sz + 'px;height:' + sz + 'px;min-width:' + sz + 'px;min-height:' + sz + 'px;aspect-ratio:1/1;flex-shrink:0;font-size:' + fs + 'px;background:var(--surface-tint-hover);color:var(--text-muted);cursor:default;line-height:1;' + styleAttr + '" title="Unassigned" aria-label="Unassigned">U</span>';
+    return '<span class="task-card-avatar task-avatar-unassigned" style="width:' + sz + 'px;height:' + sz + 'px;flex-shrink:0;' + styleAttr + '" role="img" title="Unassigned" aria-label="Unassigned">' + TASK_UNASSIGNED_ICON + '</span>';
   }
 
   // Cross-resolve member identity so name or IC or email resolves canonically
@@ -2861,7 +2922,7 @@ function renderColumnsFromTasks(tasksList) {
         ? '<span class="task-due-pill task-completion-timing ' + dueDisplay.badgeClass + '">' + dueDisplay.timing + '</span>'
         : '';
 
-      return '<div class="task-card" draggable="' + canManageTaskDepartment(t.department || getTaskProjectName(t)) + '" data-task-id="' + t.id + '" onclick="openTaskDetail(\'' + t.id + '\')">'
+      return '<div class="task-card" draggable="' + (!t.parent_task_id && canManageTaskDepartment(t.department || getTaskProjectName(t))) + '" data-task-id="' + t.id + '" onclick="openTaskDetail(\'' + t.id + '\')">'
         + '<div class="task-card-id-tag">' + taskId + '</div>'
         + '<div class="task-card-title">' + (typeof escapeHtml === 'function' ? escapeHtml(t.title) : t.title) + '</div>'
         + metaRowHtml
@@ -4595,9 +4656,7 @@ function buildMyTasksListHtml(filtered) {
       var prioIcon = getPriorityIconSvg(prioVal, 13);
       var prioLabel = prioVal.charAt(0).toUpperCase() + prioVal.slice(1);
 
-      var avatarHtml = t.assignee_name
-        ? getAssigneeAvatarHtml(assigneeName, t.assignee_ic, 20)
-        : '<span class="assignee-empty-avatar" style="width:20px;height:20px;border-radius:50%;background:var(--surface-tint-hover);display:inline-flex;align-items:center;justify-content:center;font-size:10px;color:var(--text-muted);">—</span>';
+      var avatarHtml = getAssigneeAvatarHtml(assigneeName, t.assignee_ic, 20);
 
       var dueDisplay = getTaskDueDisplay(t, project);
       var dueCellHtml = '<span style="color:var(--text-muted);">—</span>';
@@ -4615,7 +4674,7 @@ function buildMyTasksListHtml(filtered) {
 
       html += '<tr class="my-tasks-table-row my-tasks-row" data-task-id="' + esc(t.id) + '" onclick="openTaskDetail(this.getAttribute(\'data-task-id\'))">'
         + '<td style="width:40px;text-align:center;" onclick="event.stopPropagation()">'
-        +   '<input type="checkbox" class="task-checkbox my-tasks-checkbox" ' + (isDone ? 'checked ' : '') + 'onclick="toggleTaskCheckbox(\'' + esc(t.id) + '\', event)" aria-label="Toggle task status" />'
+        +   (t.parent_task_id ? '' : '<input type="checkbox" class="task-checkbox my-tasks-checkbox" ' + (isDone ? 'checked ' : '') + 'onclick="toggleTaskCheckbox(\'' + esc(t.id) + '\', event)" aria-label="Toggle task status" />')
         + '</td>'
         + '<td style="min-width:180px;">'
         +   '<span class="project-row-name ' + (isDone ? 'completed-task-title' : '') + '" style="' + (isDone ? 'text-decoration:line-through;color:var(--text-muted);' : 'font-weight:600;color:var(--text-primary);') + '">' + esc(t.title) + '</span>'
@@ -4749,7 +4808,7 @@ function buildMyTasksBoardHtml(filtered) {
           ? '<span class="task-due-pill task-completion-timing ' + dueDisplay.badgeClass + '">' + esc(dueDisplay.timing) + '</span>'
           : '';
 
-        html += '<div class="task-card" draggable="' + canManageTaskDepartment(t.department || taskPName) + '" data-task-id="' + esc(t.id) + '" onclick="openTaskDetail(this.getAttribute(\'data-task-id\'))">'
+        html += '<div class="task-card" draggable="' + (!t.parent_task_id && canManageTaskDepartment(t.department || taskPName)) + '" data-task-id="' + esc(t.id) + '" onclick="openTaskDetail(this.getAttribute(\'data-task-id\'))">'
           + '<div class="task-card-id-tag">' + esc(taskId) + '</div>'
           + '<div class="task-card-title">' + esc(t.title) + '</div>'
           + '<div class="task-card-meta-row">' + projectPillHtml + dueBadge + '</div>'
@@ -4989,14 +5048,15 @@ function getTaskToggleStatus(project, complete) {
 async function toggleTaskCheckbox(id, e) {
   if (e) e.stopPropagation();
   var t = (typeof window !== 'undefined' && window._taskMap && window._taskMap[id]) || _taskMap[id];
-  if (!t) return;
+  if (!t || t.parent_task_id) return;
   var project = getTaskProjectName(t) || 'General Project';
   var next = getTaskToggleStatus(project, !isTaskCompleted(t, project));
   if (!next) {
     if (e?.target) e.target.checked = isTaskCompleted(t, project);
     return;
   }
-  await memberUpdateTaskStatus(id, next.id, _currentDeptFilter);
+  var saved = await memberUpdateTaskStatus(id, next.id, _currentDeptFilter);
+  if (!saved && e?.target) e.target.checked = isTaskCompleted(t, project);
   if (_tasksViewMode === 'mytasks') {
     renderMyTasksView();
   }
@@ -5172,6 +5232,7 @@ function paintTaskBriefProperties(t) {
   var isCreator = (typeof isPortalCreator === 'function') ? isPortalCreator(aName, aIc) : /jeshua\s+koh/i.test(aName);
   var aAvatar = document.querySelector('.tdm-assignee-avatar');
   if (aAvatar) {
+    aAvatar.classList.toggle('task-avatar-unassigned', aName === 'Unassigned');
     var photoUrl = (typeof getMemberAvatarUrl === 'function') ? getMemberAvatarUrl(aName, aIc) : null;
     var tooltip = aName + (isCreator ? ' (Portal Creator)' : '');
     aAvatar.title = tooltip;
@@ -5180,7 +5241,11 @@ function paintTaskBriefProperties(t) {
     var outlineInfo = (typeof getMemberAvatarOutline === 'function')
       ? getMemberAvatarOutline(aIc || aName, aName)
       : (isCreator ? { style: 'rgb', config: { className: 'avatar-outline-rgb' } } : null);
-    if (photoUrl) {
+    if (aName === 'Unassigned') {
+      aAvatar.innerHTML = TASK_UNASSIGNED_ICON;
+      aAvatar.classList.remove('creator-outline-avatar', 'creator-snow-avatar', 'creator-rgb-avatar');
+      aAvatar.style.removeProperty('background');
+    } else if (photoUrl) {
       aAvatar.innerHTML = '<img src="' + (typeof escapeHtml === 'function' ? escapeHtml(photoUrl) : photoUrl) + '" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;" alt="' + (typeof escapeHtml === 'function' ? escapeHtml(aName) : aName) + '"/>';
       aAvatar.classList.remove('creator-outline-avatar', 'creator-snow-avatar', 'creator-rgb-avatar');
       aAvatar.style.background = 'transparent';
@@ -5677,6 +5742,7 @@ async function fetchRemoteTaskSubtasks(taskId, prefetchedRows) {
 }
 
 var _subtaskDebounceTimer = null;
+var TASK_UNASSIGNED_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="3.2"/><path d="M6.5 19v-1.5A3.5 3.5 0 0 1 10 14h4a3.5 3.5 0 0 1 3.5 3.5V19"/></svg>';
 
 /**
  * Renders the interactive subtasks list in the task brief modal
@@ -5693,30 +5759,21 @@ function renderTaskSubtasks(taskId) {
     if (add) add.disabled = !findManagedTask(tid);
     list.replaceChildren();
     availableLinkedSubtasks().filter(function(task) { return String(task.parent_task_id) === tid; }).forEach(function(task) {
-      var row = document.createElement('div');
+      var row = document.createElement('a');
       row.className = 'tb-subtask-item tb-linked-subtask';
-      var check = document.createElement('input');
-      check.type = 'checkbox';
-      check.checked = isTaskCompleted(task, getTaskProjectName(task));
-      check.disabled = !findManagedTask(task.id);
-      check.setAttribute('aria-label', 'Complete ' + task.title);
-      check.addEventListener('change', async function() {
-        var project = getTaskProjectName(task);
-        var next = getTaskToggleStatus(project, check.checked);
-        if (!next) {
-          check.checked = isTaskCompleted(task, project);
-          return;
-        }
-        check.disabled = true;
-        var saved = await saveLinkedSubtaskFields(task, { status: next.id });
-        if (!saved) check.checked = isTaskCompleted(task, project);
-        check.disabled = !findManagedTask(task.id);
-      });
-      var link = document.createElement('a');
-      link.className = 'tb-subtask-title';
-      link.href = getTaskBriefHash(task);
-      link.textContent = task.title;
-      row.append(check, link);
+      row.href = getTaskBriefHash(task);
+      var project = getTaskProjectName(task);
+      var status = findProjectTaskStatus(task.status, getProjectStatuses(project));
+      var statusLabel = status?.label || task.status || 'To Do';
+      var dateLabel = task.due_date ? formatTaskDueDateStr(task.due_date) : 'No due date';
+      var estimate = getTaskEstimate(task);
+      row.innerHTML = '<span class="tb-subtask-name"><span class="tb-subtask-code">' + escapeHtml(formatTaskId(task, 0)) + '</span>'
+        + '<span class="tb-subtask-title">' + escapeHtml(task.title) + '</span></span>'
+        + getAssigneeAvatarHtml(task.assignee_name, task.assignee_ic, 24)
+        + '<span class="tb-subtask-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg>' + escapeHtml(dateLabel) + '</span>'
+        + '<span class="tb-subtask-estimate" title="Estimate">' + escapeHtml(estimate || '—') + '</span>'
+        + '<span class="tb-subtask-status" title="' + escapeHtml(statusLabel) + '"><span aria-hidden="true"></span>' + escapeHtml(statusLabel) + '</span>';
+      if (status?.color) row.querySelector('.tb-subtask-status > span').style.backgroundColor = status.color;
       list.append(row);
     });
     return;
@@ -8306,7 +8363,7 @@ function selectTaskDetailStatus(status) {
   if (!isValidTaskStatus(status, pName)) return;
   var taskId = _activeDetailTaskId;
   memberUpdateTaskStatus(taskId, status).then(function(saved) {
-    if (_activeDetailTaskId !== taskId || (task.parent_task_id && !saved)) return;
+    if (_activeDetailTaskId !== taskId || !saved) return;
     var pStatuses = getProjectStatuses(pName);
     var sConf = pStatuses.find(function(s) { return s.id.toLowerCase() === status.toLowerCase() || s.label.toLowerCase() === status.toLowerCase(); }) || STATUS_CONFIG[status] || { label: status, color: '#3b82f6' };
     var statusDot = document.querySelector('.tdm-status-dot');
@@ -8606,7 +8663,12 @@ async function selectTaskDetailAssignee(ic, name) {
     var outlineInfo = (typeof getMemberAvatarOutline === 'function')
       ? getMemberAvatarOutline(cleanIc || cleanName, cleanName)
       : (isCreator ? { style: 'rgb', config: { className: 'avatar-outline-rgb' } } : null);
-    if (photoUrl) {
+    aAvatar.classList.toggle('task-avatar-unassigned', !cleanName);
+    if (!cleanName) {
+      aAvatar.innerHTML = TASK_UNASSIGNED_ICON;
+      aAvatar.classList.remove('creator-outline-avatar', 'creator-snow-avatar', 'creator-rgb-avatar');
+      aAvatar.style.removeProperty('background');
+    } else if (photoUrl) {
       aAvatar.innerHTML = '<img src="' + (typeof escapeHtml === 'function' ? escapeHtml(photoUrl) : photoUrl) + '" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;" alt="' + (typeof escapeHtml === 'function' ? escapeHtml(cleanName) : cleanName) + '"/>';
       aAvatar.classList.remove('creator-outline-avatar', 'creator-snow-avatar', 'creator-rgb-avatar');
       aAvatar.style.background = 'transparent';
@@ -8898,6 +8960,8 @@ async function memberUpdateTaskStatus(id, status, _dept) {
   status = normalizeTaskStatus(status, pName);
   if (!isValidTaskStatus(status, pName) || normalizeTaskStatus(task.status, pName) === status) return false;
   if (task.parent_task_id) return saveLinkedSubtaskFields(task, { status: status });
+  var completionResult = await completeParentWithSubtasks(task, status);
+  if (completionResult !== null) return completionResult;
   var effectiveId = id;
   if (String(id).startsWith('temp_')) {
     effectiveId = await resolveRealTaskId(id);
@@ -9896,9 +9960,14 @@ async function renderAdminTasks(filter) {
  * @param {string} status
  */
 async function updateTaskStatus(id, status) {
-  var task = findManagedTask(id);
+  var task = findManagedTask(id) || _allAdminTasks.find(function(row) { return String(row.id) === String(id); });
   var pName = task ? (getTaskProjectName(task) || _activeProject) : _activeProject;
   if (!hasTaskAdminSession() || !isValidTaskStatus(status, pName)) return;
+  var completionResult = await completeParentWithSubtasks(task, status);
+  if (completionResult !== null) {
+    if (completionResult) renderAdminTasks(_adminTaskFilter);
+    return completionResult;
+  }
   var client = getSupaClient();
   if (!client) return;
   try {
@@ -10045,6 +10114,7 @@ if (typeof window !== 'undefined') {
   window.renderTasksBoard           = renderTasksBoard;
   window.setupKanbanDragAndDrop     = setupKanbanDragAndDrop;
   window.renderMyTasksView          = renderMyTasksView;
+  window.completeParentWithSubtasks = completeParentWithSubtasks;
   window.handleMyTasksSearchInput   = handleMyTasksSearchInput;
   window.fetchRemoteTaskComments    = fetchRemoteTaskComments;
   window.fetchAllRemoteTaskComments = fetchAllRemoteTaskComments;

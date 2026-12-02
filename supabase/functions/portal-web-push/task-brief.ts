@@ -1,4 +1,4 @@
-const taskActions = ['task_brief', 'task_children', 'task_child_create', 'task_child_patch', 'task_child_delete'] as const;
+const taskActions = ['task_brief', 'task_children', 'task_child_create', 'task_child_patch', 'task_child_delete', 'task_parent_complete'] as const;
 type TaskAction = typeof taskActions[number];
 type TaskSession = { ic: string; tokenHash: string };
 type Fields = Record<string, unknown>;
@@ -80,6 +80,24 @@ function validatedPatch(input: unknown, compare = false): Fields | null {
 
 export async function handleTaskRequest(action: TaskAction, data: Fields, session: TaskSession, database: Database): Promise<RequestResult> {
   const args: Fields = { p_action: action, p_actor_id: session.ic, p_token_hash: session.tokenHash };
+  if (action === 'task_parent_complete') {
+    const { id, status, confirmation = null } = data;
+    if (!isParentId(id) || !validText(status, 100) || !status.trim() ||
+        (confirmation !== null && (typeof confirmation !== 'string' || !/^[a-f0-9]{32}$/.test(confirmation)))) return invalid;
+    const result = await database('rpc/rpc_portal_task_parent_complete', 'POST', {
+      p_actor_id: session.ic, p_token_hash: session.tokenHash, p_task_id: id, p_status: status.trim(), p_confirmation: confirmation,
+    });
+    if (typeof result.code === 'string') return taskErrors.get(result.code) || invalid;
+    if (typeof result.openCount === 'number' && Number.isSafeInteger(result.openCount) && result.openCount > 0 &&
+        typeof result.confirmation === 'string' && /^[a-f0-9]{32}$/.test(result.confirmation)) {
+      return { status: 200, body: { openCount: result.openCount, confirmation: result.confirmation } };
+    }
+    if (isFields(result.task) && typeof result.completedSubtasks === 'number' &&
+        Number.isSafeInteger(result.completedSubtasks) && result.completedSubtasks >= 0) {
+      return { status: 200, body: { task: result.task, completedSubtasks: result.completedSubtasks } };
+    }
+    return { status: 502, body: { error: 'Portal service could not verify the task result' } };
+  }
   if (action === 'task_children') {
     const { parentId = null, offset = 0, limit = 100 } = data;
     if ((parentId !== null && !isParentId(parentId)) || typeof offset !== 'number' || !Number.isInteger(offset) ||
