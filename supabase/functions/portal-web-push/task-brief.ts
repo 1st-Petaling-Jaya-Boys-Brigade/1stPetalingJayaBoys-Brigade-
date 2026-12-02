@@ -1,0 +1,120 @@
+const taskActions = ['task_brief', 'task_children', 'task_child_create', 'task_child_patch', 'task_child_delete'] as const;
+type TaskAction = typeof taskActions[number];
+type TaskSession = { ic: string; tokenHash: string };
+type Fields = Record<string, unknown>;
+type RequestResult = { status: number; body: Fields };
+type Database = (path: string, method: 'POST', args: Fields) => Promise<Fields>;
+
+const uuidPattern = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
+const bigintPattern = /^[1-9]\d{0,18}$/;
+const maximumParentId = '9223372036854775807';
+const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+const controlPattern = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ud800-\udfff]/u;
+const editableFields = new Set(['title', 'description', 'status', 'priority', 'due_date', 'estimate', 'assignee_ic']);
+const invalid: RequestResult = { status: 400, body: { error: 'Invalid task request' } };
+const taskErrors = new Map<string, RequestResult>([
+  ['invalid', invalid],
+  ['unauthenticated', { status: 401, body: { error: 'Sign in to open Tasks' } }],
+  ['forbidden', { status: 403, body: { error: 'Task access required' } }],
+  ['missing', { status: 404, body: { error: 'Task is unavailable' } }],
+  ['conflict', { status: 409, body: { error: 'Task could not be saved because its identity is already in use' } }],
+]);
+
+export function isTaskAction(value: unknown): value is TaskAction {
+  return typeof value === 'string' && taskActions.some(action => action === value);
+}
+
+function isParentId(value: unknown): value is string {
+  return typeof value === 'string' && value === value.trim() && bigintPattern.test(value) &&
+    (value.length < maximumParentId.length || value <= maximumParentId);
+}
+
+function isChildId(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 36 && uuidPattern.test(value);
+}
+
+function isFields(value: unknown): value is Fields {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validText(value: unknown, limit: number): value is string {
+  return typeof value === 'string' && value.length <= limit && !controlPattern.test(value);
+}
+
+function isDueDate(value: string): boolean {
+  if (value.length !== 10 || !datePattern.test(value) || value.startsWith('0000')) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function isEditableValue(field: string, value: unknown, compare: boolean): boolean {
+  if (value === null) return compare || ['description', 'due_date', 'estimate', 'assignee_ic'].includes(field);
+  if (field === 'description') return validText(value, 20_000);
+  if (field === 'title') return validText(value, compare ? 20_000 : 300) && (compare || value.trim().length > 0);
+  if (field === 'status') return validText(value, 100) && value.trim().length > 0;
+  if (field === 'priority') return typeof value === 'string' && ['low', 'medium', 'high'].includes(value);
+  if (field === 'due_date') return value === '' || (typeof value === 'string' && isDueDate(value));
+  if (field === 'estimate') return validText(value, 100);
+  return field === 'assignee_ic' && validText(value, 254);
+}
+
+function validatedPatch(input: unknown, compare = false): Fields | null {
+  if (!isFields(input)) return null;
+  const result: Fields = {};
+  for (const [field, value] of Object.entries(input)) {
+    // The directory already sends display data alongside the assignee ID.
+    if (!compare && ['assignee_name', 'assignee_email'].includes(field) && Object.hasOwn(input, 'assignee_ic')) {
+      if (value !== null && !validText(value, 254)) return null;
+      continue;
+    }
+    if (!editableFields.has(field) || !isEditableValue(field, value, compare)) return null;
+    if (!compare && typeof value === 'string' && field !== 'description') {
+      const trimmed = value.trim();
+      result[field] = trimmed || null;
+    } else {
+      result[field] = value;
+    }
+  }
+  return result;
+}
+
+export async function handleTaskRequest(action: TaskAction, data: Fields, session: TaskSession, database: Database): Promise<RequestResult> {
+  const args: Fields = { p_action: action, p_actor_id: session.ic, p_token_hash: session.tokenHash };
+  if (action === 'task_children') {
+    const { parentId = null, offset = 0, limit = 100 } = data;
+    if ((parentId !== null && !isParentId(parentId)) || typeof offset !== 'number' || !Number.isInteger(offset) ||
+        offset < 0 || offset > 100_000 || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 200) {
+      return invalid;
+    }
+    Object.assign(args, { p_parent_id: parentId, p_offset: offset, p_limit: limit });
+  } else {
+    const { id } = data;
+    if (!isChildId(id) && !(action === 'task_brief' && isParentId(id))) return invalid;
+    args.p_task_id = id.toLowerCase();
+  }
+  if (action === 'task_child_create') {
+    if (!isParentId(data.parentId) || !validText(data.title, 300) || !data.title.trim()) return invalid;
+    Object.assign(args, { p_parent_id: data.parentId, p_patch: { title: data.title.trim() } });
+  }
+  if (action === 'task_child_patch') {
+    const patch = validatedPatch(data.patch);
+    const expected = validatedPatch(data.expected === undefined ? {} : data.expected, true);
+    if (!patch || !Object.keys(patch).length || !expected) return invalid;
+    Object.assign(args, { p_patch: patch, p_expected: expected });
+  }
+
+  const result = await database('rpc/rpc_portal_task_brief_session', 'POST', args);
+  if (typeof result.code === 'string') return taskErrors.get(result.code) || invalid;
+  if (action === 'task_children' && Array.isArray(result.tasks) && typeof result.hasMore === 'boolean') {
+    return { status: 200, body: { tasks: result.tasks, hasMore: result.hasMore } };
+  }
+  if (action === 'task_child_delete' && result.deleted === true) return { status: 200, body: { deleted: true } };
+  if (action === 'task_brief' && isFields(result.task) && (result.parent === null || isFields(result.parent))) {
+    return { status: 200, body: { task: result.task, parent: result.parent } };
+  }
+  if (action === 'task_child_create' && isFields(result.task)) return { status: 200, body: { task: result.task } };
+  if (action === 'task_child_patch' && isFields(result.task) && typeof result.saved === 'boolean') {
+    return { status: 200, body: { task: result.task, saved: result.saved } };
+  }
+  return { status: 502, body: { error: 'Portal service could not verify the task result' } };
+}

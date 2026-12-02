@@ -1,5 +1,6 @@
 import webPush from 'npm:web-push@3.6.7';
 import { createRemoteJWKSet, jwtVerify } from 'npm:jose@6.1.3';
+import { handleTaskRequest, isTaskAction } from './task-brief.ts';
 
 const PROJECT = Deno.env.get('SUPABASE_URL')!;
 const SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -8,7 +9,7 @@ const PUBLIC_KEY = Deno.env.get('PORTAL_VAPID_PUBLIC_KEY') || '';
 const PRIVATE_KEY = Deno.env.get('PORTAL_VAPID_PRIVATE_KEY') || '';
 const SITE = 'https://1st-petaling-jaya-boys-brigade.github.io';
 const ORIGIN = Deno.env.get('PORTAL_PUSH_ORIGIN') || SITE;
-const CLIENT_ORIGINS = new Set([ORIGIN, 'https://localhost']);
+const CLIENT_ORIGINS = new Set([ORIGIN, 'https://localhost', 'capacitor://localhost']);
 const encoder = new TextEncoder();
 const dayMs = 86_400_000;
 const MEMBER_FIELDS = 'ic,email,name,rank,department';
@@ -721,7 +722,10 @@ Deno.serve(async request => {
   const json = (value: unknown, status = 200) => Response.json(value, { status, headers: cors });
   if (origin && !trustedOrigin) return json({ error: 'Invalid request origin' }, 403);
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-  if (request.method === 'GET') return json({ applicationServerKey: PUBLIC_KEY });
+  if (request.method === 'GET') return json({
+    applicationServerKey: PUBLIC_KEY,
+    taskBriefsEnabled: Deno.env.get('PORTAL_TASK_BRIEFS_ENABLED') === 'true',
+  });
   if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
   const hasWebPush = Boolean(PUBLIC_KEY && PRIVATE_KEY);
   const hasFcm = Boolean(getFcmServiceAccount());
@@ -739,10 +743,20 @@ Deno.serve(async request => {
       proof = form.get('proof');
     } else {
       const raw = await request.text();
-      if (raw.length > 12_000) return json({ error: 'Invalid request' }, 413);
+      if (raw.length > 96_000) return json({ error: 'Invalid request' }, 413);
       data = JSON.parse(raw);
+      // A patch can include both the edited rich text and its previous value.
+      if (raw.length > 12_000 && data?.action !== 'task_child_patch') return json({ error: 'Invalid request' }, 413);
     }
     const action = data?.action;
+    if (isTaskAction(action)) {
+      // Parent tasks and member roles must be protected from legacy Data API writes first.
+      if (Deno.env.get('PORTAL_TASK_BRIEFS_ENABLED') !== 'true') return json({ error: 'Task briefs are unavailable' }, 503);
+      if (typeof data.token !== 'string' || !tokenPattern.test(data.token)) return json({ error: 'Sign in to open Tasks' }, 401);
+      if (typeof data.member !== 'string' || !data.member || data.member.length > 254) return json({ error: 'Invalid task request' }, 400);
+      const result = await handleTaskRequest(action, data, { ic: data.member, tokenHash: await hash(data.token) }, db);
+      return json(result.body, result.status);
+    }
     if (action === 'scheduled_storage_cleanup') {
       if (!await isScheduledReminderJob(request)) return json({ error: 'Unauthorized' }, 401);
       const [storage, database] = await Promise.allSettled([
@@ -878,16 +892,17 @@ Deno.serve(async request => {
       await db('bb_portal_push_devices?' + filter('endpoint', endpoint) + '&' + filter('device_hash', await hash(deviceKey)), 'DELETE');
       return json({ ok: true });
     }
-    if (typeof data.token !== 'string' || !tokenPattern.test(data.token)) return json({ error: 'Sign in to use notifications' }, 401);
+    const signInError = 'Sign in to use notifications';
+    if (typeof data.token !== 'string' || !tokenPattern.test(data.token)) return json({ error: signInError }, 401);
     const tokenHash = await hash(data.token);
     if (action === 'signout') {
       await db('bb_portal_push_sessions?' + filter('token_hash', tokenHash), 'DELETE');
       return json({ ok: true });
     }
     const [session] = await db<SignIn[]>('bb_portal_push_sessions?select=email,expires_at&' + filter('token_hash', tokenHash));
-    if (!session || Date.parse(session.expires_at) <= Date.now()) return json({ error: 'Sign in to use notifications' }, 401);
+    if (!session || Date.parse(session.expires_at) <= Date.now()) return json({ error: signInError }, 401);
     const blocked = await blockedEmails();
-    if (blocked.has(session.email)) return json({ error: 'Sign in to use notifications' }, 401);
+    if (blocked.has(session.email)) return json({ error: signInError }, 401);
     const [actor] = await db<Member[]>('bb_members?select=' + MEMBER_FIELDS + '&' + filter('ic', String(data.member || '').slice(0, 254)));
     if (!actor || !active(actor) || accountEmail(actor) !== session.email) return json({ error: 'Member could not be verified' }, 403);
 

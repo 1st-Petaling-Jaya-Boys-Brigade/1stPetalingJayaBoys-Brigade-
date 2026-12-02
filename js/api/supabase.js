@@ -2624,6 +2624,11 @@ var PortalRealtime = (function() {
       var tid = (data && (data.taskId || data.id)) || (data && data.key && data.key.startsWith('bb_task_comments_') ? data.key.replace('bb_task_comments_', '') : null);
       if (typeof window !== 'undefined') {
         if (entity === 'tasks' && action === 'brief-saved' && tid && typeof window.refreshTaskBriefRow === 'function') {
+          if (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(String(tid))) {
+            window.refreshLinkedSubtasks?.();
+            window.refreshTaskBriefRow(tid, true);
+            return;
+          }
           invalidateCache('bb_tasks');
           window.refreshTaskBriefRow(tid, true);
           return;
