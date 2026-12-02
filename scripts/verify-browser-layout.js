@@ -1041,7 +1041,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261202a'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261202b'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1056,7 +1056,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261202a'
+          remotePortalVersion: '20261202b'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1087,7 +1087,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261202a',
+      portalVersion: '20261202b',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -5373,6 +5373,7 @@ async function getJson(url) {
     assert.strictEqual(dlRes.forumPageActive, true, 'Forum reply notification click must navigate to Support Forum');
     console.log('  ✔ Mobile & portal notification click deep-link routing verified across Home, Tasks, Member Orders, and Forum');
 
+    await sendCmd('Emulation.setDeviceMetricsOverride', { width: 360, height: 780, deviceScaleFactor: 1, mobile: true });
     const sharedTaskDiag = await sendCmd('Runtime.evaluate', {
       expression: `(async () => {
         const originalClient = getSupaClient;
@@ -5383,7 +5384,7 @@ async function getJson(url) {
         const childId = 'a8eb3404-b486-4fd4-898a-0670c25b08e5';
         const parent = { id: '741', title: 'Shared route parent', project_name: 'Portal Development',
           department: 'hq', status: 'todo', priority: 'medium', parent_task_id: null };
-        const child = { ...parent, id: childId, parent_task_id: parent.id, title: 'Clickable subtask' };
+        const child = { ...parent, id: childId, parent_task_id: parent.id, title: 'Clickable subtask', due_date: '2026-12-15' };
         const title = () => document.getElementById('tdm-title').textContent;
         const modal = document.getElementById('task-detail-modal');
         const waitFor = async (condition) => {
@@ -5414,6 +5415,12 @@ async function getJson(url) {
               Object.assign(child, values.patch);
               return { saved: true, task: child };
             }
+            if (action === 'task_parent_complete') {
+              if (!values.confirmation) return { openCount: 1, confirmation: 'a'.repeat(32) };
+              Object.assign(parent, { status: values.status, completed_at: new Date().toISOString() });
+              Object.assign(child, { status: values.status, completed_at: parent.completed_at });
+              return { task: parent, completedSubtasks: 1 };
+            }
           };
           _taskBriefServiceDisabled = false;
           _linkedSubtaskFetchedAt = 0;
@@ -5430,7 +5437,16 @@ async function getJson(url) {
           handleHashNavigation();
           const opensParent = await waitFor(() => modal.style.display !== 'none' && title() === parent.title);
           const refreshedBeforeOpening = refreshedProfile && opensParent;
-          const childLink = await waitFor(() => document.querySelector('.tb-subtask-title'));
+          const childLink = await waitFor(() => document.querySelector('a.tb-linked-subtask'));
+          const row = document.querySelector('a.tb-linked-subtask');
+          const rowHasMetadata = row?.querySelector('.tb-subtask-code')?.textContent.startsWith('SUB-') &&
+            row.querySelector('.tb-subtask-date').textContent.includes('15 Dec') &&
+            row.querySelector('.tb-subtask-status').textContent === 'To Do' &&
+            !!row.querySelector('.task-avatar-unassigned svg') &&
+            !row.querySelector('button,input,[contenteditable]');
+          const unassignedOutlineVisible = getComputedStyle(row.querySelector('.task-avatar-unassigned svg')).stroke ===
+            getComputedStyle(row.querySelector('.tb-subtask-date')).color;
+          const mobileRowFits = window.innerWidth === 360 && row.clientWidth > 0 && row.scrollWidth <= row.clientWidth;
           const canCopy = !document.querySelector('.task-brief-copy-btn').hidden;
           document.querySelector('.tb-subtask-title')?.click();
           const opensChild = await waitFor(() => title() === child.title);
@@ -5442,20 +5458,32 @@ async function getJson(url) {
           const savesChildEstimate = child.estimate === '2h';
           parentLink.click();
           const returnsToParent = await waitFor(() => title() === parent.title);
+          const keepOpen = memberUpdateTaskStatus(parent.id, 'completed');
+          const showsConfirmation = await waitFor(() => document.querySelector('#portal-modal-ok')?.textContent === 'Complete task and 1 subtask');
+          document.querySelector('#portal-modal-cancel')?.click();
+          const cancelLeavesOpen = !(await keepOpen) && parent.status === 'todo' && child.status === 'todo';
+          const complete = memberUpdateTaskStatus(parent.id, 'completed');
+          await waitFor(() => document.querySelector('#portal-modal-ok')?.textContent === 'Complete task and 1 subtask');
+          document.querySelector('#portal-modal-ok')?.click();
+          const confirmCompletesBoth = !!(await complete) && parent.status === 'completed' && child.status === 'completed';
           closeTaskDetail();
           const projectHidesChildren = !document.querySelector('#tasks-columns [data-task-id="' + childId + '"]');
           toggleProjectSubtasks();
-          const projectShowsChildren = !!document.querySelector('#tasks-columns [data-task-id="' + childId + '"]');
+          const childCard = document.querySelector('#tasks-columns [data-task-id="' + childId + '"]');
+          const projectShowsChildren = !!childCard && !childCard.draggable;
           toggleProjectSubtasks();
           setTasksViewMode('mytasks');
           setMyTasksScopeFilter('all');
+          const previousStatusFilter = _myTasksStatusFilter;
+          setMyTasksStatusFilter('all');
           const tasksIncludeChildren = getFilteredMyTasks().filtered.some(task => task.id === childId);
+          setMyTasksStatusFilter(previousStatusFilter);
           window.location.hash = '#tasks/portal-development/MISSING-1?task=832';
           await waitFor(() => document.body.textContent.includes('This task is unavailable'));
           const missingStaysClosed = modal.style.display === 'none';
           return { opensParent, childLink, canCopy, opensChild, hasParent, savesChildEstimate, returnsToParent,
             projectHidesChildren, projectShowsChildren, tasksIncludeChildren, missingStaysClosed, survivesParentRefresh,
-            refreshedBeforeOpening };
+            refreshedBeforeOpening, rowHasMetadata, unassignedOutlineVisible, mobileRowFits, showsConfirmation, cancelLeavesOpen, confirmCompletesBoth };
         } finally {
           closeTaskDetail();
           getSupaClient = originalClient;
@@ -5475,9 +5503,10 @@ async function getJson(url) {
     assert.deepStrictEqual(sharedTaskDiag.result?.value, {
       opensParent: true, childLink: true, canCopy: true, opensChild: true, hasParent: true,
       savesChildEstimate: true, returnsToParent: true, projectHidesChildren: true, projectShowsChildren: true,
-      tasksIncludeChildren: true, missingStaysClosed: true, survivesParentRefresh: true, refreshedBeforeOpening: true
+      tasksIncludeChildren: true, missingStaysClosed: true, survivesParentRefresh: true, refreshedBeforeOpening: true,
+      rowHasMetadata: true, unassignedOutlineVisible: true, mobileRowFits: true, showsConfirmation: true, cancelLeavesOpen: true, confirmCompletesBoth: true
     }, 'Shared routes must resolve by saved ID and open, update, and return from a subtask brief');
-    console.log('  ✔ Shared task URLs, nested subtask navigation, scoped save, and missing tasks verified');
+    console.log('  ✔ Shared task URLs, 360px subtask rows, unassigned avatar, and cancel/confirm completion verified');
 
     // ── Project Calendar View & All-Tasks 3-View Overview (Desktop + Mobile 390px) ──
     await sendCmd('Emulation.clearDeviceMetricsOverride');

@@ -9137,23 +9137,100 @@ dialog.portal-update-dialog::backdrop {
   display: none;
 }
 
-.task-brief-parent-link,
-.tb-subtask-title {
+.task-brief-parent-link {
   color: var(--accent);
   overflow-wrap: anywhere;
 }
 
 .tb-linked-subtask {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24px minmax(88px, auto) minmax(36px, 72px) minmax(86px, 14%);
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-height: 44px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.tb-linked-subtask:hover,
+.tb-linked-subtask:focus-visible {
+  background: var(--bg-card-hover);
+}
+
+.tb-subtask-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tb-subtask-code,
+.tb-subtask-date,
+.tb-subtask-estimate {
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .tb-subtask-title {
-  flex: 1;
-  padding: 8px 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.tb-subtask-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tb-subtask-date svg {
+  width: 14px;
+  height: 14px;
+}
+
+.tb-subtask-estimate,
+.tb-subtask-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.tb-subtask-status > span {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.task-card-avatar.task-avatar-unassigned,
+.tdm-assignee-avatar.task-avatar-unassigned {
+  box-sizing: border-box;
+  background: var(--bg-card-subtle);
+  border: 1px solid var(--border-card);
+  color: var(--text-secondary);
+}
+
+.task-avatar-unassigned > svg {
+  width: 76%;
+  height: 76%;
+  stroke: var(--text-secondary);
+}
+
+@media (max-width: 600px) {
+  .tb-linked-subtask {
+    grid-template-columns: 24px max-content minmax(0, 1fr) minmax(72px, auto);
+    column-gap: 8px;
+    row-gap: 5px;
+  }
+
+  .tb-subtask-name {
+    grid-column: 1 / -1;
+  }
 }
 
 .task-brief-delete-btn {
