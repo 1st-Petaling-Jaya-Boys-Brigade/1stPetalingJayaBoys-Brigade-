@@ -1291,9 +1291,12 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
   mockSession['email'] = 'junior@test.com';
   mockSession['ic'] = 'junior@test.com';
   let patchedMedia = null;
-  global.supa.patch = async (path, body) => {
-    patchedMedia = { path, body };
-    return body;
+  const priorMediaProfileService = window.PortalWebPush;
+  window.PortalWebPush = {
+    updateMemberProfile: async (memberId, updates) => {
+      assert.strictEqual(memberId, 'junior@test.com');
+      patchedMedia = updates;
+    }
   };
 
   // Opt-in to photo release
@@ -1304,8 +1307,8 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     'Session media_consent must be true after opt-in'
   );
   assert.ok(
-    patchedMedia && patchedMedia.body.media_consent === true,
-    'Supabase patch must update media_consent to true'
+    patchedMedia && patchedMedia.media_consent === true,
+    'Verified member profile call must update media_consent to true'
   );
 
   // Withdraw photo release (privacy-first opt-out)
@@ -1316,15 +1319,16 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     'Session media_consent must be false after withdrawal'
   );
   assert.ok(
-    patchedMedia && patchedMedia.body.media_consent === false,
-    'Supabase patch must update media_consent to false'
+    patchedMedia && patchedMedia.media_consent === false,
+    'Verified member profile call must update media_consent to false'
   );
   console.log(
     '  ✔ updateMemberMediaConsent empowers parents to dynamically opt-in or withdraw media release'
   );
-  global.supa.patch = async () => { throw new Error('Service unavailable'); };
+  window.PortalWebPush.updateMemberProfile = async () => { throw new Error('Service unavailable'); };
   await memberModule.updateMemberMediaConsent(true);
   assert.strictEqual(mockSession.media_consent, false, 'Failed consent update preserves the previous preference');
+  window.PortalWebPush = priorMediaProfileService;
 
   // 8. Migration schema verification (004_child_safety_parental_consent.sql)
   const migrationPath = 'supabase/migrations/004_child_safety_parental_consent.sql';
@@ -3748,6 +3752,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
   function useAdminFixture() {
     global.RBAC = adminFixtureRoles;
     const previousGet = global.sessionGet;
+    const previousRpc = global.supa.rpc;
     global.sessionGet = key => key === 'email' || key === 'ic' ? fixtureAdminEmail : previousGet(key);
     global.supa.rpc = async (route, args) => {
       if (route === 'rpc_open_member_admin_session') {
@@ -3760,6 +3765,10 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
       };
       if (route === 'rpc_admin_logout') return { success: true };
       if (route === 'rpc_admin_get_member_consent') return { parental_consent_signed: false, media_consent: false };
+      if (route === 'rpc_admin_update_block_list') {
+        assert.strictEqual(args.p_token, fixtureAdminToken);
+        return previousRpc?.(route, args);
+      }
       if (route === 'rpc_admin_save_member') {
         assert.strictEqual(args.p_token, fixtureAdminToken);
         if (args.p_create) await global.supa.post('bb_members', args.p_updates);
@@ -3768,6 +3777,11 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
       }
       return null;
     };
+  }
+  function changeBlockedEmailFixture(entries, args) {
+    const next = entries.filter(entry => entry.email !== args.p_email);
+    if (args.p_action !== 'unblock') next.push({ email: args.p_email, reason: args.p_reason });
+    return next;
   }
   function authorizeAdminFixture() {
     const previous = { get: global.sessionGet, roles: global.RBAC, rpc: global.supa.rpc };
@@ -4681,8 +4695,8 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
   );
   assert.strictEqual(
     swMod.CACHE_VERSION,
-    '20261202c',
-    'sw.js CACHE_VERSION must be 20261202c'
+    '20261202d',
+    'sw.js CACHE_VERSION must be 20261202d'
   );
 
   // 4g. Network-First navigation caching for HTML document app shell (fixes stale reload issue)
@@ -4710,7 +4724,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
   // 4i. Explicit browser reload requests (request.cache === 'reload' / 'no-cache') fetch fresh from network
   const reloadScriptReq = {
     method: 'GET',
-    url: 'https://localhost:3000/js/modules/arcade.js?v=20261202c',
+    url: 'https://localhost:3000/js/modules/arcade.js?v=20261202d',
     cache: 'reload'
   };
   let reloadFetchCalled = false;
@@ -7647,7 +7661,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
 
     // 6. index.html Navigation & Exact 385 Unique DOM IDs Invariant
     assert.ok(idxHtml.includes('data-nav="forum"'), 'index.html must include sidebar navigation button for Support Forum');
-    assert.ok(idxHtml.includes('js/modules/forum.js?v=20261202c'), 'index.html must load forum.js with cache bust version');
+    assert.ok(idxHtml.includes('js/modules/forum.js?v=20261202d'), 'index.html must load forum.js with cache bust version');
 
     const idMatches = idxHtml.match(/\bid=["']([^"']+)["']/g) || [];
     const extractedIds = idMatches.map(m => m.replace(/^id=["']/, '').slice(0, -1));
@@ -8857,6 +8871,11 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     const prevClient = global.getSupaClient;
     let blockedStorage = [];
     const mockAttSupa = {
+      rpc: async (route, args) => {
+        if (route !== 'rpc_admin_update_block_list') return null;
+        blockedStorage = changeBlockedEmailFixture(blockedStorage, args);
+        return { saved: true, entries: blockedStorage };
+      },
       get: async (path) => {
         if (path.includes('bb_master_attendance')) {
           return [{ value: JSON.stringify({ lastSynced: new Date().toISOString(), members: { jeshuakoh: { name: 'Jeshua Koh', points: { total: 218 } } } }) }];
@@ -9135,12 +9154,12 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
 
     // 3. Service Worker Precaching of Sound Asset
     const swMod = require('../sw.js');
-    assert.strictEqual(swMod.CACHE_VERSION, '20261202c', 'Service Worker cache version must be 20261202c');
+    assert.strictEqual(swMod.CACHE_VERSION, '20261202d', 'Service Worker cache version must be 20261202d');
     assert.ok(
       swMod.PRECACHE_ASSETS.some(a => a.includes('Notification%20Sound_PopSound')),
       'PRECACHE_ASSETS in sw.js must precache notification sound effect'
     );
-    console.log('  ✔ Service Worker cache version 20261202c and sound effect precaching verified');
+    console.log('  ✔ Service Worker cache version 20261202d and sound effect precaching verified');
 
     // 4. Strict 385 Unique DOM IDs Invariant
     const idxHtmlCheck = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
@@ -10282,8 +10301,9 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(adminCode.includes('admin.login_success'), 'admin.js must audit successful admin logins');
     assert.ok(adminCode.includes('admin.login_failed'), 'admin.js must audit failed admin logins');
     assert.ok(adminCode.includes('admin.logout'), 'admin.js must audit admin logouts');
-    assert.ok(adminCode.includes('member.create'), 'admin.js must audit member creations');
-    assert.ok(adminCode.includes('member.update'), 'admin.js must audit member updates');
+    const memberSaveSql = fs.readFileSync(path.join(__dirname, '../supabase/migrations/024_admin_member_save.sql'), 'utf8');
+    assert.ok(adminCode.includes('rpc_admin_save_member') && memberSaveSql.includes("'member.create'") && memberSaveSql.includes("'member.update'"),
+      'Verified member saves must audit both creation and update in the database transaction');
     const adminSql = fs.readFileSync(path.join(__dirname, '../supabase/migrations/020_admin_passcode.sql'), 'utf8');
     assert.ok(adminCode.includes('rpc_deactivate_member_accounts') && adminSql.includes("'member.deactivate'"),
       'Account deactivation must audit the mutation in the database transaction');
@@ -10436,25 +10456,25 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     console.log('  ✔ clearPortalCache purges CacheStorage, cleans local state, and reports status');
 
     // 2. Service Worker Cache Version & Precache Alignment
-    assert.strictEqual(swMod.CACHE_VERSION, '20261202c', 'sw.js CACHE_VERSION must be 20261202c');
-    assert.strictEqual(swMod.STATIC_CACHE_NAME, 'bb-portal-static-20261202c', 'Static cache name must match version');
-    assert.strictEqual(swMod.DATA_CACHE_NAME, 'bb-portal-data-20261202c', 'Data cache name must match version');
+    assert.strictEqual(swMod.CACHE_VERSION, '20261202d', 'sw.js CACHE_VERSION must be 20261202d');
+    assert.strictEqual(swMod.STATIC_CACHE_NAME, 'bb-portal-static-20261202d', 'Static cache name must match version');
+    assert.strictEqual(swMod.DATA_CACHE_NAME, 'bb-portal-data-20261202d', 'Data cache name must match version');
 
     const swRaw = fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8');
     assert.ok(swRaw.includes("addEventListener('message'"), 'sw.js must implement message event listener');
     assert.ok(swRaw.includes('CLEAR_CACHES'), 'sw.js message listener must handle CLEAR_CACHES');
     assert.ok(swRaw.includes('SKIP_WAITING'), 'sw.js message listener must handle SKIP_WAITING');
-    console.log('  ✔ Service Worker 20261202c cache version and postMessage CLEAR_CACHES support verified');
+    console.log('  ✔ Service Worker 20261202d cache version and postMessage CLEAR_CACHES support verified');
 
     // 3. index.html Cache Query Strings Uniformity
     const indexRaw = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
     assert.ok(!indexRaw.includes('v=20261106a'), 'index.html must not contain obsolete v=20261106a parameters');
     assert.ok(!indexRaw.includes('v=20261106b'), 'index.html must not contain obsolete v=20261106b parameters');
-    assert.ok(indexRaw.includes('js/config.js?v=20261202c'), 'config.js must use v=20261202c');
-    assert.ok(indexRaw.includes('js/modules/forum.js?v=20261202c'), 'forum.js must use v=20261202c');
-    assert.ok(indexRaw.includes('css/variables.css?v=20261202c'), 'variables.css must use v=20261202c');
-    assert.ok(indexRaw.includes('css/base.css?v=20261202c'), 'base.css must use v=20261202c');
-    console.log('  ✔ index.html scripts and stylesheets strictly synchronized to ?v=20261202c');
+    assert.ok(indexRaw.includes('js/config.js?v=20261202d'), 'config.js must use v=20261202d');
+    assert.ok(indexRaw.includes('js/modules/forum.js?v=20261202d'), 'forum.js must use v=20261202d');
+    assert.ok(indexRaw.includes('css/variables.css?v=20261202d'), 'variables.css must use v=20261202d');
+    assert.ok(indexRaw.includes('css/base.css?v=20261202d'), 'base.css must use v=20261202d');
+    console.log('  ✔ index.html scripts and stylesheets strictly synchronized to ?v=20261202d');
   }
 
   // ── 44. Arcade Multi-Device Sync, Default Light Mode, Mobile Mentions & Bug Forum Screenshots ──
@@ -11864,6 +11884,11 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     let verificationStatuses = {};
     const mockMember = { ic: 'test@pjbb.org', name: 'Alexander Tan', rank: 'Sergeant', squad: 'Alpha', section: 'Senior', department: 'hq', date_of_birth: '2008-01-01' };
     const testAdminSupa = {
+      rpc: async (route, args) => {
+        if (route !== 'rpc_admin_update_block_list') return null;
+        blockedStorage = changeBlockedEmailFixture(blockedStorage, args);
+        return { saved: true, entries: blockedStorage };
+      },
       get: async (path) => {
         if (path.includes('bb_members')) {
           return [ mockMember ];
@@ -14681,6 +14706,11 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
         configAuditEntry = args.p_entry;
         return true;
       }
+      if (route === 'rpc_admin_update_block_list') {
+        assert.strictEqual(args.p_token, fixtureAdminToken);
+        blockListCall = args;
+        return { saved: true, entries: args.p_action === 'unblock' ? [] : [{ email: args.p_email, reason: args.p_reason }] };
+      }
       if (route === 'rpc_deactivate_member_accounts') {
         assert.strictEqual(args.p_token, fixtureAdminToken);
         assert.deepStrictEqual(args.p_member_ids, ['fixture@example.com']);
@@ -14715,19 +14745,17 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
       assert.strictEqual(vAudit.details.verification_status, 'verified');
     }
 
-    // Test blocked email audit logging
+    // Block-list updates include the verified administrator token for the server audit.
+    let blockListCall;
     if (typeof adminMod.addBlockedEmail === 'function' && typeof adminMod.removeBlockedEmail === 'function') {
-      emittedAudits = [];
       await adminMod.addBlockedEmail('badactor@example.com', 'Violated code of conduct');
-      const blockAudit = emittedAudits.find(e => e.action === 'admin.block_email');
-      assert.ok(blockAudit, 'addBlockedEmail must emit admin.block_email audit event');
-      assert.strictEqual(blockAudit.targetId, 'badactor@example.com');
+      assert.strictEqual(blockListCall?.p_action, 'block');
+      assert.strictEqual(blockListCall?.p_email, 'badactor@example.com');
+      assert.strictEqual(blockListCall?.p_reason, 'Violated code of conduct');
 
-      emittedAudits = [];
       await adminMod.removeBlockedEmail('badactor@example.com');
-      const unblockAudit = emittedAudits.find(e => e.action === 'admin.unblock_email');
-      assert.ok(unblockAudit, 'removeBlockedEmail must emit admin.unblock_email audit event');
-      assert.strictEqual(unblockAudit.targetId, 'badactor@example.com');
+      assert.strictEqual(blockListCall?.p_action, 'unblock');
+      assert.strictEqual(blockListCall?.p_email, 'badactor@example.com');
     }
 
     // Test uniform order product deletion audit logging
@@ -19056,11 +19084,11 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(compCss102.includes('#page-parade.page,\n  #page-parade.page.active {\n    padding-top: 12px !important;'), 'Calendar tab must align top padding (12px) with all other mobile tabs');
 
     // 3. Cache version bumped consistently and strict 385 DOM IDs preserved
-    assert.ok(swSrc102.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
-    assert.ok(indexHtml102.includes('css/base.css?v=20261202c') && indexHtml102.includes('css/components.css?v=20261202c'), 'index.html must reference cache-busted 20261202c CSS assets');
+    assert.ok(swSrc102.includes("const CACHE_VERSION = '20261202d';"), 'sw.js must bump CACHE_VERSION to 20261202d');
+    assert.ok(indexHtml102.includes('css/base.css?v=20261202d') && indexHtml102.includes('css/components.css?v=20261202d'), 'index.html must reference cache-busted 20261202d CSS assets');
     const ids102 = (indexHtml102.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids102).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
-    console.log('  ✔ Unified mobile tab fitting rules across all portal tabs, cache version 20261202c, and 385 DOM IDs verified');
+    console.log('  ✔ Unified mobile tab fitting rules across all portal tabs, cache version 20261202d, and 385 DOM IDs verified');
   }
 
   // --- Suite 103: Mobile Uniform Store 2-Column Grid & Full Product Detail Dialog ---
@@ -19145,11 +19173,11 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     const mobileHeaderBlock104 = navCss104.slice(navCss104.indexOf('@media (max-width: 1023px)'));
     assert.ok(mobileHeaderBlock104.includes('background: var(--bg-card) !important;'), 'Mobile .nav header must use solid opaque var(--bg-card) background');
     assert.ok(mobileHeaderBlock104.includes('backdrop-filter: none !important;'), 'Mobile .nav header must disable translucent backdrop-filter');
-    assert.ok(swSrc104.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
-    assert.ok(indexHtml104.includes('css/nav.css?v=20261202c'), 'index.html must reference cache-busted 20261202c nav.css');
+    assert.ok(swSrc104.includes("const CACHE_VERSION = '20261202d';"), 'sw.js must bump CACHE_VERSION to 20261202d');
+    assert.ok(indexHtml104.includes('css/nav.css?v=20261202d'), 'index.html must reference cache-busted 20261202d nav.css');
     const ids104 = (indexHtml104.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids104).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
-    console.log('  ✔ Mobile opaque top header bar rules, cache version 20261202c, and 385 DOM IDs verified');
+    console.log('  ✔ Mobile opaque top header bar rules, cache version 20261202d, and 385 DOM IDs verified');
   }
 
   // --- Suite 105: Login with Google (Server-Verified OAuth, Family Account Picker & "Couldn't find your Google Account" Dialog) ---
@@ -19245,6 +19273,9 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
       email: 'family.google@gmail.com',
       accounts: familyAccounts105,
       pushSession: { token: 'b'.repeat(64), expiresAt: new Date(Date.now() + 86400000).toISOString() },
+      pushSessions: familyAccounts105.map((account, index) => ({
+        memberIc: account.ic, token: ['b', 'c'][index].repeat(64), expiresAt: new Date(Date.now() + 86400000).toISOString()
+      })),
       adminSignIn: null
     }, true, { skipReload: true });
 
@@ -19279,6 +19310,8 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.strictEqual(familyRes105.multiAccount, true);
     assert.strictEqual(global.sessionGet('name'), 'Lucas Tan', 'Choosing second family member must sign in as that specific member');
     assert.strictEqual(global.sessionGet('ic'), 'family.google@gmail.com__lucas_tan');
+    assert.strictEqual(savedPushSession105.sess.memberIc, familyAccounts105[1].ic, 'Family login saves the selected member token');
+    assert.strictEqual(savedPushSession105.sess.token, 'c'.repeat(64));
 
     // 6. OIDC state mismatch check
     const badState105 = await memberMod105.handleGoogleOidcCallback('#id_token=fake.jwt.token&state=wrong-state');
@@ -19307,7 +19340,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(compCss106.includes('body.tasks-board-viewport-lock .tasks-board-columns .task-col-body > * {\n  flex-shrink: 0;\n}'), 'Cards inside each scrolling column body must set flex-shrink: 0 so they never compress vertically');
     assert.ok(compCss106.includes('@supports not (scrollbar-color: auto) {') && compCss106.includes('scrollbar-color: var(--board-scrollbar-thumb) var(--board-scrollbar-track);'), 'Bottom horizontal board scrollbar must use standard scrollbar-color with @supports fallback');
     assert.ok(indexHtml106.includes('syncTasksBoardViewportLock()'), 'index.html switchTab must sync tasks board viewport lock on tab transitions');
-    assert.ok(swSrc106.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
+    assert.ok(swSrc106.includes("const CACHE_VERSION = '20261202d';"), 'sw.js must bump CACHE_VERSION to 20261202d');
     const ids106 = (indexHtml106.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids106).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
 
@@ -19428,7 +19461,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(!idx107.includes('PDPA 2010') && !idx107.includes('COPPA guidelines'), 'Privacy modal must not contain COPPA or PDPA copy');
     assert.ok(!forum107.includes('Under COPPA') && !forum107.includes('PDPA 2010'), 'Stedfast Helper FAQ must not reference removed COPPA/PDPA registration flow');
     assert.ok(!att107.includes('(PDPA / COPPA)'), 'Attendance integration summary must not reference PDPA / COPPA');
-    assert.ok(sw107.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
+    assert.ok(sw107.includes("const CACHE_VERSION = '20261202d';"), 'sw.js must bump CACHE_VERSION to 20261202d');
     const ids107 = (idx107.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids107).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Registration COPPA/PDPA box removed, onboarding T&C preserved, and 385 DOM IDs verified');
@@ -19484,7 +19517,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.strictEqual(restored108.consent, undefined, 'Legacy stored consent filter must be stripped on restore');
     await adminModule.clearAllAdminMemberFilters();
 
-    assert.ok(sw108.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
+    assert.ok(sw108.includes("const CACHE_VERSION = '20261202d';"), 'sw.js must bump CACHE_VERSION to 20261202d');
     const ids108 = (idx108.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids108).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Admin Members Management COPPA/PDPA controls, table column & filters removed with 385 DOM IDs preserved');
@@ -19589,7 +19622,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     if (origGoogle109 === undefined) delete global.window.google; else global.window.google = origGoogle109;
     if (origGoogleCfg109 === undefined) delete global.window.__GOOGLE_AUTH_CONFIG__; else global.window.__GOOGLE_AUTH_CONFIG__ = origGoogleCfg109;
 
-    assert.ok(sw109.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
+    assert.ok(sw109.includes("const CACHE_VERSION = '20261202d';"), 'sw.js must bump CACHE_VERSION to 20261202d');
     const ids109 = (idx109.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids109).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Google Sign-In Android APK deep-link bridge, PWA redirect_uri normalization, Referrer-Policy & 385 DOM IDs verified');
@@ -19629,7 +19662,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
       versionCode: 1106,
       minNativeVersionCode: 1106,
       versionName: '1.0.106',
-      portalVersion: '20261202c',
+      portalVersion: '20261202d',
       commitSha: '1234567890ab',
       sha256: 'a'.repeat(64),
       sizeBytes: 12345678,
@@ -19645,9 +19678,9 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.throws(() => buildApkVersionManifest({ versionCode: 1106, sha256: 'short', sizeBytes: 100, bundleSha256: 'c'.repeat(64), bundleSizeBytes: 100 }), /SHA-256/);
 
     // 4. Synchronized portal version & CSS dialog safeguards
-    assert.strictEqual(cfg110.PORTAL_APP_VERSION, '20261202c', 'js/config.js PORTAL_APP_VERSION must match sw.js CACHE_VERSION');
+    assert.strictEqual(cfg110.PORTAL_APP_VERSION, '20261202d', 'js/config.js PORTAL_APP_VERSION must match sw.js CACHE_VERSION');
     assert.ok(cfg110.PORTAL_APK_MANIFEST_URL.endsWith('/releases/download/v1.0.0/app-version.json'));
-    assert.ok(sw110.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must match 20261202c');
+    assert.ok(sw110.includes("const CACHE_VERSION = '20261202d';"), 'sw.js must match 20261202d');
     assert.ok(idx110.includes('window.checkForPortalUpdates({ force: true })'), 'index.html SW updatefound listener must trigger immediate mandatory update check');
     assert.ok(compCss110.includes('dialog.portal-update-dialog[open] {\n  display: block;'), 'Mandatory update dialog display rule must be scoped to [open]');
     assert.ok(compCss110.includes('dialog.portal-update-dialog:modal {\n  overscroll-behavior: contain;') && compCss110.includes('dialog.portal-update-dialog::backdrop {'), 'Mandatory update dialog must prevent page scroll behind modal');
@@ -19658,7 +19691,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     const origPortalUpdate110 = global.window.PortalUpdate;
     const origCap110 = global.window.Capacitor;
     const origPortalVer110 = global.window.PORTAL_APP_VERSION;
-    global.window.PORTAL_APP_VERSION = '20261202c';
+    global.window.PORTAL_APP_VERSION = '20261202d';
 
     const installMod110 = require('../js/core/install.js');
     global.window.getInstalledPortalVersionInfo = installMod110.getInstalledPortalVersionInfo;
@@ -19808,7 +19841,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
       global.window.location = origLoc111;
     }
 
-    assert.ok(sw111.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
+    assert.ok(sw111.includes("const CACHE_VERSION = '20261202d';"), 'sw.js must bump CACHE_VERSION to 20261202d');
     const ids111 = (idx111.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids111).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Default Starting Tab removed from Settings & Onboarding, Home default verified, and 385 DOM IDs intact');
@@ -19848,8 +19881,8 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(navCss112.includes('.mobile-inbox-open .bottom-nav'), 'css/nav.css must keep .bottom-nav above fullscreen mobile Inbox');
     assert.ok(forumJs112.includes('closeNotificationDropdown'), 'toggleHelperAgent must coordinate mutual exclusion with desktop notification sidebar');
 
-    assert.ok(sw112.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
-    assert.ok(cfg112.includes("'20261202c'"), 'js/config.js must bump PORTAL_APP_VERSION to 20261202c');
+    assert.ok(sw112.includes("const CACHE_VERSION = '20261202d';"), 'sw.js must bump CACHE_VERSION to 20261202d');
+    assert.ok(cfg112.includes("'20261202d'"), 'js/config.js must bump PORTAL_APP_VERSION to 20261202d');
     console.log('  ✔ Responsive Notification Inbox (mobile fullscreen + desktop docked sidebar + 385 DOM IDs) verified');
   }
 
@@ -19887,7 +19920,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     // 4. Cache bump & strict 385 DOM IDs invariant
     const ids113 = (idx113.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids113).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
-    assert.ok(sw113.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
+    assert.ok(sw113.includes("const CACHE_VERSION = '20261202d';"), 'sw.js must bump CACHE_VERSION to 20261202d');
     console.log('  ✔ Simplified Update Modal, clean Inbox search UI, fullscreen mobile Stedfast, and 385 DOM IDs verified');
   }
 
@@ -20028,7 +20061,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(scriptV3.includes('function ensureTrackerStatusDropdown(trackerSheet)'), 'Apps Script v3 must configure Order Tracker Status dropdown validation');
     assert.ok(scriptV3.includes('function applyOrderStatusStyle(cell, statusUpper)'), 'Apps Script v3 must apply status cell colors in Order Tracker');
     assert.ok(scriptV3.includes('if (!updatedTracker && data.order)'), 'Apps Script v3 update_status must backfill missing rows when order fallback is sent');
-    assert.ok(sw114.includes("const CACHE_VERSION = '20261202c';"), 'sw.js must bump CACHE_VERSION to 20261202c');
+    assert.ok(sw114.includes("const CACHE_VERSION = '20261202d';"), 'sw.js must bump CACHE_VERSION to 20261202d');
     const ids114 = (idx114.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids114).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Uniform Order 5-status workflow (PENDING..CANCELLED), unrestricted transitions, Apps Script v3 & 385 DOM IDs verified');

@@ -25,17 +25,17 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta http-equiv="X-Frame-Options" content="DENY">
-<script src="js/core/theme.js?v=20261202c"></script>
+<script src="js/core/theme.js?v=20261202d"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin="anonymous" referrerpolicy="no-referrer">
 <!-- Modular Stylesheets -->
-<link rel="stylesheet" href="css/variables.css?v=20261202c">
-<link rel="stylesheet" href="css/base.css?v=20261202c">
-<link rel="stylesheet" href="css/nav.css?v=20261202c">
-<link rel="stylesheet" href="css/components.css?v=20261202c">
-<link rel="stylesheet" href="css/admin.css?v=20261202c">
+<link rel="stylesheet" href="css/variables.css?v=20261202d">
+<link rel="stylesheet" href="css/base.css?v=20261202d">
+<link rel="stylesheet" href="css/nav.css?v=20261202d">
+<link rel="stylesheet" href="css/components.css?v=20261202d">
+<link rel="stylesheet" href="css/admin.css?v=20261202d">
 <style>
 /* ── Guaranteed Critical Pre-Auth Shield (Prevents Any Flash of Home/Header/Sidebar Before Login) ── */
 :root.auth-screen-active #site-header,
@@ -1321,14 +1321,14 @@
     <div id="task-detail-modal" role="dialog" aria-modal="true" aria-labelledby="tdm-title" style="display:none" onkeydown="handleTaskBriefKeydown(event)">
       <div class="task-brief-modal-card">
         <div class="task-brief-topbar">
-          <div class="task-brief-breadcrumbs">
-            <span class="task-brief-bc-root" onclick="closeTaskDetail();setTasksViewMode('projects', {updateRoute: true})" style="cursor:pointer;" title="Back to Projects">Projects</span>
+          <nav class="task-brief-breadcrumbs" aria-label="Task location">
+            <a class="task-brief-bc-root" href="#tasks" onclick="event.preventDefault();closeTaskDetail(true);setTasksViewMode('projects', {updateRoute: true})">Projects</a>
             <span>&gt;</span>
-            <span class="task-brief-dept-name">Project</span>
+            <a class="task-brief-dept-name" href="#tasks">Project</a>
             <span>&gt;</span>
             <a class="task-brief-parent-link" hidden></a><span class="task-brief-parent-separator" hidden>&gt;</span>
-            <span class="task-brief-id-label">Task</span>
-          </div>
+            <span class="task-brief-id-label" aria-current="page">Task</span>
+          </nav>
           <div style="display:flex;align-items:center;gap:8px;">
             <span class="task-brief-save-status" role="status" aria-live="polite"></span>
             <button type="button" class="task-brief-copy-btn" onclick="copyActiveTaskBriefLink()" title="Copy task link" aria-label="Copy task link" hidden>
@@ -1462,7 +1462,7 @@
         <div id="tdm-status-btns" style="display:none !important;"></div>
 
         <!-- Attachments Section (Image 5) -->
-        <div class="task-brief-section tb-attachments-section" data-main-task-section>
+        <div class="task-brief-section tb-attachments-section" data-subtask-content="attachments">
           <div class="tb-section-header">
             <div class="tb-section-title">
               <svg class="ui-icon-xs" width="12" height="12" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
@@ -1494,7 +1494,7 @@
         </div>
 
         <!-- Links Section (Image 5) -->
-        <div class="task-brief-section" data-main-task-section>
+        <div class="task-brief-section" data-subtask-content="links">
           <div class="tb-section-header">
             <div class="tb-section-title">
               <svg class="ui-icon-xs" width="12" height="12" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
@@ -3301,32 +3301,32 @@
   </section>
 </dialog>
 
-<script src="js/config.js?v=20261202c"></script>
+<script src="js/config.js?v=20261202d"></script>
 <script src="assets/vendor/qrcode-generator.js?v=2.0.4" defer></script>
-<script src="js/core/install.js?v=20261202c" defer></script>
-<script src="js/api/supabase.js?v=20261202c"></script>
-<script src="js/api/web-push.js?v=20261202c"></script>
-<script src="js/api/fcm.js?v=20261202c"></script>
-<script src="js/core/session.js?v=20261202c"></script>
-<script src="js/core/rbac.js?v=20261202c"></script>
-<script src="js/core/utils.js?v=20261202c"></script>
-<script src="js/core/ui.js?v=20261202c"></script>
-<script src="js/core/loading.js?v=20261202c"></script>
-<script src="js/modules/member.js?v=20261202c"></script>
-<script src="js/api/sheets.js?v=20261202c"></script>
-<script src="js/modules/attendance.js?v=20261202c"></script>
-<script src="js/modules/announcements.js?v=20261202c"></script>
-<script src="js/modules/gallery.js?v=20261202c"></script>
-<script src="js/modules/resources.js?v=20261202c"></script>
-<script src="js/modules/calendar.js?v=20261202c"></script>
-<script src="js/modules/orders.js?v=20261202c"></script>
-<script src="js/core/form-response-workbook.js?v=20261202c"></script>
-<script src="js/modules/forms.js?v=20261202c"></script>
-<script src="js/modules/badges.js?v=20261202c"></script>
-<script src="js/modules/tasks.js?v=20261202c"></script>
-<script src="js/modules/admin.js?v=20261202c"></script>
-<script src="js/modules/forum.js?v=20261202c"></script>
-<script src="js/modules/arcade.js?v=20261202c"></script>
+<script src="js/core/install.js?v=20261202d" defer></script>
+<script src="js/api/supabase.js?v=20261202d"></script>
+<script src="js/api/web-push.js?v=20261202d"></script>
+<script src="js/api/fcm.js?v=20261202d"></script>
+<script src="js/core/session.js?v=20261202d"></script>
+<script src="js/core/rbac.js?v=20261202d"></script>
+<script src="js/core/utils.js?v=20261202d"></script>
+<script src="js/core/ui.js?v=20261202d"></script>
+<script src="js/core/loading.js?v=20261202d"></script>
+<script src="js/modules/member.js?v=20261202d"></script>
+<script src="js/api/sheets.js?v=20261202d"></script>
+<script src="js/modules/attendance.js?v=20261202d"></script>
+<script src="js/modules/announcements.js?v=20261202d"></script>
+<script src="js/modules/gallery.js?v=20261202d"></script>
+<script src="js/modules/resources.js?v=20261202d"></script>
+<script src="js/modules/calendar.js?v=20261202d"></script>
+<script src="js/modules/orders.js?v=20261202d"></script>
+<script src="js/core/form-response-workbook.js?v=20261202d"></script>
+<script src="js/modules/forms.js?v=20261202d"></script>
+<script src="js/modules/badges.js?v=20261202d"></script>
+<script src="js/modules/tasks.js?v=20261202d"></script>
+<script src="js/modules/admin.js?v=20261202d"></script>
+<script src="js/modules/forum.js?v=20261202d"></script>
+<script src="js/modules/arcade.js?v=20261202d"></script>
 
 <script>
 

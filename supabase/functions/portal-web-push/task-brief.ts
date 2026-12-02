@@ -1,4 +1,4 @@
-const taskActions = ['task_brief', 'task_children', 'task_child_create', 'task_child_patch', 'task_child_delete', 'task_parent_complete'] as const;
+const taskActions = ['task_brief', 'task_children', 'task_child_create', 'task_child_patch', 'task_child_content', 'task_child_delete', 'task_parent_complete'] as const;
 type TaskAction = typeof taskActions[number];
 type TaskSession = { ic: string; tokenHash: string };
 type Fields = Record<string, unknown>;
@@ -78,8 +78,50 @@ function validatedPatch(input: unknown, compare = false): Fields | null {
   return result;
 }
 
+function validContentSection(section: unknown, input: unknown, id: string): input is Fields[] {
+  if (section !== 'attachments' && section !== 'links') return false;
+  if (!Array.isArray(input) || input.length > 32 || new TextEncoder().encode(JSON.stringify(input)).length > 30_000) return false;
+  const ids = new Set<string>();
+  for (const row of input) {
+    if (!isFields(row) || typeof row.id !== 'string' || !/^[a-zA-Z0-9_-]{1,90}$/.test(row.id) || ids.has(row.id)) return false;
+    ids.add(row.id);
+    if (section === 'links') {
+      if (!Object.keys(row).every(key => ['id', 'title', 'url', 'created_at'].includes(key)) ||
+          !validText(row.title, 1500) || !row.title.trim() || !validText(row.url, 1500) ||
+          !validText(row.created_at, 40)) return false;
+      if (!row.url) {
+        if (!isParentId(row.title) && !isChildId(row.title)) return false;
+      } else {
+        try {
+          const url = new URL(row.url);
+          if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return false;
+        } catch { return false; }
+      }
+    } else if (
+      !Object.keys(row).every(key => ['id', 'name', 'path', 'bucket', 'size', 'uploadedAt'].includes(key)) ||
+      !validText(row.name, 300) || !row.name.trim() || !validText(row.size, 40) || !validText(row.uploadedAt, 40) ||
+      (row.bucket !== 'resources' && row.bucket !== 'gallery') || !validText(row.path, 420) ||
+      !row.path.startsWith('tasks/' + id + '/') || !/^\d{13}_[a-zA-Z0-9._-]+$/.test(row.path.slice(43))
+    ) return false;
+  }
+  return true;
+}
+
 export async function handleTaskRequest(action: TaskAction, data: Fields, session: TaskSession, database: Database): Promise<RequestResult> {
   const args: Fields = { p_action: action, p_actor_id: session.ic, p_token_hash: session.tokenHash };
+  if (action === 'task_child_content') {
+    const { id, section, items, expected } = data;
+    if (!isChildId(id) || !validContentSection(section, items, id) || !validContentSection(section, expected, id)) return invalid;
+    const result = await database('rpc/rpc_portal_task_child_content', 'POST', {
+      p_actor_id: session.ic, p_token_hash: session.tokenHash, p_task_id: id.toLowerCase(),
+      p_section: section, p_items: items, p_expected: expected,
+    });
+    if (typeof result.code === 'string') return taskErrors.get(result.code) || invalid;
+    if (isFields(result.task) && typeof result.saved === 'boolean') {
+      return { status: 200, body: { task: result.task, saved: result.saved } };
+    }
+    return { status: 502, body: { error: 'Portal service could not verify the task result' } };
+  }
   if (action === 'task_parent_complete') {
     const { id, status, confirmation = null } = data;
     if (!isParentId(id) || !validText(status, 100) || !status.trim() ||

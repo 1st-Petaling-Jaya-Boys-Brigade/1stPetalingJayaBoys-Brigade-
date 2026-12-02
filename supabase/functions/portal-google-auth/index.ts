@@ -240,14 +240,17 @@ async function findActiveMembersForEmail(email: string): Promise<MemberRow[]> {
   return activeMembers;
 }
 
-async function issuePortalSessions(email: string, remember: boolean) {
-  const pushToken = hex(crypto.getRandomValues(new Uint8Array(32)));
+async function issuePortalSessions(email: string, remember: boolean, memberIds: string[]) {
   const pushExpiresAt = new Date(Date.now() + (remember ? 30 * dayMs : dayMs / 2)).toISOString();
-  await db('bb_portal_push_sessions', 'POST', {
-    token_hash: await hash(pushToken),
+  const pushSessions = memberIds.map(memberIc => ({
+    memberIc, token: hex(crypto.getRandomValues(new Uint8Array(32))), expiresAt: pushExpiresAt,
+  }));
+  await db('bb_portal_push_sessions', 'POST', await Promise.all(pushSessions.map(async session => ({
+    token_hash: await hash(session.token),
     email,
+    member_ic: session.memberIc,
     expires_at: pushExpiresAt,
-  });
+  }))));
 
   let adminSignIn: { token: string; expires_at: string; email: string } | null = null;
   try {
@@ -268,7 +271,8 @@ async function issuePortalSessions(email: string, remember: boolean) {
   }
 
   return {
-    pushSession: { token: pushToken, expiresAt: pushExpiresAt },
+    pushSession: pushSessions[0],
+    pushSessions,
     adminSignIn,
   };
 }
@@ -374,7 +378,7 @@ Deno.serve(async request => {
       }, 404);
     }
 
-    const sessions = await issuePortalSessions(email, remember);
+    const sessions = await issuePortalSessions(email, remember, accounts.map(account => account.ic));
     logAuditBestEffort(email, 'auth.google_login_success', {
       method: 'google',
       multi_account: accounts.length > 1,
@@ -386,6 +390,7 @@ Deno.serve(async request => {
       email,
       accounts,
       pushSession: sessions.pushSession,
+      pushSessions: sessions.pushSessions,
       adminSignIn: sessions.adminSignIn,
     });
   } catch {

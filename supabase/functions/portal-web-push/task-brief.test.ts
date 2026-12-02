@@ -86,3 +86,21 @@ test('parent completion passes a confirmation only for an exact main task ID', a
     assert.deepEqual(result, { status: 200, body });
   }
 });
+
+test('subtask attachment metadata is limited to the selected child and scoped RPC', async () => {
+  const file = { id: 'att_test', path: 'tasks/' + uuid + '/1796169600000_notes.pdf', name: 'Notes.pdf',
+    bucket: 'resources', size: '1 KB', uploadedAt: '2026-12-02T00:00:00Z' };
+  const data = { id: uuid, section: 'attachments', items: [file], expected: [] };
+  const result = await handleTaskRequest('task_child_content', data, actor, (path, method, args) => {
+    assert.equal(path, 'rpc/rpc_portal_task_child_content');
+    assert.equal(method, 'POST');
+    assert.equal(args.p_task_id, uuid);
+    assert.equal(args.p_token_hash, actor.tokenHash);
+    assert.deepEqual(args.p_items, [file]);
+    return Promise.resolve({ saved: true, task: { id: uuid, attachments: [file] } });
+  });
+  assert.equal(result.status, 200);
+  assert.equal((await handleTaskRequest('task_child_content', {
+    ...data, items: [{ ...file, path: 'tasks/42/1796169600000_notes.pdf' }],
+  }, actor, noDatabase)).status, 400);
+});
