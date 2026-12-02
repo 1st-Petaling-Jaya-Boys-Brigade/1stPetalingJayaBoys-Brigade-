@@ -79,6 +79,7 @@ async function main() {
   await db.exec(readFileSync('supabase/migrations/052_task_parent_completion.sql','utf8'));
   await db.exec(readFileSync('supabase/migrations/053_subtask_brief_sections.sql','utf8'));
   await db.exec(readFileSync('supabase/migrations/056_bind_task_sessions_to_members.sql','utf8'));
+  await db.exec(readFileSync('supabase/migrations/057_protected_subtask_comments.sql','utf8'));
   await db.exec("update public.bb_portal_push_sessions set member_ic = email; insert into public.bb_portal_push_sessions(token_hash, email, expires_at) values (repeat('d', 64), 'logistics@example.invalid', now() + interval '10 minutes')");
 
   assert.equal((await db.query('select count(*)::int as count from public.bb_task_subtasks')).rows[0].count, 2);
@@ -91,6 +92,7 @@ async function main() {
   const completeFn = 'public.rpc_portal_task_parent_complete(text, text, text, text, text)';
   for (const role of ['anon', 'authenticated']) {
     assert.equal((await db.query("select has_function_privilege($1,$2,'execute') as allowed", [role, completeFn])).rows[0].allowed, false);
+    assert.equal((await db.query("select has_function_privilege($1, 'public.rpc_portal_task_child_comment(text,text,text,text,text,text)', 'execute') as allowed", [role])).rows[0].allowed, false);
   }
   for (const role of ['anon', 'authenticated']) {
     assert.deepEqual((await db.query(`select has_table_privilege($1,'public.bb_task_subtasks','select, insert, update, delete') as "table", has_function_privilege($1,$2,'execute') as rpc`, [role, fn])).rows[0], { table: false, rpc: false });
@@ -151,6 +153,20 @@ async function main() {
   assert.equal((await content('logistics', 'a', 'links', [], [])).saved, false);
   assert.equal((await content('logistics', 'a', 'attachments', files, [])).saved, true);
   assert.deepEqual((await rpc('task_brief', 'media', id)).task.attachments, files);
+  const commentId = 'cmt_591651f6-ee89-4407-9977-e6340d88716a';
+  const comment = async (actor, hash, operation, text = null) => (await db.query(
+    'select public.rpc_portal_task_child_comment($1,$2,$3,$4,$5,$6) as result',
+    [actor + '@example.invalid', hash.repeat(64), id, operation, commentId, text],
+  )).rows[0].result;
+  assert.equal((await comment('media', 'c', 'add', 'Outside department')).code, 'forbidden');
+  assert.equal((await comment('logistics', 'c', 'add', 'Wrong session')).code, 'forbidden');
+  const addedComment = await comment('logistics', 'a', 'add', 'Initial discussion');
+  assert.equal(addedComment.task.comments[0].author_ic, 'logistics@example.invalid');
+  assert.equal((await comment('logistics', 'a', 'add', 'Initial discussion')).task.comments.length, 1);
+  assert.equal((await comment('logistics', 'a', 'edit', 'Updated discussion')).task.comments[0].text, 'Updated discussion');
+  assert.equal((await rpc('task_brief', 'logistics', id)).task.comments[0].text, 'Updated discussion');
+  assert.equal((await rpc('task_children', 'logistics', null, 42)).tasks.some(task => Object.hasOwn(task, 'comments')), false);
+  assert.deepEqual((await comment('logistics', 'a', 'delete')).task.comments, []);
   assert.equal((await rpc('task_child_patch', 'media', id, null, 0, 100, { title: 'Forbidden' })).code, 'forbidden');
   assert.equal((await rpc('task_child_patch', 'taskadmin', id, null, 0, 100, { assignee_ic: 'missing@example.invalid' })).code, 'invalid');
   assert.equal((await rpc('task_child_patch', 'taskadmin', id, null, 0, 100, { status: 'unknown' })).code, 'invalid');

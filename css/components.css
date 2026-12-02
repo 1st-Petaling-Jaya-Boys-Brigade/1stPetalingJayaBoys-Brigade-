@@ -9143,7 +9143,6 @@ dialog.portal-update-dialog::backdrop {
   background: transparent;
   color: var(--text-primary);
   font: inherit;
-  cursor: pointer;
   text-align: start;
   text-decoration: none;
 }
@@ -9161,30 +9160,17 @@ dialog.portal-update-dialog::backdrop {
   outline-offset: -2px;
 }
 
-.task-checklist-fields,
-.task-checklist-fields label {
-  display: grid;
-  gap: 6px;
-}
-
-.task-checklist-fields {
-  gap: 14px;
-}
-
-.task-checklist-fields label {
-  color: var(--text-secondary);
-}
-
 .tb-subtask-name {
   display: flex;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
+  color: var(--text-primary);
+  text-decoration: none;
 }
 
 .tb-subtask-code,
-.tb-subtask-date,
-.tb-subtask-estimate {
+.tb-subtask-date {
   color: var(--text-secondary);
   font-size: 12px;
   white-space: nowrap;
@@ -9199,6 +9185,30 @@ dialog.portal-update-dialog::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  position: relative;
+  min-height: 32px;
+}
+
+.tb-subtask-date input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.tb-subtask-date input::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  cursor: pointer;
+}
+
+.tb-subtask-date:focus-within {
+  outline: 2px solid var(--accent);
+  border-radius: 4px;
 }
 
 .tb-subtask-date svg {
@@ -9207,12 +9217,69 @@ dialog.portal-update-dialog::backdrop {
   flex: 0 0 14px;
 }
 
-.tb-subtask-estimate,
 .tb-subtask-status {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
+}
+
+.tb-subtask-control {
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.tb-subtask-status {
+  font-size: 12px;
+}
+
+.tb-subtask-assignee,
+.tb-subtask-priority {
+  display: inline-grid;
+  place-items: center;
+}
+
+.tb-subtask-control:disabled {
+  cursor: default;
+}
+
+.tb-row-editor {
+  color: var(--text-primary);
+  margin: auto;
+  width: min(360px, calc(100vw - 32px));
+  background: var(--bg-card);
+}
+
+.tb-row-editor::backdrop {
+  background: rgba(0, 0, 0, .55);
+}
+
+.tb-row-editor h3 {
+  margin: 0 0 10px;
+}
+
+.tb-row-editor > div {
+  display: grid;
+  gap: 4px;
+  max-height: 48vh;
+  overflow: auto;
+  margin-bottom: 12px;
+}
+
+.tb-row-editor .task-prop-dropdown-item {
+  border: 0;
+  background: var(--bg-card-subtle);
+  text-align: start;
+}
+
+.tb-row-editor .task-prop-dropdown-item[aria-pressed="true"] {
+  color: var(--accent);
 }
 
 .tb-subtask-status > span {
@@ -9240,13 +9307,18 @@ dialog.portal-update-dialog::backdrop {
 
 @media (max-width: 600px) {
   .tb-linked-subtask {
-    grid-template-columns: 24px max-content minmax(0, 1fr) minmax(72px, auto);
+    grid-template-columns: 44px minmax(76px, 1fr) 44px minmax(64px, 88px);
     column-gap: 8px;
     row-gap: 5px;
   }
 
   .tb-subtask-name {
     grid-column: 1 / -1;
+  }
+
+  .tb-subtask-control,
+  .tb-subtask-date {
+    min-height: 44px;
   }
 }
 

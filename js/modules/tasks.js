@@ -308,14 +308,15 @@ try {
  * - Medium: Yellow 1 arrow up ("^")
  * - High: Red 2 arrows up ("^ on top of ^")
  */
-function getPriorityIconSvg(priority, size) {
+function getPriorityIconSvg(priority, size, useDownChevron) {
   var s = size || 13;
   var p = (priority || 'medium').toLowerCase();
   if (p === 'high') {
     return '<svg class="priority-icon-svg priority-icon-high" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 11 12 6 7 11"/><polyline points="17 18 12 13 7 18"/></svg>';
   }
   if (p === 'low') {
-    return '<svg class="priority-icon-svg priority-icon-low" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+    return '<svg class="priority-icon-svg priority-icon-low" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      (useDownChevron ? '<polyline points="6 9 12 15 18 9"/>' : '<line x1="5" y1="12" x2="19" y2="12"/>') + '</svg>';
   }
   return '<svg class="priority-icon-svg priority-icon-medium" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>';
 }
@@ -799,7 +800,7 @@ function canManageTaskDepartment(department) {
 function findManagedTask(id) {
   var task = (typeof window !== 'undefined' && window._taskMap && window._taskMap[id]) || _taskMap[id] ||
     _allLoadedTasks.find(function(row) { return String(row.id) === String(id); });
-  if (task?.parent_task_id && (!syncLinkedSubtaskOwner() || !_linkedSubtasks.has(String(id)))) return null;
+  if (task?.parent_task_id && (!syncLinkedSubtaskOwner() || !findSubtask(id))) return null;
   return task && canManageTaskDepartment(task.department || getTaskProjectName(task)) ? task : null;
 }
 
@@ -1516,7 +1517,7 @@ async function renderProjectsView() {
         });
       });
       _allLoadedTasks = deduplicateTasks(tasks.concat(pendingTemp));
-      _taskMap = Object.fromEntries(syncLinkedSubtaskOwner() ? _linkedSubtasks : []);
+      _taskMap = Object.fromEntries(syncLinkedSubtaskOwner() ? [..._linkedSubtasks, ..._legacySubtasks] : []);
       _allLoadedTasks.forEach(function(t) {
         _taskMap[t.id] = t;
         var p = getTaskProjectName(t);
@@ -2201,9 +2202,10 @@ function formatTaskId(t, idx) {
 }
 
 function parseTaskBriefHash(hash) {
-  var match = /^#?tasks\/[a-z0-9-]{1,80}\/[a-z0-9-]{1,40}(\/[a-z0-9-]{1,40})?\?task=([a-z0-9-]{1,36})$/i.exec(String(hash || ''));
+  var match = /^#?tasks\/[a-z0-9-]{1,80}\/[a-z0-9-]{1,40}(\/[a-z0-9-]{1,40})?\?task=([a-z0-9_-]{1,123})$/i.exec(String(hash || ''));
   if (!match) return null;
   var child = Boolean(match[1]);
+  if (child && legacySubtaskRoute(match[2])) return { id: match[2], child: true };
   var id = match[2].toLowerCase();
   if (child ? !isLinkedSubtaskId(id) :
     !/^[1-9]\d{0,18}$/.test(id) || (id.length === 19 && id > '9223372036854775807')) return null;
@@ -2292,6 +2294,7 @@ function getTaskBriefHash(task) {
 
 var _openingTaskBriefHash = '';
 var _linkedSubtasks = new Map();
+var _legacySubtasks = new Map();
 var _linkedSubtaskOwner = '';
 var _linkedSubtaskRead = null;
 var _linkedSubtaskFetchedAt = 0;
@@ -2306,6 +2309,8 @@ function syncLinkedSubtaskOwner() {
   if (_linkedSubtaskOwner !== owner) {
     _linkedSubtasks.forEach(function(task) { delete _taskMap[task.id]; });
     _linkedSubtasks.clear();
+    _legacySubtasks.forEach(function(task) { delete _taskMap[task.id]; });
+    _legacySubtasks.clear();
     _linkedSubtaskOwner = owner;
     _linkedSubtaskRead = null;
     _linkedSubtaskFetchedAt = 0;
@@ -2315,6 +2320,90 @@ function syncLinkedSubtaskOwner() {
     _includeProjectSubtasks = false;
   }
   return owner;
+}
+
+function legacySubtaskRoute(id) {
+  var route = /^legacy-([1-9]\d{0,18})-([A-Za-z0-9_-]{1,96})$/.exec(String(id));
+  return route && (route[1].length < 19 || route[1] <= '9223372036854775807') ? route : null;
+}
+
+function findSubtask(id) {
+  return _legacySubtasks.get(String(id)) || _linkedSubtasks.get(String(id));
+}
+
+function legacySubtaskFromChecklist(parent, item, index) {
+  var id = 'legacy-' + parent.id + '-' + item?.id;
+  if (!item?.id || !legacySubtaskRoute(id)) return null;
+  var brief = item.brief || {};
+  var project = getTaskProjectName(parent);
+  var status = normalizeTaskStatus(brief.status, project);
+  if (item.completed) {
+    status = isTaskCompleted({ status: status }, project) ? status :
+      (getProjectStatuses(project).find(function(column) { return isTaskCompleted({ status: column.id }, project); })?.id || 'completed');
+  } else if (isTaskCompleted({ status: status }, project)) status = 'todo';
+  return { id: id, legacy_id: item.id, parent_task_id: String(parent.id), code: formatTaskId(parent, 0) + '-' + (index + 1),
+    department: parent.department, project_name: project, title: item.text || 'Subtask', status: status,
+    description: brief.description ?? null, priority: brief.priority || 'medium', due_date: brief.due_date || null,
+    estimate: brief.estimate || null, assignee_ic: brief.assignee_ic || null, assignee_name: brief.assignee_name || null,
+    created_at: item.created_at, completed_at: item.completed ? brief.completed_at || null : null,
+    links: Array.isArray(brief.links) ? brief.links : [], attachments: Array.isArray(brief.attachments) ? brief.attachments : [],
+    comments: Array.isArray(brief.comments) ? brief.comments : [] };
+}
+
+function rememberLegacySubtask(task) {
+  var current = Object.assign(_legacySubtasks.get(task.id) || {}, task);
+  _legacySubtasks.set(task.id, current);
+  _taskMap[task.id] = current;
+  return current;
+}
+
+async function readTaskChecklist(client, id) {
+  var rows = await client.get('bb_config?key=eq.bb_task_subtasks_' + encodeURIComponent(id) + '&select=value', { cache: false });
+  if (!Array.isArray(rows)) throw new Error('Subtask list unavailable');
+  var value = rows[0]?.value;
+  var items = typeof value === 'string' ? JSON.parse(value) : value;
+  if (items != null && !Array.isArray(items)) throw new Error('Invalid subtask list');
+  return items || [];
+}
+
+async function patchLegacySubtask(task, patch, expected) {
+  var owner = syncLinkedSubtaskOwner();
+  var parent = _taskMap[task.parent_task_id];
+  if (!owner || !parent || !findManagedTask(task.id) || !findManagedTask(parent.id)) throw new Error('Subtask is unavailable');
+  var result;
+  var saved = await getSupaClient().safeConfigUpdate('bb_task_subtasks_' + parent.id, function(items) {
+    if (syncLinkedSubtaskOwner() !== owner || !Array.isArray(items)) throw new Error('Subtask list unavailable');
+    var index = items.findIndex(function(item) { return item?.id === task.legacy_id; });
+    if (index < 0) throw new Error('Subtask was deleted');
+    var original = items[index];
+    var current = legacySubtaskFromChecklist(parent, original, index);
+    result = { task: current, saved: false };
+    if (Object.keys(expected || {}).some(function(field) {
+      return JSON.stringify(current[field] ?? null) !== JSON.stringify(expected[field] ?? null) &&
+        JSON.stringify(current[field] ?? null) !== JSON.stringify(patch?.[field] ?? null);
+    })) return items;
+    var next = items.slice();
+    if (!patch) {
+      next.splice(index, 1);
+    } else {
+      var updated = { ...original, brief: { ...original.brief, ...patch } };
+      if (Object.hasOwn(patch, 'title')) {
+        updated.text = patch.title;
+        delete updated.brief.title;
+      }
+      if (Object.hasOwn(patch, 'status')) {
+        updated.completed = isTaskCompleted({ status: patch.status }, current.project_name);
+        updated.brief.completed_at = updated.completed ? current.completed_at || new Date().toISOString() : null;
+      }
+      next[index] = updated;
+      result.task = legacySubtaskFromChecklist(parent, updated, index);
+    }
+    result.saved = true;
+    return next;
+  }, { requireRemoteRead: true });
+  if (!Array.isArray(saved) || !result || syncLinkedSubtaskOwner() !== owner) throw new Error('Subtask save could not be confirmed');
+  rememberTaskChecklist(String(parent.id), saved);
+  return result;
 }
 
 function rememberLinkedSubtask(task) {
@@ -2412,6 +2501,8 @@ function toggleProjectSubtasks() {
 }
 
 async function patchLinkedSubtask(id, patch, expected) {
+  var legacy = _legacySubtasks.get(String(id));
+  if (legacy) return patchLegacySubtask(legacy, patch, expected);
   var owner = syncLinkedSubtaskOwner();
   var result = await window.PortalWebPush.taskRequest('task_child_patch', { id: String(id), patch: patch, expected: expected });
   if (syncLinkedSubtaskOwner() !== owner || !owner || String(result?.task?.id) !== String(id)) {
@@ -2425,7 +2516,8 @@ async function saveLinkedSubtaskFields(task, patch) {
   try {
     var result = await patchLinkedSubtask(task.id, patch);
     if (!result.saved) return false;
-    rememberLinkedSubtask(result.task);
+    if (legacySubtaskRoute(result.task.id)) rememberLegacySubtask(result.task);
+    else rememberLinkedSubtask(result.task);
     refreshCurrentTasksView(task.id);
     paintLinkedSubtaskLists();
     broadcastTaskBriefSaved(task.id);
@@ -2437,20 +2529,30 @@ async function saveLinkedSubtaskFields(task, patch) {
   }
 }
 
+async function saveSubtaskAssignee(task, ic, name) {
+  var patch = { assignee_ic: ic };
+  if (legacySubtaskRoute(task.id)) patch.assignee_name = name;
+  if (!await saveLinkedSubtaskFields(task, patch)) return false;
+  if (ic) publishTaskAssignment(task);
+  return true;
+}
+
 async function saveLinkedSubtaskContent(task, section, items, expected) {
   var owner = syncLinkedSubtaskOwner();
   try {
     if (!owner || !findManagedTask(task.id) || !Array.isArray(task[section])) return null;
-    var result = await window.PortalWebPush.taskRequest('task_child_content', {
+    var result = legacySubtaskRoute(task.id) ? await patchLegacySubtask(task, { [section]: items }, { [section]: expected || task[section] }) : await window.PortalWebPush.taskRequest('task_child_content', {
       id: task.id, section: section, items: items, expected: expected || task[section]
     });
     if (syncLinkedSubtaskOwner() !== owner) return null;
     if (result?.task?.id !== task.id || !Array.isArray(result.task[section])) throw new Error('Subtask save could not be confirmed');
     _linkedSubtaskRevision++;
-    rememberLinkedSubtask(result.task);
+    if (legacySubtaskRoute(task.id)) rememberLegacySubtask(result.task);
+    else rememberLinkedSubtask(result.task);
     if (String(_activeDetailTaskId) === task.id) {
       if (section === 'attachments') renderTaskAttachments(task.id);
-      else renderTaskLinks(task.id);
+      else if (section === 'links') renderTaskLinks(task.id);
+      else renderTaskComments(task.id);
     }
     if (result.saved) {
       broadcastTaskBriefSaved(task.id);
@@ -2484,13 +2586,9 @@ function incompleteChecklistItems(items) {
 async function completeLegacyTaskChecklist(id, owner) {
   var key = 'bb_task_subtasks_' + id;
   var client = getSupaClient();
-  var rows = await client.get('bb_config?key=eq.' + encodeURIComponent(key) + '&select=value', { cache: false });
-  if (!Array.isArray(rows)) throw new Error('Subtask list unavailable');
-  var value = rows[0]?.value;
-  var items = typeof value === 'string' ? JSON.parse(value) : value;
-  if (items != null && !Array.isArray(items)) throw new Error('Invalid subtask list');
+  var items = await readTaskChecklist(client, id);
   if (syncLinkedSubtaskOwner() !== owner) return false;
-  var open = incompleteChecklistItems(items || []);
+  var open = incompleteChecklistItems(items);
   if (!open.length) return true;
   if (!await confirmOpenSubtaskCompletion(open.length) || syncLinkedSubtaskOwner() !== owner) return false;
 
@@ -2573,14 +2671,21 @@ async function openSharedTaskBrief(hash) {
     var result;
     if (enabled === true) {
       result = await api.taskRequest('task_brief', { id: route.id });
-    } else if (!route.child) {
-      var rows = await getSupaClient()?.get(
-        'bb_tasks?id=eq.' + route.id + '&select=*,task_id_text:id::text&limit=1', { cache: false }
-      );
+    } else if (!route.child || (enabled === false && legacySubtaskRoute(route.id))) {
+      var legacy = legacySubtaskRoute(route.id);
+      var parentId = legacy ? legacy[1] : route.id;
+      var client = getSupaClient();
+      var rows = await client?.get('bb_tasks?id=eq.' + parentId + '&select=*,task_id_text:id::text&limit=1', { cache: false });
       var row = rows?.[0];
-      if (String(row?.task_id_text ?? row?.id) === route.id) {
-        result = { task: Object.assign({}, row, { id: route.id }) };
-        delete result.task.task_id_text;
+      if (String(row?.task_id_text ?? row?.id) === parentId) {
+        var parent = { ...row, id: parentId };
+        delete parent.task_id_text;
+        if (legacy) {
+          var items = await readTaskChecklist(client, parentId);
+          var index = items.findIndex(function(item) { return String(item?.id) === legacy[2]; });
+          if (index >= 0) result = { task: legacySubtaskFromChecklist(parent, items[index], index), parent: parent };
+          _taskBriefServiceDisabled = true;
+        } else result = { task: parent };
       }
     }
     if (window.location.hash !== hash || syncLinkedSubtaskOwner() !== owner) return;
@@ -2589,7 +2694,8 @@ async function openSharedTaskBrief(hash) {
     }
     var task = result.task;
     if (result.parent?.id) _taskMap[result.parent.id] = result.parent;
-    if (task.parent_task_id) rememberLinkedSubtask(task);
+    if (legacySubtaskRoute(task.id)) rememberLegacySubtask(task);
+    else if (task.parent_task_id) rememberLinkedSubtask(task);
     else _taskMap[route.id] = task;
     if (enabled === true) {
       if (!_taskBriefServiceEnabled) _linkedSubtaskFetchedAt = 0;
@@ -4231,7 +4337,7 @@ function refreshCurrentTasksView(affectedTaskId) {
 }
 
 var TASK_BRIEF_FIELDS = ['title', 'description', 'status', 'priority', 'due_date', 'estimate', 'project_name',
-  'assignee_name', 'assignee_ic', 'assignee_email', 'completed_at', 'updated_at', 'attachments', 'links'];
+  'assignee_name', 'assignee_ic', 'assignee_email', 'completed_at', 'updated_at', 'attachments', 'links', 'comments'];
 
 function applyTaskBriefRow(row, baseline) {
   var id = row.id;
@@ -4261,6 +4367,7 @@ function applyTaskBriefRow(row, baseline) {
   if (task.parent_task_id && String(_activeDetailTaskId) === String(id)) {
     if (Object.hasOwn(patch, 'attachments')) renderTaskAttachments(id);
     if (Object.hasOwn(patch, 'links')) renderTaskLinks(id);
+    if (Object.hasOwn(patch, 'comments')) renderTaskComments(id);
   }
   if (typeof syncTaskNotifications === 'function' && Object.keys(patch).some(function(field) { return field !== 'updated_at'; })) {
     syncTaskNotifications(_allLoadedTasks);
@@ -4282,6 +4389,15 @@ function refreshTaskBriefRow(id, followup) {
   var baseline = Object.assign({}, task);
   var owner = task.parent_task_id ? syncLinkedSubtaskOwner() : null;
   read.promise = Promise.resolve().then(function() {
+    if (legacySubtaskRoute(id)) {
+      return readTaskChecklist(client, task.parent_task_id).then(function(items) {
+        if (!owner || syncLinkedSubtaskOwner() !== owner) return [];
+        var parent = _taskMap[task.parent_task_id];
+        var index = items.findIndex(function(item) { return item?.id === task.legacy_id; });
+        if (!parent || index < 0) throw Object.assign(new Error('Subtask unavailable'), { status: 404 });
+        return [legacySubtaskFromChecklist(parent, items[index], index)];
+      });
+    }
     if (task.parent_task_id) {
       return window.PortalWebPush.taskRequest('task_brief', { id: String(id) }).then(function(result) {
         if (!owner || syncLinkedSubtaskOwner() !== owner || String(result?.task?.id) !== String(id)) return [];
@@ -4295,6 +4411,7 @@ function refreshTaskBriefRow(id, followup) {
   }).catch(function(error) {
     if (owner && syncLinkedSubtaskOwner() === owner && [401, 403, 404].includes(error.status)) {
       _linkedSubtasks.delete(String(id));
+      _legacySubtasks.delete(String(id));
       delete _taskMap[id];
       if (String(_activeDetailTaskId) === key) {
         closeTaskDetail();
@@ -4404,7 +4521,7 @@ async function fetchAllRemoteTasks(andRerender, options) {
         });
       });
       _allLoadedTasks = deduplicateTasks(tasks.concat(pendingTemp));
-      _taskMap = Object.fromEntries(syncLinkedSubtaskOwner() ? _linkedSubtasks : []);
+      _taskMap = Object.fromEntries(syncLinkedSubtaskOwner() ? [..._linkedSubtasks, ..._legacySubtasks] : []);
       _allLoadedTasks.forEach(function(t) {
         _taskMap[t.id] = t;
         if (!t.estimate) {
@@ -5209,7 +5326,7 @@ function openTaskDetail(id, options) {
     return;
   }
   var t = (typeof window !== 'undefined' && window._taskMap && window._taskMap[id]) || _taskMap[id];
-  if (t?.parent_task_id && (!syncLinkedSubtaskOwner() || !_linkedSubtasks.has(String(id)))) return;
+  if (t?.parent_task_id && (!syncLinkedSubtaskOwner() || !findSubtask(id))) return;
   if (!t && _allLoadedTasks && _allLoadedTasks.length) {
     t = _allLoadedTasks.find(function(x) { return String(x.id) === String(id); });
   }
@@ -5231,7 +5348,7 @@ function openTaskDetail(id, options) {
     window._activeDetailTaskId = id;
   }
   var toDismiss = ['notif-task-' + id, 'notif-task-desc-mention-' + id];
-  var openComments = t.parent_task_id ? [] : getTaskComments(id);
+  var openComments = getTaskComments(id);
   if (Array.isArray(openComments)) {
     openComments.forEach(function(c) {
       if (c && c.id) toDismiss.push('notif-mention-' + c.id);
@@ -5288,8 +5405,8 @@ function openTaskDetail(id, options) {
   }
   renderTaskAttachments(id);
   renderTaskLinks(id);
+  renderTaskComments(id);
   if (!t.parent_task_id) {
-    renderTaskComments(id);
     renderTaskSubtasks(id);
     refreshTaskBriefSections(id);
     void loadLinkedSubtasks();
@@ -5886,20 +6003,100 @@ async function fetchRemoteTaskSubtasks(taskId, prefetchedRows) {
 
 var TASK_UNASSIGNED_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="3.2"/><path d="M6.5 19v-1.5A3.5 3.5 0 0 1 10 14h4a3.5 3.5 0 0 1 3.5 3.5V19"/></svg>';
 
-function paintSubtaskRow(row, code, task, project) {
+function paintSubtaskRow(row, task, editable) {
+  var project = getTaskProjectName(task);
   var status = findProjectTaskStatus(task.status, getProjectStatuses(project));
   var statusLabel = status?.label || STATUS_CONFIG[task.status]?.label || task.status || 'To Do';
   var dateLabel = task.due_date ? formatTaskDueDateStr(task.due_date) : 'No due date';
-  var estimate = getTaskEstimate(task);
-  row.innerHTML = '<span class="tb-subtask-name"><span class="tb-subtask-code">' + escapeHtml(code) + '</span>'
-    + '<span class="tb-subtask-title">' + escapeHtml(task.title) + '</span></span>'
-    + getAssigneeAvatarHtml(task.assignee_name, task.assignee_ic, 24)
-    + '<span class="tb-subtask-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg>' + escapeHtml(dateLabel) + '</span>'
-    + '<span class="tb-subtask-estimate" title="Estimate">' + escapeHtml(estimate || '—') + '</span>'
-    + '<span class="tb-subtask-status" title="' + escapeHtml(statusLabel) + '"><span aria-hidden="true"></span>' + escapeHtml(statusLabel) + '</span>';
+  var priority = ['low', 'medium', 'high'].includes(task.priority) ? task.priority : 'medium';
+  var priorityLabel = priority.charAt(0).toUpperCase() + priority.slice(1);
+  var assignee = task.assignee_name || 'Unassigned';
+  row.innerHTML = '<a class="tb-subtask-name" href="' + escapeHtml(getTaskBriefHash(task)) + '"><span class="tb-subtask-code">' + escapeHtml(formatTaskId(task, 0)) + '</span>'
+    + '<span class="tb-subtask-title">' + escapeHtml(task.title) + '</span></a>'
+    + '<button type="button" class="tb-subtask-control tb-subtask-assignee" data-subtask-field="assignee" title="' + escapeHtml(assignee) + '" aria-label="Change assignee (' + escapeHtml(assignee) + ')">' + getAssigneeAvatarHtml(task.assignee_name, task.assignee_ic, 24) + '</button>'
+    + '<label class="tb-subtask-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg>' + escapeHtml(dateLabel)
+    + '<input type="date" data-subtask-field="due_date" aria-label="Change due date" value="' + escapeHtml(String(task.due_date || '').slice(0, 10)) + '"></label>'
+    + '<button type="button" class="tb-subtask-control tb-subtask-priority priority-' + priority + '" data-subtask-field="priority" title="' + priorityLabel + ' priority" aria-label="Change priority (' + priorityLabel + ')">' + getPriorityIconSvg(priority, 15, true) + '</button>'
+    + '<button type="button" class="tb-subtask-control tb-subtask-status" data-subtask-field="status" title="' + escapeHtml(statusLabel) + '" aria-label="Change status (' + escapeHtml(statusLabel) + ')"><span aria-hidden="true"></span>' + escapeHtml(statusLabel) + '</button>';
   var color = status?.color || STATUS_CONFIG[task.status]?.color;
   row.querySelector('.tb-subtask-status > span').style.backgroundColor = color === 'var(--text-secondary)' && task.status === 'todo'
     ? STATUS_CONFIG.inprogress.color : color || '';
+  row.querySelectorAll('[data-subtask-field]').forEach(function(control) {
+    control.disabled = !editable;
+    var field = control.dataset.subtaskField;
+    if (field === 'due_date') {
+      control.addEventListener('click', function(event) {
+        if (typeof control.showPicker !== 'function') return;
+        try { control.showPicker(); event.preventDefault(); } catch (_) {}
+      });
+      control.addEventListener('change', async function() {
+        if (!await saveTaskField(task.id, field, control.value || null)) control.value = String(task.due_date || '').slice(0, 10);
+      });
+    } else control.addEventListener('click', function() { void openSubtaskRowChoices(task.id, field, control); });
+  });
+}
+
+async function openSubtaskRowChoices(id, field, opener) {
+  var task = findManagedTask(id);
+  if (!task || !opener.isConnected || document.querySelector('.tb-row-editor[open]')) return;
+  var dialog = document.createElement('dialog');
+  dialog.className = 'portal-modal-card tb-row-editor';
+  var heading = document.createElement('h3');
+  heading.textContent = field === 'assignee' ? 'Assign subtask' : field === 'priority' ? 'Set priority' : 'Set status';
+  dialog.setAttribute('aria-label', heading.textContent);
+  var list = document.createElement('div');
+  var cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'portal-btn portal-btn-secondary';
+  cancel.textContent = 'Cancel';
+  cancel.addEventListener('click', function() { dialog.close(); });
+  dialog.append(heading, list, cancel);
+  dialog.addEventListener('close', function() {
+    dialog.remove();
+    if (opener.isConnected) opener.focus();
+  }, { once: true });
+
+  var addOption = function(label, selected, save) {
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'task-prop-dropdown-item';
+    button.textContent = label;
+    button.setAttribute('aria-pressed', String(selected));
+    button.addEventListener('click', function() {
+      dialog.close();
+      if (!selected && findManagedTask(id)) void save();
+    });
+    list.append(button);
+  };
+  if (field === 'priority') {
+    ['low', 'medium', 'high'].forEach(function(priority) {
+      addOption(priority.charAt(0).toUpperCase() + priority.slice(1), (task.priority || 'medium') === priority,
+        function() { return saveTaskField(id, field, priority); });
+    });
+  } else if (field === 'status') {
+    getProjectStatuses(getTaskProjectName(task)).forEach(function(status) {
+      addOption(status.label, task.status === status.id, function() { return memberUpdateTaskStatus(id, status.id); });
+    });
+  } else {
+    addOption('Unassigned', !task.assignee_ic, function() { return saveSubtaskAssignee(task, null, null); });
+  }
+  document.body.append(dialog);
+  dialog.showModal();
+  if (field !== 'assignee') return;
+
+  var members = await fetchDepartmentMembers();
+  if (!dialog.open) return;
+  var seen = new Set();
+  (members || []).forEach(function(member) {
+    if (!member?.ic || !member.name || seen.has(member.ic)) return;
+    seen.add(member.ic);
+    addOption(member.name, task.assignee_ic === member.ic, function() { return saveSubtaskAssignee(task, member.ic, member.name); });
+  });
+  if (!seen.size) {
+    var message = document.createElement('p');
+    message.textContent = 'No eligible members were loaded.';
+    list.append(message);
+  }
 }
 
 /**
@@ -5911,73 +6108,36 @@ function renderTaskSubtasks(taskId) {
   var list = document.querySelector('.tb-subtasks-list');
   if (!list) return;
   var tid = String(taskId || _activeDetailTaskId || '');
-  if (_taskMap[tid]?.parent_task_id) return;
-  if (_taskBriefServiceEnabled && getTaskBriefHash(_taskMap[tid])) {
-    var add = document.querySelector('.tb-add-subtask');
-    if (add) add.disabled = !findManagedTask(tid);
-    list.replaceChildren();
-    availableLinkedSubtasks().filter(function(task) { return String(task.parent_task_id) === tid; }).forEach(function(task) {
-      var row = document.createElement('a');
-      row.className = 'tb-subtask-item tb-linked-subtask';
-      row.href = getTaskBriefHash(task);
-      paintSubtaskRow(row, formatTaskId(task, 0), task, getTaskProjectName(task));
-      list.append(row);
-    });
-    return;
-  }
-  var legacyAdd = document.querySelector('.tb-add-subtask');
-  if (legacyAdd) legacyAdd.disabled = !findManagedTask(tid);
-  if (!_taskBriefServiceDisabled && window.PortalWebPush?.taskBriefsAvailable && getTaskBriefHash(_taskMap[tid])) {
-    list.replaceChildren();
-    return;
-  }
-  var subtasks = getTaskSubtasks(tid);
-
-  if (!subtasks.length) {
-    list.innerHTML = '';
-    return;
-  }
-
-  var focusedId = list.contains(document.activeElement) ? document.activeElement.dataset.subtaskId : null;
   var parent = _taskMap[tid];
-  var parentCode = formatTaskId(parent, 0);
-  var project = getTaskProjectName(parent);
-  list.replaceChildren();
-  subtasks.forEach(function(item, index) {
-    if (!item?.id) return;
-    var row = document.createElement('button');
-    row.type = 'button';
-    row.dataset.subtaskId = String(item.id);
-    row.className = 'tb-subtask-item tb-linked-subtask tb-legacy-subtask';
-    paintSubtaskRow(row, parentCode + '-' + (index + 1), {
-      title: item.text || 'Subtask', status: item.completed ? 'completed' : 'todo'
-    }, project);
-    row.addEventListener('click', function() { void openTaskChecklistItem(tid, item); });
-    list.append(row);
-    if (row.dataset.subtaskId === focusedId) row.focus({ preventScroll: true });
-  });
-}
-
-async function openTaskChecklistItem(tid, item) {
-  var owner = syncLinkedSubtaskOwner();
-  if (!owner || String(_activeDetailTaskId) !== tid) return;
-  var original = { ...item };
-  var edit = await window.showTaskChecklistItemDialog(original, Boolean(findManagedTask(tid)));
-  if (!edit) return;
-  if (edit.delete && !await showConfirmModal('Delete this subtask?', 'Delete subtask', { confirmText: 'Delete subtask' })) return;
-  if (!edit.delete && !edit.text) {
-    if (typeof showToast === 'function') showToast('Enter a subtask title before saving.', 'warning');
-    return;
+  if (parent?.parent_task_id) return;
+  var canEdit = Boolean(findManagedTask(tid));
+  var add = document.querySelector('.tb-add-subtask');
+  if (add) add.disabled = !canEdit;
+  var tasks = [];
+  if (_taskBriefServiceEnabled && getTaskBriefHash(parent)) {
+    tasks = availableLinkedSubtasks().filter(function(task) { return String(task.parent_task_id) === tid; });
+  } else if (parent && (_taskBriefServiceDisabled || !window.PortalWebPush?.taskBriefsAvailable)) {
+    tasks = getTaskSubtasks(tid).map(function(item, index) {
+      var task = legacySubtaskFromChecklist(parent, item, index);
+      return task && rememberLegacySubtask(task);
+    }).filter(Boolean);
   }
-  await commitTaskChecklist(tid, owner, function(items) {
-    var current = items.find(function(row) { return row?.id === original.id; });
-    if (!current || current.text !== original.text || Boolean(current.completed) !== Boolean(original.completed)) {
-      throw new Error('Subtask changed while open');
+  var focus = list.contains(document.activeElement) ? document.activeElement : null;
+  var focusedId = focus?.closest('[data-subtask-id]')?.dataset.subtaskId;
+  list.replaceChildren();
+  tasks.forEach(function(task) {
+    var row = document.createElement('div');
+    row.dataset.subtaskId = task.id;
+    row.className = 'tb-subtask-item tb-linked-subtask';
+    paintSubtaskRow(row, task, canEdit);
+    list.append(row);
+    if (task.id === focusedId) {
+      var field = focus.dataset.subtaskField;
+      var target = field ? Array.from(row.querySelectorAll('[data-subtask-field]')).find(function(control) {
+        return control.dataset.subtaskField === field;
+      }) : row.querySelector('a');
+      target?.focus({ preventScroll: true });
     }
-    if (edit.delete) return items.filter(function(row) { return row?.id !== original.id; });
-    return items.map(function(row) {
-      return row?.id === original.id ? { ...row, text: edit.text, completed: edit.completed } : row;
-    });
   });
 }
 
@@ -5995,6 +6155,7 @@ async function commitTaskChecklist(tid, owner, change) {
     }, { requireRemoteRead: true });
     if (!Array.isArray(saved) || syncLinkedSubtaskOwner() !== owner) return;
     rememberTaskChecklist(tid, saved);
+    return saved;
   } catch (_) {
     if (syncLinkedSubtaskOwner() !== owner) return;
     if (typeof showToast === 'function') showToast('Could not save the subtask change. Reopen it and try again.', 'warning');
@@ -6007,6 +6168,14 @@ function rememberTaskChecklist(tid, items) {
   if (window._taskSubtasksMap) window._taskSubtasksMap[tid] = items;
   var task = _taskMap[tid];
   if (task) task.subtasks = items;
+  _legacySubtasks.forEach(function(child, id) {
+    if (child.parent_task_id !== tid) return;
+    var index = items.findIndex(function(item) { return item?.id === child.legacy_id; });
+    if (index < 0) {
+      _legacySubtasks.delete(id);
+      delete _taskMap[id];
+    } else if (task) rememberLegacySubtask(legacySubtaskFromChecklist(task, items[index], index));
+  });
   try { localStorage.setItem('bb_task_subtasks_' + tid, JSON.stringify(items)); } catch (_) {}
   publishTaskSubtaskChanges(tid, items);
   if (String(_activeDetailTaskId) === tid) renderTaskSubtasks(tid);
@@ -6047,7 +6216,7 @@ async function createLinkedSubtask(id, text) {
 
 function addActiveTaskSubtask(text) {
   var tid = _activeDetailTaskId;
-  if (!tid) return;
+  if (!tid || _taskMap[tid]?.parent_task_id) return;
   var api = typeof window !== 'undefined' && window.PortalWebPush;
   var savedTask = getTaskBriefHash(_taskMap[tid]);
   if (savedTask && _taskBriefServiceEnabled) return createLinkedSubtask(tid, text);
@@ -6073,7 +6242,9 @@ async function addLegacyTaskSubtask(tid, text) {
     await showPromptModal('Add subtask', 'Subtask title', '', { confirmText: 'Add subtask' });
   if (!title?.trim()) return;
   var item = { id: 'sub_' + crypto.randomUUID(), text: title.trim(), completed: false, created_at: new Date().toISOString() };
-  await commitTaskChecklist(String(tid), owner, function(items) { return items.concat(item); });
+  var saved = await commitTaskChecklist(String(tid), owner, function(items) { return items.concat(item); });
+  var child = saved && _legacySubtasks.get('legacy-' + tid + '-' + item.id);
+  if (child && String(_activeDetailTaskId) === String(tid)) openTaskDetail(child.id);
 }
 
 /**
@@ -6084,8 +6255,8 @@ async function addLegacyTaskSubtask(tid, text) {
 function getTaskLinks(taskId) {
   var tid = String(taskId || _activeDetailTaskId || '');
   if (!tid) return [];
-  var linked = _linkedSubtasks.get(tid);
-  if (isLinkedSubtaskId(tid)) return Array.isArray(linked?.links) ? linked.links : [];
+  var linked = findSubtask(tid);
+  if (linked || isLinkedSubtaskId(tid) || legacySubtaskRoute(tid)) return Array.isArray(linked?.links) ? linked.links : [];
   if (_taskLinksMap[tid] && Array.isArray(_taskLinksMap[tid])) {
     return _taskLinksMap[tid];
   }
@@ -6116,8 +6287,8 @@ function getTaskLinks(taskId) {
 async function saveTaskLinks(taskId, links) {
   var tid = String(taskId || _activeDetailTaskId || '');
   if (!tid || !Array.isArray(links)) return;
-  var linked = _linkedSubtasks.get(tid);
-  if (isLinkedSubtaskId(tid)) return linked ? saveLinkedSubtaskContent(linked, 'links', links) : null;
+  var linked = findSubtask(tid);
+  if (isLinkedSubtaskId(tid) || legacySubtaskRoute(tid)) return linked ? saveLinkedSubtaskContent(linked, 'links', links) : null;
   _taskLinksMap[tid] = links;
   if (typeof window !== 'undefined') {
     window._taskLinksMap = window._taskLinksMap || {};
@@ -6307,6 +6478,7 @@ var _taskCommentsMap = {};
  */
 function getTaskComments(taskId) {
   if (!taskId) return [];
+  if (isLinkedSubtaskId(taskId) || legacySubtaskRoute(taskId)) return findSubtask(taskId)?.comments || [];
   if (_taskCommentsMap[taskId]) return _taskCommentsMap[taskId];
   try {
     var stored = localStorage.getItem('bb_task_comments_' + taskId);
@@ -6326,6 +6498,7 @@ function getTaskComments(taskId) {
  */
 function saveTaskComments(taskId, comments, options) {
   if (!taskId || !Array.isArray(comments)) return;
+  if (isLinkedSubtaskId(taskId) || legacySubtaskRoute(taskId)) return saveSubtaskComment(taskId, options);
   if (!options?.editedComment) cacheTaskComments(taskId, comments);
   var client = getSupaClient();
   if (!client || (typeof client.upsert !== 'function' && typeof client.req !== 'function')) return Promise.resolve(false);
@@ -6413,6 +6586,40 @@ function saveTaskComments(taskId, comments, options) {
   };
 
   return doSave().catch(function() { return false; });
+}
+
+async function saveSubtaskComment(taskId, options) {
+  var task = findManagedTask(taskId);
+  if (!task || !Array.isArray(task.comments)) return false;
+  var owner = syncLinkedSubtaskOwner();
+  if (!legacySubtaskRoute(taskId)) {
+    try {
+      var result = await window.PortalWebPush.taskRequest('task_child_comment', {
+        id: taskId, comment: options?.newComment || options?.editedComment || { id: options?.deletedCommentId },
+        operation: options?.newComment ? 'add' : options?.editedComment ? 'edit' : 'delete'
+      });
+      if (syncLinkedSubtaskOwner() !== owner || !result?.saved || result.task?.id !== taskId) return false;
+      rememberLinkedSubtask(result.task);
+      broadcastTaskBriefSaved(taskId);
+      return true;
+    } catch (_) { return false; }
+  }
+  var current = task.comments;
+  var next = current;
+  if (options?.newComment) {
+    if (current.length >= 200) return false;
+    next = current.concat(options.newComment);
+  }
+  else if (options?.editedComment) {
+    next = current.map(function(comment) {
+      return comment.id === options.editedComment.id && ownsTaskComment(comment) ? { ...comment, ...options.editedComment } : comment;
+    });
+  } else if (options?.deletedCommentId) {
+    next = current.filter(function(comment) {
+      return comment.id !== options.deletedCommentId || (!ownsTaskComment(comment) && !hasTaskAdminSession());
+    });
+  } else return false;
+  return Boolean(await saveLinkedSubtaskContent(task, 'comments', next, current));
 }
 
 function cacheTaskComments(taskId, comments) {
@@ -6665,6 +6872,7 @@ function renderTaskComments(taskId) {
 }
 
 function ownsTaskComment(comment) {
+  if (comment?.author_ic) return typeof sessionGet === 'function' && String(sessionGet('ic') || '') === String(comment.author_ic);
   var email = typeof sessionGet === 'function' ? sessionGet('email') : '';
   return Boolean(email && comment && comment.author_email && email.toLowerCase() === comment.author_email.toLowerCase());
 }
@@ -6827,7 +7035,12 @@ async function deleteTaskComment(taskId, commentId) {
 
   var comments = getTaskComments(tid);
   var filtered = comments.filter(function(c) { return String(c.id) !== String(commentId); });
-  saveTaskComments(tid, filtered);
+  if (_taskMap[tid]?.parent_task_id) {
+    if (!await saveTaskComments(tid, filtered, { deletedCommentId: String(commentId) })) {
+      if (typeof showToast === 'function') showToast('Could not delete the comment. Try again.', 'warning');
+      return;
+    }
+  } else saveTaskComments(tid, filtered);
   renderTaskComments(tid);
 
   if (typeof showToast === 'function') {
@@ -7012,12 +7225,16 @@ async function handleTaskCommentSubmit(input) {
       text: commentText,
       created_at: new Date().toISOString()
     };
+    if (task.parent_task_id) newComment.author_ic = sessionGet('ic');
 
-    var comments = getTaskComments(tid);
-    comments.push(newComment);
+    var comments = getTaskComments(tid).concat(newComment);
     var saving = saveTaskComments(tid, comments, { newComment: newComment, isAppend: true });
     renderTaskComments(tid);
     var saved = await saving;
+    if (task.parent_task_id && String(_activeDetailTaskId) === String(tid)) {
+      renderTaskComments(tid);
+      if (!saved && !input.value) input.value = commentText;
+    }
 
     // Sync notifications across tasks, ensuring the author is NOT notified
     if (typeof syncTaskNotifications === 'function' && typeof _allLoadedTasks !== 'undefined') {
@@ -7027,7 +7244,7 @@ async function handleTaskCommentSubmit(input) {
     }
 
     if (typeof showToast === 'function') {
-      showToast(saved ? 'Comment posted successfully!' : 'Comment saved on this device. Sync failed.', saved ? 'success' : 'warning', 1500);
+      showToast(saved ? 'Comment posted successfully!' : task.parent_task_id ? 'Could not post the comment. Try again.' : 'Comment saved on this device. Sync failed.', saved ? 'success' : 'warning', 1500);
     }
 
     if (saved) dispatchTaskCommentNotification(task, newComment);
@@ -7050,8 +7267,8 @@ var _taskAttachmentsMap = {};
 function getTaskAttachments(taskId) {
   var tid = String(taskId || _activeDetailTaskId || '');
   if (!tid) return [];
-  var linked = _linkedSubtasks.get(tid);
-  if (isLinkedSubtaskId(tid)) return Array.isArray(linked?.attachments) ? linked.attachments : [];
+  var linked = findSubtask(tid);
+  if (isLinkedSubtaskId(tid) || legacySubtaskRoute(tid)) return Array.isArray(linked?.attachments) ? linked.attachments : [];
   if (_taskAttachmentsMap[tid] && Array.isArray(_taskAttachmentsMap[tid])) {
     return _taskAttachmentsMap[tid];
   }
@@ -7083,8 +7300,8 @@ async function saveTaskAttachments(taskId, attachments, expected) {
   var tid = String(taskId || _activeDetailTaskId || '');
   if (!tid) return;
   var atts = Array.isArray(attachments) ? attachments : [];
-  var linked = _linkedSubtasks.get(tid);
-  if (isLinkedSubtaskId(tid)) return linked ? saveLinkedSubtaskContent(linked, 'attachments', atts, expected) : null;
+  var linked = findSubtask(tid);
+  if (isLinkedSubtaskId(tid) || legacySubtaskRoute(tid)) return linked ? saveLinkedSubtaskContent(linked, 'attachments', atts, expected) : null;
   _taskAttachmentsMap[tid] = atts;
   if (typeof window !== 'undefined') {
     window._taskAttachmentsMap = window._taskAttachmentsMap || {};
@@ -7329,10 +7546,10 @@ async function handleTaskAttachmentUpload(event) {
   if (!tid) return;
 
   var client = getSupaClient();
-  var isSubtask = isLinkedSubtaskId(tid);
+  var isSubtask = Boolean(findSubtask(tid));
   var baseAttachments = getTaskAttachments(tid);
   var attachments = isSubtask ? baseAttachments.slice() : baseAttachments;
-  if (isSubtask && (!Array.isArray(_linkedSubtasks.get(String(tid))?.attachments) || attachments.length + files.length > 32)) {
+  if (isSubtask && (!Array.isArray(findSubtask(tid)?.attachments) || attachments.length + files.length > 32)) {
     if (typeof showToast === 'function') showToast('Each subtask can have up to 32 attachments.', 'warning');
     event.target.value = '';
     return;
@@ -8715,8 +8932,7 @@ async function selectTaskDetailAssignee(ic, name) {
   if (t.parent_task_id) {
     t._assignmentPending = true;
     try {
-      if (await saveLinkedSubtaskFields(t, { assignee_ic: assignment.assignee_ic })) {
-        if (t.assignee_ic) publishTaskAssignment(t);
+      if (await saveSubtaskAssignee(t, assignment.assignee_ic, assignment.assignee_name)) {
         var childMenu = document.querySelector('.tdm-assignee-dropdown');
         if (childMenu) childMenu.style.display = 'none';
       }
@@ -8984,18 +9200,30 @@ async function deleteActiveTask() {
   try {
     if (activeTask.parent_task_id) {
       var owner = syncLinkedSubtaskOwner();
-      var result = await window.PortalWebPush.taskRequest('task_child_delete', { id: String(taskId) });
-      if (!result?.deleted || syncLinkedSubtaskOwner() !== owner) throw new Error('Subtask deletion was not confirmed');
+      var legacy = legacySubtaskRoute(taskId);
+      var result = legacy ? await patchLegacySubtask(activeTask, null) :
+        await window.PortalWebPush.taskRequest('task_child_delete', { id: String(taskId) });
+      if (!(legacy ? result?.saved : result?.deleted) || syncLinkedSubtaskOwner() !== owner) throw new Error('Subtask deletion was not confirmed');
       _linkedSubtaskRevision++;
       _linkedSubtasks.delete(String(taskId));
+      _legacySubtasks.delete(String(taskId));
       delete _taskMap[taskId];
       if (String(taskId) === String(_activeDetailTaskId)) {
         closeTaskDetail();
         if (_taskMap[activeTask.parent_task_id]) openTaskDetail(activeTask.parent_task_id);
       }
       paintLinkedSubtaskLists();
-      broadcastTaskBriefSaved(taskId);
       _isDeletingTask = false;
+      if (legacy) {
+        var client = getSupaClient();
+        var files = (result.task.attachments || []).map(function(file) { return getTaskAttachmentStorage(taskId, file); }).filter(Boolean);
+        var cleanup = await Promise.allSettled(files.map(async function(file) { return client.deleteFile(file.bucket, file.path); }));
+        if (cleanup.some(function(outcome) { return outcome.status === 'rejected' || outcome.value === false; })) {
+          if (typeof showToast === 'function') showToast('Subtask deleted. Some attached files could not be removed.', 'warning');
+          return;
+        }
+      }
+      broadcastTaskBriefSaved(taskId);
       return;
     }
     if (!String(taskId).startsWith('temp_')) {
