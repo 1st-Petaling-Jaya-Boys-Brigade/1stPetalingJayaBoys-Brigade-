@@ -3663,8 +3663,8 @@ dialog.google-not-found-dialog[open] {
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-card);
   border-radius: var(--radius-lg);
-  padding: 16px 20px;
-  margin-bottom: 20px;
+  padding: 10px 16px;
+  margin-bottom: 14px;
   box-shadow: var(--shadow-card);
 }
 
@@ -3673,53 +3673,7 @@ dialog.google-not-found-dialog[open] {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 14px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--border-subtle);
-  margin-bottom: 14px;
-}
-
-.task-board-title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.project-delete-header-btn {
-  color: #ef4444;
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.25);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  padding: 6px 12px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease;
-  height: 34px;
-}
-
-@media (hover: hover) {
-  .project-delete-header-btn:hover {
-    background: rgba(239, 68, 68, 0.2);
-    border-color: #ef4444;
-    transform: translateY(-1px);
-  }
-}
-
-.task-main-heading {
-  font-size: 22px;
-  margin: 0;
-  letter-spacing: 0.5px;
-  font-family: var(--font-headline);
-  color: var(--text-primary);
-}
-
-.task-board-subtext {
-  font-size: 13px;
-  color: var(--text-secondary);
-  line-height: 1.4;
+  gap: 10px;
 }
 
 .task-refresh-btn {
@@ -3760,6 +3714,8 @@ dialog.google-not-found-dialog[open] {
 }
 
 .task-breadcrumb-cur {
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--text-primary);
   font-weight: 700;
   font-family: var(--font-headline);
@@ -3770,6 +3726,25 @@ dialog.google-not-found-dialog[open] {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  min-width: 0;
+}
+
+.project-board-tools:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.project-board-tools .task-search-box {
+  min-width: 0;
+}
+
+.project-board-tools .task-search-input,
+.project-board-tools .task-search-input:focus {
+  width: 170px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .task-search-box {
@@ -15393,7 +15368,7 @@ body.light-theme .tb-mention-pill,
   padding: 3px;
   border-radius: 8px;
   border: 1px solid var(--border-card, #334155);
-  margin-left: auto;
+  flex: none;
 }
 .project-view-btn {
   display: inline-flex;
@@ -19826,18 +19801,20 @@ body.light-theme .tb-mention-pill,
   #page-tasks .task-board-header-unified,
   #page-tasks .task-board-toolbar {
     border-radius: var(--radius-md);
-    padding: 11px 12px;
+    padding: 8px 10px;
     margin-bottom: 10px;
   }
 
   #page-tasks .task-board-top-bar {
     gap: 8px;
-    padding-bottom: 9px;
-    margin-bottom: 9px;
   }
 
-  #page-tasks .task-main-heading {
-    font-size: 18px;
+  #page-tasks .task-toolbar-actions {
+    gap: 8px;
+  }
+
+  #page-tasks .view-toggle-btn {
+    padding-inline: 8px;
   }
 
   #page-tasks .projects-container {

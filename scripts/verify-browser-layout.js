@@ -240,6 +240,92 @@ async function getJson(url) {
     });
     await new Promise(r => setTimeout(r, 200));
 
+    for (const width of [1204, 768, 320]) {
+      await sendCmd('Emulation.setDeviceMetricsOverride', { width, height: 799, deviceScaleFactor: 1, mobile: width <= 768 });
+      const toolbarCheck = await sendCmd('Runtime.evaluate', {
+        expression: `(async () => {
+          const originalClient = getSupaClient;
+          const originalDepartment = sessionGet('department');
+          const originalTasks = _allLoadedTasks;
+          const originalTaskMap = { ..._taskMap };
+          const toolbar = document.getElementById('task-board-toolbar');
+          const project = 'Toolbar Test Project';
+          const task = { id: 'TOOLBAR-1', project_name: project, title: 'Toolbar search result', department: 'hq', status: 'todo' };
+          getSupaClient = () => ({
+            get: async (url) => url.startsWith('bb_members?') ? [{ department: 'HQ', rank: 'Sergeant' }]
+              : url.startsWith('bb_tasks?') ? [task] : []
+          });
+          sessionSet('department', 'HQ', { localOnly: true });
+          try {
+            switchTabNav('tasks');
+            await checkTasksAccess();
+            await renderProjectsView();
+            const tools = document.getElementById('project-board-tools');
+            const projectsTab = toolbar.querySelector('[data-vmode="projects"]');
+            const tasksTab = toolbar.querySelector('[data-vmode="mytasks"]');
+            const compactHeight = innerWidth <= 768 ? 74 : 64;
+            projectsTab.click();
+            const projectsHeight = toolbar.offsetHeight;
+            const projectsCompact = !tools.getClientRects().length && projectsHeight > 0 && projectsHeight <= compactHeight;
+            const projectRow = document.querySelector('.project-row[data-project-name="' + project + '"]');
+            const projectsDeleteVisible = Boolean(projectRow?.querySelector('button[aria-label="Delete Project"]')?.getClientRects().length);
+            tasksTab.click();
+            const tasksCompact = !tools.getClientRects().length && toolbar.offsetHeight > 0 && toolbar.offsetHeight <= compactHeight;
+            const tasksAdd = document.querySelector('.my-tasks-container .projects-overview-header .task-primary-btn');
+            const tasksAddVisible = Boolean(tasksAdd?.getClientRects().length);
+            openProjectBoard(project, { skipRemoteFetch: true });
+            const layout = tools.querySelector('.project-board-view-toggle');
+            const search = tools.querySelector('input[type="search"]');
+            search.focus();
+            const layoutBox = layout.getBoundingClientRect();
+            const searchBox = search.getBoundingClientRect();
+            const toolbarBox = toolbar.getBoundingClientRect();
+            const layoutBeforeSearch = layoutBox.width > 0 && searchBox.width > 0 &&
+              layoutBox.right <= searchBox.left && Math.abs((layoutBox.top + layoutBox.bottom) - (searchBox.top + searchBox.bottom)) < 2;
+            const boardFits = toolbarBox.width > 0 && toolbar.scrollWidth <= toolbar.clientWidth + 1 &&
+              searchBox.right <= toolbarBox.right && toolbarBox.right <= innerWidth + 1;
+            const boardCompact = innerWidth < 1000 || toolbarBox.height <= 66;
+            const noExtraHeading = !toolbar.textContent.includes('Projects & Tasks');
+            const noBoardDelete = !toolbar.querySelector('[aria-label="Delete Project"]');
+            const modesWork = ['list', 'calendar', 'board'].every(mode => {
+              const button = layout.querySelector('[data-proj-vmode="' + mode + '"]');
+              button.click();
+              const view = document.querySelector({ list: '.tasks-board-list-view', calendar: '.tasks-board-calendar-view', board: '#tasks-columns' }[mode]);
+              return button.getAttribute('aria-pressed') === 'true' && view.getClientRects().length > 0;
+            });
+            const board = document.getElementById('tasks-columns');
+            const taskVisible = board.textContent.includes(task.title);
+            search.value = 'no matches here';
+            search.dispatchEvent(new Event('input'));
+            const searchWorks = taskVisible && !board.textContent.includes(task.title);
+            search.value = '';
+            search.dispatchEvent(new Event('input'));
+            return { projectsCompact, projectsDeleteVisible, tasksCompact, tasksAddVisible, layoutBeforeSearch, boardFits,
+              boardCompact, noExtraHeading, noBoardDelete, modesWork, searchWorks,
+              measurements: { projectsHeight, toolbarWidth: toolbarBox.width, viewportWidth: innerWidth } };
+          } finally {
+            toolbar.querySelectorAll('[data-last-click]').forEach(button => button.removeAttribute('data-last-click'));
+            setTasksViewMode('projects', { updateRoute: true });
+            await renderProjectsView();
+            switchTabNav('home');
+            sessionSet('department', originalDepartment || '', { localOnly: true });
+            _allLoadedTasks = originalTasks;
+            window._taskMap = _taskMap = originalTaskMap;
+            getSupaClient = originalClient;
+          }
+        })()`,
+        awaitPromise: true,
+        returnByValue: true
+      });
+      assert.ok(toolbarCheck.result?.value, 'Toolbar fixture failed: ' + JSON.stringify(toolbarCheck.exceptionDetails));
+      const { measurements, ...checks } = toolbarCheck.result.value;
+      for (const [check, passed] of Object.entries(checks)) {
+        assert.strictEqual(passed, true, 'Projects and Tasks toolbar at ' + width + 'px: ' + check + ' ' + JSON.stringify(measurements));
+      }
+    }
+    await sendCmd('Emulation.clearDeviceMetricsOverride');
+    console.log('  ✔ Compact Projects and Tasks toolbar, project controls, and viewport fit verified at 1204, 768, and 320px');
+
     // 1. Verify layout elements exist & unpack getBoundingClientRect
     const evalResult1 = await sendCmd('Runtime.evaluate', {
       expression: `(() => {
@@ -1043,7 +1129,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261202f'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261203a'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1058,7 +1144,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261202f'
+          remotePortalVersion: '20261203a'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1089,7 +1175,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261202f',
+      portalVersion: '20261203a',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
