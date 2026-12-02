@@ -25,17 +25,17 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta http-equiv="X-Frame-Options" content="DENY">
-<script src="js/core/theme.js?v=20261202f"></script>
+<script src="js/core/theme.js?v=20261203a"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin="anonymous" referrerpolicy="no-referrer">
 <!-- Modular Stylesheets -->
-<link rel="stylesheet" href="css/variables.css?v=20261202f">
-<link rel="stylesheet" href="css/base.css?v=20261202f">
-<link rel="stylesheet" href="css/nav.css?v=20261202f">
-<link rel="stylesheet" href="css/components.css?v=20261202f">
-<link rel="stylesheet" href="css/admin.css?v=20261202f">
+<link rel="stylesheet" href="css/variables.css?v=20261203a">
+<link rel="stylesheet" href="css/base.css?v=20261203a">
+<link rel="stylesheet" href="css/nav.css?v=20261203a">
+<link rel="stylesheet" href="css/components.css?v=20261203a">
+<link rel="stylesheet" href="css/admin.css?v=20261203a">
 <style>
 /* ── Guaranteed Critical Pre-Auth Shield (Prevents Any Flash of Home/Header/Sidebar Before Login) ── */
 :root.auth-screen-active #site-header,
@@ -1143,7 +1143,7 @@
     <!-- Tasks board -->
     <div id="tasks-board" style="display:none;width:100%;">
       <!-- Unified Project Board Header & Controls -->
-      <div class="task-board-header-unified task-board-toolbar">
+      <div id="task-board-toolbar" class="task-board-header-unified task-board-toolbar" role="group" aria-label="Projects and tasks controls">
         <div class="task-board-top-bar">
           <div class="task-breadcrumb">
             <span class="task-breadcrumb-root" onclick="setTasksViewMode('projects', {updateRoute: true})" style="cursor:pointer;" title="Back to Projects">Projects</span>
@@ -1151,9 +1151,36 @@
             <span class="task-breadcrumb-cur" id="tasks-dept-title" style="display:none;"></span>
           </div>
           <div class="task-toolbar-actions">
-            <div class="task-search-box">
-              <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input type="search" class="task-search-input" placeholder="Search tasks..." oninput="filterProjectTasks(this.value)" aria-label="Search department tasks" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" name="board_task_search" />
+            <div id="project-board-tools" class="project-board-tools" hidden>
+              <div class="project-board-view-toggle" role="group" aria-label="Project board layout mode">
+                <button type="button" class="project-view-btn active" data-proj-vmode="board" onclick="setProjectDisplayMode('board')" title="Board View" aria-label="Board View" aria-pressed="true">
+                  <svg class="proj-view-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="5" />
+                    <line x1="8.5" y1="8" x2="8.5" y2="16" stroke-width="2.5" />
+                    <line x1="12" y1="8" x2="12" y2="12" stroke-width="2.5" />
+                    <line x1="15.5" y1="8" x2="15.5" y2="16" stroke-width="2.5" />
+                  </svg>
+                </button>
+                <button type="button" class="project-view-btn" data-proj-vmode="list" onclick="setProjectDisplayMode('list')" title="List View" aria-label="List View" aria-pressed="false">
+                  <svg class="proj-view-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="4" y1="6" x2="20" y2="6" />
+                    <line x1="4" y1="12" x2="20" y2="12" />
+                    <line x1="4" y1="18" x2="20" y2="18" />
+                  </svg>
+                </button>
+                <button type="button" class="project-view-btn" data-proj-vmode="calendar" onclick="setProjectDisplayMode('calendar')" title="Calendar View" aria-label="Calendar View" aria-pressed="false">
+                  <svg class="proj-view-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="18" rx="3" />
+                    <line x1="16" y1="2" x2="16" y2="6" />
+                    <line x1="8" y1="2" x2="8" y2="6" />
+                    <line x1="3" y1="10" x2="21" y2="10" />
+                  </svg>
+                </button>
+              </div>
+              <div class="task-search-box">
+                <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input type="search" class="task-search-input" placeholder="Search tasks..." oninput="filterProjectTasks(this.value)" aria-label="Search department tasks" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" name="board_task_search" />
+              </div>
             </div>
             <select class="task-dept-select" style="display:none !important;" onchange="changeTaskDeptFilter(this.value)" aria-label="Filter by department">
               <option value="all">All Departments</option>
@@ -1182,43 +1209,6 @@
               <span>Add Task</span>
             </button>
           </div>
-        </div>
-
-        <div class="task-board-title-row">
-          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-            <div class="s-title task-main-heading" id="tasks-dept-sub">Projects &amp; Tasks</div>
-            <span class="tasks-dept-badge" id="tasks-dept-badge" style="display:none !important;">Active</span>
-          </div>
-          <!-- Project Board / List / Calendar View Mode Toggle -->
-          <div class="project-board-view-toggle" role="group" aria-label="Project board layout mode">
-            <button type="button" class="project-view-btn active" data-proj-vmode="board" onclick="setProjectDisplayMode('board')" title="Board View" aria-label="Board View" aria-pressed="true">
-              <svg class="proj-view-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="3" width="18" height="18" rx="5" />
-                <line x1="8.5" y1="8" x2="8.5" y2="16" stroke-width="2.5" />
-                <line x1="12" y1="8" x2="12" y2="12" stroke-width="2.5" />
-                <line x1="15.5" y1="8" x2="15.5" y2="16" stroke-width="2.5" />
-              </svg>
-            </button>
-            <button type="button" class="project-view-btn" data-proj-vmode="list" onclick="setProjectDisplayMode('list')" title="List View" aria-label="List View" aria-pressed="false">
-              <svg class="proj-view-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="4" y1="6" x2="20" y2="6" />
-                <line x1="4" y1="12" x2="20" y2="12" />
-                <line x1="4" y1="18" x2="20" y2="18" />
-              </svg>
-            </button>
-            <button type="button" class="project-view-btn" data-proj-vmode="calendar" onclick="setProjectDisplayMode('calendar')" title="Calendar View" aria-label="Calendar View" aria-pressed="false">
-              <svg class="proj-view-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="4" width="18" height="18" rx="3" />
-                <line x1="16" y1="2" x2="16" y2="6" />
-                <line x1="8" y1="2" x2="8" y2="6" />
-                <line x1="3" y1="10" x2="21" y2="10" />
-              </svg>
-            </button>
-          </div>
-          <button type="button" class="project-delete-header-btn" onclick="deleteActiveProject()" title="Delete Project" aria-label="Delete Project" style="display:none;">
-            <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
-          </button>
-          <div class="task-board-subtext" style="display:none !important;">Manage deliverables, track due dates, and update task briefs.</div>
         </div>
       </div>
 
@@ -3298,32 +3288,32 @@
   </section>
 </dialog>
 
-<script src="js/config.js?v=20261202f"></script>
+<script src="js/config.js?v=20261203a"></script>
 <script src="assets/vendor/qrcode-generator.js?v=2.0.4" defer></script>
-<script src="js/core/install.js?v=20261202f" defer></script>
-<script src="js/api/supabase.js?v=20261202f"></script>
-<script src="js/api/web-push.js?v=20261202f"></script>
-<script src="js/api/fcm.js?v=20261202f"></script>
-<script src="js/core/session.js?v=20261202f"></script>
-<script src="js/core/rbac.js?v=20261202f"></script>
-<script src="js/core/utils.js?v=20261202f"></script>
-<script src="js/core/ui.js?v=20261202f"></script>
-<script src="js/core/loading.js?v=20261202f"></script>
-<script src="js/modules/member.js?v=20261202f"></script>
-<script src="js/api/sheets.js?v=20261202f"></script>
-<script src="js/modules/attendance.js?v=20261202f"></script>
-<script src="js/modules/announcements.js?v=20261202f"></script>
-<script src="js/modules/gallery.js?v=20261202f"></script>
-<script src="js/modules/resources.js?v=20261202f"></script>
-<script src="js/modules/calendar.js?v=20261202f"></script>
-<script src="js/modules/orders.js?v=20261202f"></script>
-<script src="js/core/form-response-workbook.js?v=20261202f"></script>
-<script src="js/modules/forms.js?v=20261202f"></script>
-<script src="js/modules/badges.js?v=20261202f"></script>
-<script src="js/modules/tasks.js?v=20261202f"></script>
-<script src="js/modules/admin.js?v=20261202f"></script>
-<script src="js/modules/forum.js?v=20261202f"></script>
-<script src="js/modules/arcade.js?v=20261202f"></script>
+<script src="js/core/install.js?v=20261203a" defer></script>
+<script src="js/api/supabase.js?v=20261203a"></script>
+<script src="js/api/web-push.js?v=20261203a"></script>
+<script src="js/api/fcm.js?v=20261203a"></script>
+<script src="js/core/session.js?v=20261203a"></script>
+<script src="js/core/rbac.js?v=20261203a"></script>
+<script src="js/core/utils.js?v=20261203a"></script>
+<script src="js/core/ui.js?v=20261203a"></script>
+<script src="js/core/loading.js?v=20261203a"></script>
+<script src="js/modules/member.js?v=20261203a"></script>
+<script src="js/api/sheets.js?v=20261203a"></script>
+<script src="js/modules/attendance.js?v=20261203a"></script>
+<script src="js/modules/announcements.js?v=20261203a"></script>
+<script src="js/modules/gallery.js?v=20261203a"></script>
+<script src="js/modules/resources.js?v=20261203a"></script>
+<script src="js/modules/calendar.js?v=20261203a"></script>
+<script src="js/modules/orders.js?v=20261203a"></script>
+<script src="js/core/form-response-workbook.js?v=20261203a"></script>
+<script src="js/modules/forms.js?v=20261203a"></script>
+<script src="js/modules/badges.js?v=20261203a"></script>
+<script src="js/modules/tasks.js?v=20261203a"></script>
+<script src="js/modules/admin.js?v=20261203a"></script>
+<script src="js/modules/forum.js?v=20261203a"></script>
+<script src="js/modules/arcade.js?v=20261203a"></script>
 
 <script>
 

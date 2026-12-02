@@ -1020,7 +1020,6 @@ async function checkTasksAccess() {
       return;
     }
 
-    var cfg = DEPT_CONFIG[cleanDeptKey];
     var hasActiveProject = !!(_activeProject && _activeProject.toLowerCase() !== 'all tasks' && _activeProject.toLowerCase() !== 'all');
     var dt  = document.getElementById('tasks-dept-title');
     var sep = document.querySelector('.task-breadcrumb-sep');
@@ -1035,9 +1034,6 @@ async function checkTasksAccess() {
         if (sep) sep.style.display = 'none';
       }
     }
-    var ds  = document.getElementById('tasks-dept-sub');    if (ds) ds.textContent = 'Projects & Tasks';
-    var db  = document.getElementById('tasks-dept-badge');
-    if (db) db.innerHTML = '<span class="dept-badge ' + cfg.cls + '">' + cfg.label + '</span>';
     _currentDeptFilter = cleanDeptKey;
 
     if (gate) gate.style.display = 'none';
@@ -1154,7 +1150,9 @@ function setTasksViewMode(mode, options) {
   var projContainer = document.querySelector('.projects-container');
   var noProjEl = document.querySelector('.tasks-no-project-placeholder');
   var addBtn = document.querySelector('.task-primary-btn');
-  var searchBox = document.querySelector('.task-toolbar-actions .task-search-box');
+  var projectTools = document.getElementById('project-board-tools');
+  var hasActiveProject = !!(_activeProject && _activeProject.toLowerCase() !== 'all tasks' && _activeProject.toLowerCase() !== 'all');
+  if (projectTools) projectTools.hidden = _tasksViewMode !== 'board' || !hasActiveProject;
   var deptSelect = document.querySelector('.task-dept-select');
   if (deptSelect) deptSelect.style.display = 'none';
 
@@ -1166,8 +1164,6 @@ function setTasksViewMode(mode, options) {
 
   var sep = document.querySelector('.task-breadcrumb-sep');
   var cur = document.getElementById('tasks-dept-title');
-  var delProjBtn = document.querySelector('.project-delete-header-btn');
-  var projToggle = document.querySelector('.project-board-view-toggle');
   var listView   = document.querySelector('.tasks-board-list-view');
   var calView    = document.querySelector('.tasks-board-calendar-view');
   if (typeof closeTaskCalendarDayPopover === 'function') closeTaskCalendarDayPopover();
@@ -1180,23 +1176,17 @@ function setTasksViewMode(mode, options) {
     if (colTabs) colTabs.style.display = 'none';
     if (listView) setElementDisplayNone(listView);
     if (calView) setElementDisplayNone(calView);
-    if (projToggle) projToggle.style.display = 'none';
     if (noProjEl) noProjEl.style.display = 'none';
     if (myTasks) myTasks.style.display = 'none';
     if (projContainer) projContainer.style.display = 'block';
-    if (delProjBtn) delProjBtn.style.display = 'none';
     if (addBtn) {
       addBtn.style.display = 'none';
     }
-    if (searchBox) searchBox.style.display = 'none';
     if (sep) sep.style.display = 'none';
     if (cur) cur.style.display = 'none';
     renderProjectsView();
   } else if (_tasksViewMode === 'board') {
-    var hasActiveProject = !!(_activeProject && _activeProject.toLowerCase() !== 'all tasks' && _activeProject.toLowerCase() !== 'all');
-
     if (hasActiveProject) {
-      if (projToggle) projToggle.style.display = 'inline-flex';
       syncProjectViewToggleButtons();
       if (_projectDisplayMode === 'list') {
         if (boardCol) setElementDisplayNone(boardCol);
@@ -1217,13 +1207,11 @@ function setTasksViewMode(mode, options) {
       if (noProjEl) noProjEl.style.display = 'none';
       if (myTasks) myTasks.style.display = 'none';
       if (projContainer) projContainer.style.display = 'none';
-      if (delProjBtn) delProjBtn.style.display = 'inline-flex';
       if (addBtn) {
         addBtn.style.display = 'inline-flex';
         addBtn.innerHTML = '<svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> <span>Add Task</span>';
         addBtn.setAttribute('onclick', 'openCreateTaskModal()');
       }
-      if (searchBox) searchBox.style.display = 'flex';
       if (sep) sep.style.display = 'inline';
       if (cur) {
         cur.style.display = 'inline';
@@ -1239,13 +1227,10 @@ function setTasksViewMode(mode, options) {
       if (colTabs) colTabs.style.display = 'none';
       if (listView) setElementDisplayNone(listView);
       if (calView) setElementDisplayNone(calView);
-      if (projToggle) projToggle.style.display = 'none';
       if (noProjEl) noProjEl.style.display = 'block';
       if (myTasks) myTasks.style.display = 'none';
       if (projContainer) projContainer.style.display = 'none';
-      if (delProjBtn) delProjBtn.style.display = 'none';
       if (addBtn) addBtn.style.display = 'none';
-      if (searchBox) searchBox.style.display = 'none';
       if (sep) sep.style.display = 'none';
       if (cur) cur.style.display = 'none';
     }
@@ -1257,13 +1242,10 @@ function setTasksViewMode(mode, options) {
     if (colTabs) colTabs.style.display = 'none';
     if (listView) setElementDisplayNone(listView);
     if (calView) setElementDisplayNone(calView);
-    if (projToggle) projToggle.style.display = 'none';
     if (noProjEl) noProjEl.style.display = 'none';
     if (myTasks) myTasks.style.display = 'block';
     if (projContainer) projContainer.style.display = 'none';
-    if (delProjBtn) delProjBtn.style.display = 'none';
     if (addBtn) addBtn.style.display = 'none';
-    if (searchBox) searchBox.style.display = 'none';
     if (sep) sep.style.display = 'none';
     if (cur) cur.style.display = 'none';
     renderMyTasksView();
@@ -1531,18 +1513,6 @@ async function renderProjectsView() {
   } catch (err) {
     console.warn('renderProjectsView fetch error:', err);
   }
-}
-
-/**
- * Deletes a project from the catalog and all its associated tasks
- * @param {string} projectName
- */
-/**
- * Deletes the currently active project from the board view
- */
-async function deleteActiveProject() {
-  if (!_activeProject) return;
-  await deleteProject(_activeProject);
 }
 
 /**
@@ -4194,11 +4164,12 @@ async function renderTasksBoard(deptOrProject, options) {
   var boardCol   = document.getElementById('tasks-columns');
   var colTabs    = document.getElementById('task-col-tabs');
   var noProjEl   = document.querySelector('.tasks-no-project-placeholder');
-  var projToggle = document.querySelector('.project-board-view-toggle');
+  var projectTools = document.getElementById('project-board-tools');
   var listView   = document.querySelector('.tasks-board-list-view');
   var calView    = document.querySelector('.tasks-board-calendar-view');
 
   var hasActiveProject = !!(_activeProject && _activeProject.toLowerCase() !== 'all tasks' && _activeProject.toLowerCase() !== 'all');
+  if (projectTools) projectTools.hidden = _tasksViewMode !== 'board' || !hasActiveProject;
   if (!hasActiveProject) {
     if (boardCol) {
       boardCol.style.display = 'none';
@@ -4207,13 +4178,11 @@ async function renderTasksBoard(deptOrProject, options) {
     if (colTabs) colTabs.style.display = 'none';
     if (listView) setElementDisplayNone(listView);
     if (calView) setElementDisplayNone(calView);
-    if (projToggle) projToggle.style.display = 'none';
     if (noProjEl) noProjEl.style.display = 'block';
     syncTasksBoardViewportLock();
     return;
   }
 
-  if (projToggle) projToggle.style.display = 'inline-flex';
   syncProjectViewToggleButtons();
 
   if (_projectDisplayMode === 'list') {
@@ -10554,7 +10523,6 @@ window.resetTasksFiltersToDefault = resetTasksFiltersToDefault;
   window.isMemberDepartmentRole     = isMemberDepartmentRole;
   window.deleteActiveTask           = deleteActiveTask;
   window.deleteProject              = deleteProject;
-  window.deleteActiveProject        = deleteActiveProject;
   window.formatTaskDesc             = formatTaskDesc;
   window.insertTaskDescLink         = insertTaskDescLink;
   window.addActiveTaskSubtask       = addActiveTaskSubtask;
@@ -10817,7 +10785,6 @@ if (typeof module !== 'undefined' && module.exports) {
     isMemberDepartmentRole,
     deleteActiveTask,
     deleteProject,
-    deleteActiveProject,
     renderColumnsFromTasks,
     getTaskComments,
     saveTaskComments,
