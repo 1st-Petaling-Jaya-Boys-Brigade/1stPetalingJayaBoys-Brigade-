@@ -1,8 +1,18 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { buildTaskBriefHash, parseTaskBriefHash } = require('../js/modules/tasks.js');
+const { buildTaskBriefHash, parseTaskBriefHash, getTaskProjectHash, parseTaskProjectHash } = require('../js/modules/tasks.js');
 
 const childId = 'a8eb3404-b486-4fd4-898a-0670c25b08e5';
+
+test('project URLs preserve names with punctuation and remain distinct from task URLs', () => {
+  const name = "Officer's Review / Café #2?";
+  const hash = getTaskProjectHash(name);
+  assert.equal(parseTaskProjectHash(hash), name);
+  assert.equal(parseTaskBriefHash(hash), null);
+  assert.equal(parseTaskProjectHash('#tasks/project/POR-12?task=12'), null);
+  assert.equal(parseTaskProjectHash('#tasks/%00'), null);
+  assert.equal(parseTaskProjectHash('#tasks/%FF'), null);
+});
 
 test('shared task routes preserve a saved ID independently of display labels', () => {
   const hash = buildTaskBriefHash('Portal Dévelopment / Web', 'POR-12', '9007199254740993');

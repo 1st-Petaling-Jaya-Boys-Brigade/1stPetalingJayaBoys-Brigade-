@@ -9159,6 +9159,35 @@ dialog.portal-update-dialog::backdrop {
   background: var(--bg-card-hover);
 }
 
+.tb-linked-subtask.tb-legacy-subtask {
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding-inline: 10px;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  text-align: start;
+}
+
+.tb-linked-subtask.tb-legacy-subtask:hover,
+.tb-linked-subtask.tb-legacy-subtask:focus-visible {
+  background: var(--bg-card-hover);
+}
+
+.task-checklist-fields,
+.task-checklist-fields label {
+  display: grid;
+  gap: 6px;
+}
+
+.task-checklist-fields {
+  gap: 14px;
+}
+
+.task-checklist-fields label {
+  color: var(--text-secondary);
+}
+
 .tb-subtask-name {
   display: flex;
   align-items: baseline;

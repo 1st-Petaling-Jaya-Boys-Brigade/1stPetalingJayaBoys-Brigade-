@@ -25,17 +25,17 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta http-equiv="X-Frame-Options" content="DENY">
-<script src="js/core/theme.js?v=20261202b"></script>
+<script src="js/core/theme.js?v=20261202c"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin="anonymous" referrerpolicy="no-referrer">
 <!-- Modular Stylesheets -->
-<link rel="stylesheet" href="css/variables.css?v=20261202b">
-<link rel="stylesheet" href="css/base.css?v=20261202b">
-<link rel="stylesheet" href="css/nav.css?v=20261202b">
-<link rel="stylesheet" href="css/components.css?v=20261202b">
-<link rel="stylesheet" href="css/admin.css?v=20261202b">
+<link rel="stylesheet" href="css/variables.css?v=20261202c">
+<link rel="stylesheet" href="css/base.css?v=20261202c">
+<link rel="stylesheet" href="css/nav.css?v=20261202c">
+<link rel="stylesheet" href="css/components.css?v=20261202c">
+<link rel="stylesheet" href="css/admin.css?v=20261202c">
 <style>
 /* ── Guaranteed Critical Pre-Auth Shield (Prevents Any Flash of Home/Header/Sidebar Before Login) ── */
 :root.auth-screen-active #site-header,
@@ -1146,7 +1146,7 @@
       <div class="task-board-header-unified task-board-toolbar">
         <div class="task-board-top-bar">
           <div class="task-breadcrumb">
-            <span class="task-breadcrumb-root" onclick="setTasksViewMode('projects')" style="cursor:pointer;" title="Back to Projects">Projects</span>
+            <span class="task-breadcrumb-root" onclick="setTasksViewMode('projects', {updateRoute: true})" style="cursor:pointer;" title="Back to Projects">Projects</span>
             <span class="task-breadcrumb-sep" style="display:none;">&gt;</span>
             <span class="task-breadcrumb-cur" id="tasks-dept-title" style="display:none;"></span>
           </div>
@@ -1164,11 +1164,11 @@
               <option value="officers">Officers</option>
             </select>
             <div class="task-view-toggle" role="group" aria-label="Task view mode">
-              <button type="button" class="view-toggle-btn active" data-vmode="projects" onclick="setTasksViewMode('projects')" title="Projects Overview">
+              <button type="button" class="view-toggle-btn active" data-vmode="projects" onclick="setTasksViewMode('projects', {updateRoute: true})" title="Projects Overview">
                 <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
                 <span>Projects</span>
               </button>
-              <button type="button" class="view-toggle-btn" data-vmode="mytasks" onclick="setTasksViewMode('mytasks')" title="Tasks View">
+              <button type="button" class="view-toggle-btn" data-vmode="mytasks" onclick="setTasksViewMode('mytasks', {updateRoute: true})" title="Tasks View">
                 <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
                 <span>Tasks</span>
               </button>
@@ -1250,7 +1250,7 @@
         <svg class="ui-icon-xl" style="margin:0 auto 12px;opacity:0.35;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
         <div style="font-size:16px;font-weight:600;color:var(--text-primary);margin-bottom:6px;">No Project Selected</div>
         <div style="font-size:13px;max-width:380px;margin:0 auto 20px;line-height:1.5;">Tasks must belong to a project. Please select a project from the Projects list to view its board.</div>
-        <button type="button" class="task-primary-btn" onclick="setTasksViewMode('projects')" style="display:inline-flex;margin:0 auto;">
+        <button type="button" class="task-primary-btn" onclick="setTasksViewMode('projects', {updateRoute: true})" style="display:inline-flex;margin:0 auto;">
           <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
           <span>View Projects</span>
         </button>
@@ -1322,7 +1322,7 @@
       <div class="task-brief-modal-card">
         <div class="task-brief-topbar">
           <div class="task-brief-breadcrumbs">
-            <span class="task-brief-bc-root" onclick="closeTaskDetail();setTasksViewMode('projects')" style="cursor:pointer;" title="Back to Projects">Projects</span>
+            <span class="task-brief-bc-root" onclick="closeTaskDetail();setTasksViewMode('projects', {updateRoute: true})" style="cursor:pointer;" title="Back to Projects">Projects</span>
             <span>&gt;</span>
             <span class="task-brief-dept-name">Project</span>
             <span>&gt;</span>
@@ -3301,32 +3301,32 @@
   </section>
 </dialog>
 
-<script src="js/config.js?v=20261202b"></script>
+<script src="js/config.js?v=20261202c"></script>
 <script src="assets/vendor/qrcode-generator.js?v=2.0.4" defer></script>
-<script src="js/core/install.js?v=20261202b" defer></script>
-<script src="js/api/supabase.js?v=20261202b"></script>
-<script src="js/api/web-push.js?v=20261202b"></script>
-<script src="js/api/fcm.js?v=20261202b"></script>
-<script src="js/core/session.js?v=20261202b"></script>
-<script src="js/core/rbac.js?v=20261202b"></script>
-<script src="js/core/utils.js?v=20261202b"></script>
-<script src="js/core/ui.js?v=20261202b"></script>
-<script src="js/core/loading.js?v=20261202b"></script>
-<script src="js/modules/member.js?v=20261202b"></script>
-<script src="js/api/sheets.js?v=20261202b"></script>
-<script src="js/modules/attendance.js?v=20261202b"></script>
-<script src="js/modules/announcements.js?v=20261202b"></script>
-<script src="js/modules/gallery.js?v=20261202b"></script>
-<script src="js/modules/resources.js?v=20261202b"></script>
-<script src="js/modules/calendar.js?v=20261202b"></script>
-<script src="js/modules/orders.js?v=20261202b"></script>
-<script src="js/core/form-response-workbook.js?v=20261202b"></script>
-<script src="js/modules/forms.js?v=20261202b"></script>
-<script src="js/modules/badges.js?v=20261202b"></script>
-<script src="js/modules/tasks.js?v=20261202b"></script>
-<script src="js/modules/admin.js?v=20261202b"></script>
-<script src="js/modules/forum.js?v=20261202b"></script>
-<script src="js/modules/arcade.js?v=20261202b"></script>
+<script src="js/core/install.js?v=20261202c" defer></script>
+<script src="js/api/supabase.js?v=20261202c"></script>
+<script src="js/api/web-push.js?v=20261202c"></script>
+<script src="js/api/fcm.js?v=20261202c"></script>
+<script src="js/core/session.js?v=20261202c"></script>
+<script src="js/core/rbac.js?v=20261202c"></script>
+<script src="js/core/utils.js?v=20261202c"></script>
+<script src="js/core/ui.js?v=20261202c"></script>
+<script src="js/core/loading.js?v=20261202c"></script>
+<script src="js/modules/member.js?v=20261202c"></script>
+<script src="js/api/sheets.js?v=20261202c"></script>
+<script src="js/modules/attendance.js?v=20261202c"></script>
+<script src="js/modules/announcements.js?v=20261202c"></script>
+<script src="js/modules/gallery.js?v=20261202c"></script>
+<script src="js/modules/resources.js?v=20261202c"></script>
+<script src="js/modules/calendar.js?v=20261202c"></script>
+<script src="js/modules/orders.js?v=20261202c"></script>
+<script src="js/core/form-response-workbook.js?v=20261202c"></script>
+<script src="js/modules/forms.js?v=20261202c"></script>
+<script src="js/modules/badges.js?v=20261202c"></script>
+<script src="js/modules/tasks.js?v=20261202c"></script>
+<script src="js/modules/admin.js?v=20261202c"></script>
+<script src="js/modules/forum.js?v=20261202c"></script>
+<script src="js/modules/arcade.js?v=20261202c"></script>
 
 <script>
 
@@ -4290,8 +4290,9 @@ function handleHashNavigation(event) {
 
   if (/^tasks\//.test(hash)) {
     var route = parseTaskBriefHash(hash);
+    var projectRoute = parseTaskProjectHash(hash);
     if (!AuthGuard.isUserAuthenticated()) {
-      if (route) AuthGuard.setRedirectTarget(hash);
+      if (route || projectRoute) AuthGuard.setRedirectTarget(hash);
       history.replaceState({ tab: 'member' }, '', '#member');
       switchTabNav('member', true);
       return;
@@ -4299,7 +4300,9 @@ function handleHashNavigation(event) {
     var openTaskRoute = function() {
       if (window.location.hash !== '#' + hash || !AuthGuard.isUserAuthenticated()) return;
       if (!document.getElementById('page-tasks')?.classList.contains('active')) switchTabNav('tasks', true);
-      if (document.getElementById('page-tasks')?.classList.contains('active')) void openSharedTaskBrief('#' + hash);
+      if (!document.getElementById('page-tasks')?.classList.contains('active')) return;
+      if (projectRoute) void openSharedTaskProject(projectRoute, '#' + hash);
+      else void openSharedTaskBrief('#' + hash);
     };
     if (!hasDepartmentRole() && typeof refreshLoggedInUserProfile === 'function') {
       void refreshLoggedInUserProfile().then(openTaskRoute);
@@ -4355,6 +4358,10 @@ function handleHashNavigation(event) {
   var allValidTabs = Object.keys(TAB_TITLES);
   if (allValidTabs.indexOf(targetTab) !== -1) {
     switchTabNav(targetTab, true);
+    if (hash === 'tasks' && ['projects', 'mytasks'].includes(state?.taskView) &&
+        document.getElementById('page-tasks')?.classList.contains('active')) {
+      setTasksViewMode(state.taskView);
+    }
   }
 }
 window.addEventListener('popstate', handleHashNavigation);

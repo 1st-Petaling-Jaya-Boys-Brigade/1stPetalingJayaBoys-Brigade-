@@ -701,6 +701,7 @@ const supa = {
    * @param {boolean} [options.enableMerge=true] - Whether to perform 3-way merge on concurrent changes
    * @param {Function} [options.merge] - Optional custom 3-way merger (baseSnapshot, currentRemote, updater)
    * @param {boolean} [options.mergeObjects=false] - Whether to perform 3-way key merge on plain objects
+   * @param {boolean} [options.requireRemoteRead=false] - Stop if the server did not return the current value
    * @param {number} [options.maxRetries=5] - Maximum retry attempts upon collision
    * @returns {Promise<any>} The persisted value
    */
@@ -762,6 +763,7 @@ const supa = {
             }
           }
 
+          if (options.requireRemoteRead && !Array.isArray(rows)) throw new Error('Config read could not be confirmed');
           const remoteRow = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
           const hasRemoteVersion = Boolean(remoteRow && Object.hasOwn(remoteRow, 'updated_at'));
           const remoteUpdatedAt = hasRemoteVersion ? remoteRow.updated_at : undefined;
@@ -819,6 +821,15 @@ const supa = {
               conflictErr.code = 'BB_CONFIG_CONFLICT';
               throw conflictErr;
             }
+          } else if (!remoteRow && options.requireRemoteRead) {
+            const inserted = await client.req(
+              'POST',
+              'bb_config',
+              { key, value: serialized, updated_at: nextUpdatedAt },
+              { Prefer: 'return=representation' },
+              { maxRetries: 0 }
+            );
+            if (!Array.isArray(inserted) || inserted.length !== 1) throw new Error('Config insert could not be confirmed');
           } else if (
             !remoteRow &&
             Array.isArray(rows) &&
