@@ -7680,7 +7680,7 @@ function renderStep1ConductHtml() {
     + '<p class="onboarding-step-desc">Welcome to the 1st PJ Boys\' Brigade Portal. Please review our community conduct guidelines and data usage rules before accessing your workspace.</p>'
     + '<div class="onboarding-terms-box">'
       + '<h4>The Object of The Boys\' Brigade</h4>'
-      + '<p style="font-style:italic;color:var(--text-primary);border-left:3px solid var(--accent);padding-left:12px;margin:8px 0 14px;">"The advancement of Christ\'s kingdom among boys and the promotion of habits of Obedience, Reverence, Discipline, Self-respect and all that tends towards a true Christian manliness."</p>'
+      + '<p style="font-style:italic;color:var(--text-primary);border-left:3px solid var(--accent);padding-left:12px;margin:8px 0 14px;">"The advancement of Christ’s Kingdom among Members and the promotion of habits of Obedience, Reverence, Discipline, Self-Respect and all that tends towards a true Christian Character."</p>'
       + '<h4>Pillars of Portal Conduct</h4>'
       + '<ul>'
         + '<li><strong>Brotherhood &amp; Respect:</strong> Treat all officers, NCOs, fellow members, and parents with courtesy, honor, and reverence. Cyberbullying, foul language, harassment, and toxic behavior in forums, announcements, or task comments are strictly prohibited.</li>'

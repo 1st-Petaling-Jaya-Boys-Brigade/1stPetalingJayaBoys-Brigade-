@@ -4477,7 +4477,7 @@ function resolveCompanyResourcesQuery(query) {
   if (/\b(handbook|constitution|heritage|founder|object)\b/i.test(q)) {
     var hbText = '**The Boys\' Brigade Handbook & Heritage**:\n\n'
       + '• **The Object of The Boys\' Brigade**:\n'
-      + '  *"The advancement of Christ\'s Kingdom among Boys and the promotion of habits of Obedience, Reverence, Discipline, Self-respect and all that tends towards a true Christian Manliness."*\n'
+      + '  *"The advancement of Christ’s Kingdom among Members and the promotion of habits of Obedience, Reverence, Discipline, Self-Respect and all that tends towards a true Christian Character."*\n'
       + '• **Company Motto**: *"Sure & Stedfast"* (taken from Hebrews 6:19).\n'
       + '• **Founder**: Sir William Alexander Smith (founded 4th October 1883 in Glasgow, Scotland).\n'
       + '• **1st Petaling Jaya Company**: Founded at Trinity Methodist Church Petaling Jaya (TMC PJ).\n\n'
