@@ -224,6 +224,68 @@ async function getJson(url) {
     await sendCmd('Network.disable');
     startupRequests = null;
 
+    const registrationCountdown = await sendCmd('Runtime.evaluate', {
+      expression: `(async () => {
+        const email = 'countdown@example.test';
+        const originalNow = Date.now;
+        const originalSetInterval = window.setInterval;
+        const originalClearInterval = window.clearInterval;
+        const originalDispatch = dispatchVerificationEmail;
+        const pendingTicks = new Map();
+        let timerId = 0;
+        let sent = 0;
+        let now = Date.now();
+        Date.now = () => now;
+        window.setInterval = (callback, delay) => {
+          if (delay !== 1000) throw new Error('The countdown must update each second');
+          pendingTicks.set(++timerId, callback);
+          return timerId;
+        };
+        window.clearInterval = (id) => pendingTicks.delete(id);
+        dispatchVerificationEmail = async () => { sent++; return { hasMailer: false }; };
+        const readButton = () => {
+          const button = document.getElementById('btn-resend-reg-code');
+          return [button.textContent, button.disabled];
+        };
+        const tick = (elapsed) => {
+          now += elapsed;
+          for (const callback of pendingTicks.values()) callback();
+          return readButton();
+        };
+        try {
+          showAuthMode('register');
+          _stagedRegistration = { email, name: 'Countdown Test' };
+          showRegistrationVerifyView(email, 'Countdown Test', null, true);
+          const samples = [readButton(), tick(1000), tick(29000), tick(29000), tick(1000)];
+          const clearedAtExpiry = pendingTicks.size === 0;
+          await resendRegistrationCode();
+          return { samples, clearedAtExpiry, restarted: readButton(), activeTimers: pendingTicks.size, sent };
+        } finally {
+          cancelRegistrationVerification();
+          document.getElementById('reg-verify-step-view')?.remove();
+          delete _lastOtpTime[email];
+          showAuthMode('login');
+          dispatchVerificationEmail = originalDispatch;
+          Date.now = originalNow;
+          window.setInterval = originalSetInterval;
+          window.clearInterval = originalClearInterval;
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    assert.deepStrictEqual(registrationCountdown.result.value, {
+      samples: [
+        ['Remaining time: 60s', true], ['Remaining time: 59s', true],
+        ['Remaining time: 30s', true], ['Remaining time: 1s', true], ['Resend Code', false]
+      ],
+      clearedAtExpiry: true,
+      restarted: ['Remaining time: 60s', true],
+      activeTimers: 1,
+      sent: 1
+    }, registrationCountdown.exceptionDetails?.exception?.description);
+    console.log('  ✔ Registration shows the live resend countdown, catches up after delayed ticks, and resets after resending');
+
     // Authenticate test member session to unlock internal portal views for layout testing
     await sendCmd('Runtime.evaluate', {
       expression: `(() => {
@@ -1165,7 +1227,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261203b'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261206a'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1180,7 +1242,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261203b'
+          remotePortalVersion: '20261206a'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1211,7 +1273,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261203b',
+      portalVersion: '20261206a',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,

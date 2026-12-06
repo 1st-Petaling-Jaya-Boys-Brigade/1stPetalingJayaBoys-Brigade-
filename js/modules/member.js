@@ -1194,7 +1194,6 @@ function showRegistrationVerifyView(email, _name, _otpCode, hasMailer) {
       '</button>' +
       '<div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;">' +
         '<button type="button" class="portal-btn portal-btn-secondary" id="btn-resend-reg-code" onclick="resendRegistrationCode()" style="font-size:12px;padding:6px 12px;">' +
-          '⏳ Resend Code (60s)' +
         '</button>' +
         '<button type="button" onclick="cancelRegistrationVerification()" style="background:none;border:none;color:var(--accent);font-size:12px;font-weight:600;cursor:pointer;text-decoration:underline;">' +
           '&larr; Edit Details' +
@@ -1202,7 +1201,7 @@ function showRegistrationVerifyView(email, _name, _otpCode, hasMailer) {
       '</div>' +
     '</div>';
 
-  startRegOtpCooldown(60);
+  startRegOtpCooldown();
 
   setTimeout(function() {
     var inp = document.getElementById('reg-verify-code');
@@ -1239,28 +1238,29 @@ async function resendRegistrationCode() {
 
   var newCode = Math.floor(100000 + Math.random() * 900000).toString();
   var mailRes = await dispatchVerificationEmail(email, _stagedRegistration.name, newCode);
-  showRegistrationVerifyView(email, _stagedRegistration.name, newCode, mailRes ? mailRes.hasMailer : false);
   _lastOtpTime[email] = Date.now();
-  startRegOtpCooldown(60);
+  showRegistrationVerifyView(email, _stagedRegistration.name, newCode, mailRes ? mailRes.hasMailer : false);
   if (mailRes && mailRes.hasMailer && typeof showToast === 'function') showToast('New 6-digit code sent to ' + email, 'success');
 }
 
-function startRegOtpCooldown(seconds) {
+function startRegOtpCooldown() {
   var btn = document.getElementById('btn-resend-reg-code');
   if (!btn) return;
-  var s = seconds;
+  var deadline = Date.now() + OTP_COOLDOWN_MS;
   btn.disabled = true;
-  btn.textContent = '⏳ Resend Code (' + s + 's)';
+  btn.textContent = 'Remaining time: ' + Math.ceil(OTP_COOLDOWN_MS / 1000) + 's';
   var timer = setInterval(function() {
-    s--;
-    if (s <= 0) {
+    if (!btn.isConnected) {
       clearInterval(timer);
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = 'Resend Code';
-      }
-    } else if (btn) {
-      btn.textContent = '⏳ Resend Code (' + s + 's)';
+      return;
+    }
+    var remainingSeconds = Math.ceil((deadline - Date.now()) / 1000);
+    if (remainingSeconds > 0) {
+      btn.textContent = 'Remaining time: ' + remainingSeconds + 's';
+    } else {
+      clearInterval(timer);
+      btn.disabled = false;
+      btn.textContent = 'Resend Code';
     }
   }, 1000);
 }
