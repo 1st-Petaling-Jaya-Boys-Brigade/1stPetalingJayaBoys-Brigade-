@@ -332,9 +332,9 @@
     },
     {
       q: 'What is the Object of The Boys\' Brigade?',
-      options: ['The advancement of Christ\'s Kingdom among Boys', 'To explore nature and wilderness', 'To teach military tactics', 'To achieve academic excellence'],
+      options: ['The advancement of Christ’s Kingdom among Members', 'To explore nature and wilderness', 'To teach military tactics', 'To achieve academic excellence'],
       correct: 0,
-      expl: 'The Object is "The advancement of Christ\'s Kingdom among Boys and the promotion of habits of Obedience, Reverence, Discipline, Self-Respect and all that tends towards a true Christian manliness."'
+      expl: 'The Object is "The advancement of Christ’s Kingdom among Members and the promotion of habits of Obedience, Reverence, Discipline, Self-Respect and all that tends towards a true Christian Character."'
     },
     {
       q: 'What is the non-commissioned officer (NCO) rank immediately above Lance Corporal?',
