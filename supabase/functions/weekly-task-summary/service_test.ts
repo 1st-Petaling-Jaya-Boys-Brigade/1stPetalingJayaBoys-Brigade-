@@ -135,11 +135,11 @@ Deno.test('Saturday 8am sends one group message, even on repeat invocation', asy
     '5 Dec 2026 – 11 Dec 2026',
     '',
     'HQ',
-    '- Write a brief: 5 Dec 2026 (Due this week) [Unassigned]',
+    '- Write a brief: `5 Dec 2026` (Due this week) [ _Unassigned_ ]',
     '',
     'Recruitment Programme',
-    '- Target Workbook Rework: 26 Nov 2026 (Overdue) [Jeshua Test]',
-    '- Review next steps: 11 Dec 2026 (Due this week) [Jordan Test]'
+    '- Target Workbook Rework: `26 Nov 2026` (Overdue) [ _Jeshua Test_ ]',
+    '- Review next steps: `11 Dec 2026` (Due this week) [ _Jordan Test_ ]'
   ].join('\n'));
   assert.ok(mock.databaseCalls.some(call => call.body.status === 'queued' && call.body.message_id === 'ABC123'));
 });
@@ -154,8 +154,10 @@ Deno.test('subtasks retain their own due dates and are grouped beneath the paren
   ], '2026-12-05');
   assert.equal(result.overdue, 1);
   assert.equal(result.dueThisWeek, 2);
-  assert.match(result.message, /- Prepare parade: .*?\n  - Confirm venue: 4 Dec 2026 \(Overdue\) \[Child Assignee\]/);
-  assert.match(result.message, /- Completed parent \(subtasks\)\n  - File report: 5 Dec 2026/);
+  assert.ok(result.message.includes('- Prepare parade: `6 Dec 2026` (Due this week) [ _Parent Assignee_ ]\n'
+    + '  - Confirm venue: `4 Dec 2026` (Overdue) [ _Child Assignee_ ]'));
+  assert.ok(result.message.includes('- Completed parent (subtasks)\n'
+    + '  - File report: `5 Dec 2026` (Due this week) [ _Another Assignee_ ]'));
 });
 
 Deno.test('authorization, time and exact group destination are required to send', async () => {
