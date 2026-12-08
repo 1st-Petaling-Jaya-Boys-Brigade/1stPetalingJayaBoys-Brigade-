@@ -25,17 +25,17 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta http-equiv="X-Frame-Options" content="DENY">
-<script src="js/core/theme.js?v=20261207a"></script>
+<script src="js/core/theme.js?v=20261208a"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin="anonymous" referrerpolicy="no-referrer">
 <!-- Modular Stylesheets -->
-<link rel="stylesheet" href="css/variables.css?v=20261207a">
-<link rel="stylesheet" href="css/base.css?v=20261207a">
-<link rel="stylesheet" href="css/nav.css?v=20261207a">
-<link rel="stylesheet" href="css/components.css?v=20261207a">
-<link rel="stylesheet" href="css/admin.css?v=20261207a">
+<link rel="stylesheet" href="css/variables.css?v=20261208a">
+<link rel="stylesheet" href="css/base.css?v=20261208a">
+<link rel="stylesheet" href="css/nav.css?v=20261208a">
+<link rel="stylesheet" href="css/components.css?v=20261208a">
+<link rel="stylesheet" href="css/admin.css?v=20261208a">
 <style>
 /* ── Guaranteed Critical Pre-Auth Shield (Prevents Any Flash of Home/Header/Sidebar Before Login) ── */
 :root.auth-screen-active #site-header,
@@ -187,7 +187,7 @@
       <div class="nav-notif-wrap" id="nav-notif-wrap">
         <button class="nav-icon-btn nav-notif-btn" id="nav-notif-btn" data-no-debounce onclick="toggleNotificationDropdown()" type="button" aria-label="Notifications" aria-controls="notif-dropdown-card" aria-expanded="false" title="Notifications">
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
-          <span class="notif-badge-dot" id="notif-badge-dot"></span>
+          <span class="nav-notif-count" id="nav-notif-count" aria-hidden="true" hidden></span>
         </button>
       </div>
 
@@ -3288,32 +3288,32 @@
   </section>
 </dialog>
 
-<script src="js/config.js?v=20261207a"></script>
+<script src="js/config.js?v=20261208a"></script>
 <script src="assets/vendor/qrcode-generator.js?v=2.0.4" defer></script>
-<script src="js/core/install.js?v=20261207a" defer></script>
-<script src="js/api/supabase.js?v=20261207a"></script>
-<script src="js/api/web-push.js?v=20261207a"></script>
-<script src="js/api/fcm.js?v=20261207a"></script>
-<script src="js/core/session.js?v=20261207a"></script>
-<script src="js/core/rbac.js?v=20261207a"></script>
-<script src="js/core/utils.js?v=20261207a"></script>
-<script src="js/core/ui.js?v=20261207a"></script>
-<script src="js/core/loading.js?v=20261207a"></script>
-<script src="js/modules/member.js?v=20261207a"></script>
-<script src="js/api/sheets.js?v=20261207a"></script>
-<script src="js/modules/attendance.js?v=20261207a"></script>
-<script src="js/modules/announcements.js?v=20261207a"></script>
-<script src="js/modules/gallery.js?v=20261207a"></script>
-<script src="js/modules/resources.js?v=20261207a"></script>
-<script src="js/modules/calendar.js?v=20261207a"></script>
-<script src="js/modules/orders.js?v=20261207a"></script>
-<script src="js/core/form-response-workbook.js?v=20261207a"></script>
-<script src="js/modules/forms.js?v=20261207a"></script>
-<script src="js/modules/badges.js?v=20261207a"></script>
-<script src="js/modules/tasks.js?v=20261207a"></script>
-<script src="js/modules/admin.js?v=20261207a"></script>
-<script src="js/modules/forum.js?v=20261207a"></script>
-<script src="js/modules/arcade.js?v=20261207a"></script>
+<script src="js/core/install.js?v=20261208a" defer></script>
+<script src="js/api/supabase.js?v=20261208a"></script>
+<script src="js/api/web-push.js?v=20261208a"></script>
+<script src="js/api/fcm.js?v=20261208a"></script>
+<script src="js/core/session.js?v=20261208a"></script>
+<script src="js/core/rbac.js?v=20261208a"></script>
+<script src="js/core/utils.js?v=20261208a"></script>
+<script src="js/core/ui.js?v=20261208a"></script>
+<script src="js/core/loading.js?v=20261208a"></script>
+<script src="js/modules/member.js?v=20261208a"></script>
+<script src="js/api/sheets.js?v=20261208a"></script>
+<script src="js/modules/attendance.js?v=20261208a"></script>
+<script src="js/modules/announcements.js?v=20261208a"></script>
+<script src="js/modules/gallery.js?v=20261208a"></script>
+<script src="js/modules/resources.js?v=20261208a"></script>
+<script src="js/modules/calendar.js?v=20261208a"></script>
+<script src="js/modules/orders.js?v=20261208a"></script>
+<script src="js/core/form-response-workbook.js?v=20261208a"></script>
+<script src="js/modules/forms.js?v=20261208a"></script>
+<script src="js/modules/badges.js?v=20261208a"></script>
+<script src="js/modules/tasks.js?v=20261208a"></script>
+<script src="js/modules/admin.js?v=20261208a"></script>
+<script src="js/modules/forum.js?v=20261208a"></script>
+<script src="js/modules/arcade.js?v=20261208a"></script>
 
 <script>
 
@@ -5017,10 +5017,6 @@ function pushPortalNotification(notif, isSilent, isLive) {
   var isFresh = Number.isFinite(notif.timestamp) && age >= -5000 && age <= 60000;
   if (!isFresh || (!isSilent && (_initialNotifSyncDone || isLive || isDailyReminder))) markNotifSeen(notif.id);
   if ((_initialNotifSyncDone || isLive || isDailyReminder) && !isSilent && !alreadySeen && (isFresh || isDailyReminder)) {
-    if (typeof showToast === 'function') {
-      var snippetText = notif.snippet ? (' — ' + notif.snippet) : '';
-      showToast('🔔 ' + (notif.title || 'New Notification') + snippetText, 'info', 5000);
-    }
     // On native mobile (Capacitor), do not schedule a duplicate OS notification card if app is already active in the foreground
     var isBackgrounded = (typeof document !== 'undefined' && document.hidden);
     var isNative = (typeof window !== 'undefined' && Boolean(window.Capacitor?.isNativePlatform?.()));
@@ -5853,7 +5849,8 @@ function syncAllPortalNotifications(isSilent) {
 
 function renderNotifications() {
   var list = document.getElementById('notif-items-list');
-  var badgeDot = document.getElementById('notif-badge-dot');
+  var bellCount = document.getElementById('nav-notif-count');
+  var bell = document.getElementById('nav-notif-btn');
   var countPill = document.getElementById('notif-unread-count');
   if (!list) return;
 
@@ -5874,7 +5871,13 @@ function renderNotifications() {
   });
 
   var unread = activeList.filter(function(n) { return n.unread; }).length;
-  if (badgeDot) badgeDot.style.display = unread > 0 ? 'block' : 'none';
+  var badgeLabel = unread > 99 ? '99+' : String(unread);
+  var unreadLabel = unread ? ', ' + unread + ' unread' : '';
+  if (bellCount) {
+    bellCount.hidden = unread === 0;
+    bellCount.textContent = badgeLabel;
+  }
+  if (bell) bell.setAttribute('aria-label', 'Notifications' + unreadLabel);
   if (countPill) countPill.textContent = String(unread);
   var summaryEl = (typeof document.querySelector === 'function') ? document.querySelector('[data-notif-summary]') : null;
   if (summaryEl) {
@@ -5886,8 +5889,8 @@ function renderNotifications() {
   var inboxCount = inbox?.querySelector('.bnav-inbox-count');
   if (inboxCount) {
     inboxCount.hidden = unread === 0;
-    inboxCount.textContent = unread > 99 ? '99+' : String(unread);
-    inbox.setAttribute('aria-label', unread ? 'Inbox, ' + unread + ' unread' : 'Inbox');
+    inboxCount.textContent = badgeLabel;
+    inbox.setAttribute('aria-label', 'Inbox' + unreadLabel);
   }
 
   var qSearch = (typeof _notifSearchQuery === 'string' ? _notifSearchQuery : '').trim().toLowerCase();
