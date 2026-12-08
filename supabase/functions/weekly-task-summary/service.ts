@@ -70,8 +70,8 @@ export function buildTaskSummary(tasks: Task[], weekStart: string) {
   const appendTask = (task: Task, indent = '') => {
     const pastDue = task.due_date < weekStart;
     if (pastDue) overdue++;
-    lines.push(indent + '- ' + singleLine(task.title) + ': ' + formatDate(task.due_date) +
-      ' (' + (pastDue ? 'Overdue' : 'Due this week') + ') [' + singleLine(task.assignee) + ']');
+    lines.push(indent + '- ' + singleLine(task.title) + ': `' + formatDate(task.due_date) +
+      '` (' + (pastDue ? 'Overdue' : 'Due this week') + ') [ _' + singleLine(task.assignee) + '_ ]');
   };
   for (const project of projects.values()) {
     lines.push('', project.name);
