@@ -1227,7 +1227,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261208a'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261208b'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1242,7 +1242,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261208a'
+          remotePortalVersion: '20261208b'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1273,7 +1273,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261208a',
+      portalVersion: '20261208b',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -2564,6 +2564,105 @@ async function getJson(url) {
       console.log('  ✔ Gallery grid and lightbox recover an expired photo and decode the refreshed image');
     } finally {
       await sendCmd('Fetch.disable');
+      fulfillGalleryFixture = undefined;
+    }
+
+    // Serve known proportions and a real VP8 clip without fetching member media.
+    const portraitVideo = 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAHlEU2bdLlNu4tTq4QVSalmU6yBbk27i1OrhBZUrmtTrIGTTbuLU6uEH0O2dVOsgdRNu4xTq4QcU7trU6yCAdPsrgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBEiYRDGLwpTYCGQ2hyb21lV0GGQ2hyb21lFlSua7yuuteBAXPFh+pSGR7z+7GDgQFV7oEBhoVWX1ZQOOCdsIEwuoFgU8CBAVWwkFWxgQFVuYECVbqBDVW7gQEfQ7Z1AQAAAAAAAPPngQCg+KHFgQAAALADAJ0BKjAAYAAABwiFhYiZhIgBJBATrVAfwBA22iMGgQIECBAfAP7/p3k//8nu/8nu/8nu//ye7/87BsS7XgAAdaGupqzugQGlpxADAJ0BKjAAYAAABwiFhYiZhIgBJBAAMyG6e8NAgQIEBID+/7qDAKC5oZeBADwA8QEAABAJIADAAMLBf6AARLgAAHWhmqaY7oEBpZPxAQAAEAkgAMAAwsF/oABEuAAA+4EAoLmhl4EAmADxAQAAEAkgAMAAwsF/oABEuAAAdaGappjugQGlk/EBAAAQCSAAwADCwX+gAES4AAD7gTwcU7trjbuLs4EAt4b3gQHxgdQ=';
+    const galleryFixtureSizes = {
+      'wide.png': [160, 90], 'portrait.png': [60, 100], 'square.png': [100, 100],
+      'd/gallery-portrait-video-fixture': [90, 160]
+    };
+    fulfillGalleryFixture = params => {
+      const file = new URL(params.request.url).pathname.slice(1);
+      const [width, height] = galleryFixtureSizes[file] || [120, 90];
+      const video = file === 'portrait.webm';
+      const poster = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height +
+        '"><rect width="100%" height="100%" fill="#465f84"/></svg>';
+      sendCmd('Fetch.fulfillRequest', {
+        requestId: params.requestId, responseCode: 200,
+        responseHeaders: [{ name: 'Content-Type', value: video ? 'video/webm' : 'image/svg+xml' }],
+        body: video ? portraitVideo : Buffer.from(poster).toString('base64')
+      }).catch(() => {});
+    };
+    await sendCmd('Fetch.enable', { patterns: [
+      { urlPattern: 'https://gallery-proportions-fixture.supabase.co/*' },
+      { urlPattern: 'https://lh3.googleusercontent.com/d/gallery-portrait-video-fixture' }
+    ] });
+    try {
+      for (const viewport of [1440, 768, 320]) {
+        await sendCmd('Emulation.setDeviceMetricsOverride', { width: viewport, height: 900, deviceScaleFactor: 1, mobile: viewport <= 768 });
+        const check = await sendCmd('Runtime.evaluate', {
+          expression: `(async () => {
+            const existingMedia = galleryImages.slice();
+            const originalFilter = _currentGalleryFilter;
+            const savedCache = localStorage.getItem('bb_gallery_cache');
+            const page = document.getElementById('page-gallery');
+            const previousPage = document.querySelector('.page.active');
+            const grid = document.getElementById('gallery-grid');
+            const files = ['wide.png', 'portrait.png', 'square.png', 'portrait.webm', 'wide.png'];
+            try {
+              previousPage?.classList.remove('active');
+              page.classList.add('active');
+              window.scrollTo({ top: 0, behavior: 'instant' });
+              galleryImages.splice(0, galleryImages.length, ...files.map((name, index) => ({
+                id: 'ratio-fixture-' + index,
+                url: 'https://gallery-proportions-fixture.supabase.co/' + name,
+                type: name.endsWith('.webm') ? 'video' : 'image'
+              })), {
+                id: 'ratio-drive-video',
+                url: 'https://drive.google.com/file/d/gallery-portrait-video-fixture/view',
+                type: 'video'
+              });
+              filterGallery('all');
+              for (let i = 0; i < 60 && galleryImages.some(item => !item.aspectRatio); i++) {
+                await new Promise(resolve => setTimeout(resolve, 25));
+              }
+              const tiles = Array.from(grid.querySelectorAll('.gallery-media-tile'));
+              const ratios = [16 / 9, 0.6, 1, 0.5, 16 / 9, 9 / 16];
+              const bounds = tiles.map(tile => tile.getBoundingClientRect());
+              const intrinsicRatiosMatch = galleryImages.every((item, i) => Math.abs(item.aspectRatio - ratios[i]) < 0.001);
+              const tilesMatchMedia = bounds.length === ratios.length && bounds.every((box, i) =>
+                box.width > 0 && Math.abs(box.width / box.height - ratios[i]) < 0.025);
+              const fitWithoutCropping = tiles.every(tile => getComputedStyle(tile.querySelector('img,video')).objectFit === 'contain');
+              const videoReady = tiles[3]?.querySelector('video')?.videoHeight === 96;
+              const driveVideoReady = tiles[5]?.querySelector('img')?.naturalHeight === 160 &&
+                Boolean(tiles[5]?.querySelector('.gallery-video-badge'));
+              const avoidsOverflow = grid.scrollWidth <= grid.clientWidth + 1 && bounds.every(box => box.right <= innerWidth);
+              await new Promise(resolve => setTimeout(resolve, 230));
+              const savedRatios = JSON.parse(localStorage.getItem('bb_gallery_cache')).map(item => item.aspectRatio);
+              filterGallery('videos');
+              const filterWorks = grid.querySelectorAll('.gallery-media-tile').length === 2;
+              const preview = grid.querySelector('.gallery-media-tile');
+              preview.click();
+              const opensVideo = preview.tagName === 'BUTTON' && Boolean(document.querySelector('#gallery-lb-media-wrap video'));
+              return { intrinsicRatiosMatch, tilesMatchMedia, fitWithoutCropping, videoReady, driveVideoReady, avoidsOverflow, filterWorks,
+                ratiosPersist: ratios.every((ratio, i) => Math.abs(savedRatios[i] - ratio) < 0.001), opensVideo,
+                measured: galleryImages.map(item => item.aspectRatio) };
+            } finally {
+              closeGalleryLightbox();
+              clearTimeout(galleryRatioCacheTimer);
+              galleryImages.splice(0, galleryImages.length, ...existingMedia);
+              if (savedCache === null) localStorage.removeItem('bb_gallery_cache');
+              else localStorage.setItem('bb_gallery_cache', savedCache);
+              page.classList.remove('active');
+              previousPage?.classList.add('active');
+              filterGallery(originalFilter);
+            }
+          })()`,
+          awaitPromise: true,
+          returnByValue: true
+        });
+        assert.ok(check.result.value, check.exceptionDetails?.exception?.description);
+        const { measured, ...checks } = check.result.value;
+        for (const [name, passed] of Object.entries(checks)) {
+          assert.strictEqual(passed, true, 'Gallery proportions at ' + viewport + 'px: ' + name + ' ' + JSON.stringify(measured));
+        }
+      }
+      console.log('  ✔ Gallery preserves photo, direct video, and Drive preview proportions at 1440, 768, and 320px');
+    } finally {
+      await sendCmd('Fetch.disable');
+      await sendCmd('Emulation.clearDeviceMetricsOverride');
       fulfillGalleryFixture = undefined;
     }
 
