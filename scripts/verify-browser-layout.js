@@ -1227,7 +1227,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261207a'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261208a'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1242,7 +1242,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261207a'
+          remotePortalVersion: '20261208a'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1273,7 +1273,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261207a',
+      portalVersion: '20261208a',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -7017,6 +7017,10 @@ async function getJson(url) {
     // ── Notification Inbox Persistence & Contextual Auto-Clear Verification ──
     const notifInboxDiag = await sendCmd('Runtime.evaluate', {
       expression: `(async () => {
+        const originalToast = window.showToast;
+        const originalSystemNotification = window.triggerPortalSystemNotification;
+        const inboxAlertBanners = [];
+        const systemAlerts = [];
         const origEmail = sessionGet('email');
         const origIc = sessionGet('ic');
         const origName = sessionGet('name');
@@ -7032,6 +7036,8 @@ async function getJson(url) {
           localStorage.removeItem(userDismissKey);
           localStorage.removeItem(userInboxKey);
           window._allPortalNotifications = [];
+          window.showToast = message => inboxAlertBanners.push(message);
+          window.triggerPortalSystemNotification = (_title, _message, options) => systemAlerts.push(options.tag);
 
           // 1. Push unread notifications across forum threads, tasks (including old 30d task + due-soon + overdue), resource, and order status
           const oldTs = Date.now() - 30 * 86400000;
@@ -7067,6 +7073,8 @@ async function getJson(url) {
           });
 
           const countBeforeReload = Number(document.getElementById('notif-unread-count')?.textContent || 0);
+          window.showToast = originalToast;
+          window.triggerPortalSystemNotification = originalSystemNotification;
 
           // 2. Simulate full page reload: wipe in-memory array and re-hydrate from persisted inbox store
           window._allPortalNotifications = [];
@@ -7074,6 +7082,10 @@ async function getJson(url) {
           renderNotifications();
           const countAfterReload = Number(document.getElementById('notif-unread-count')?.textContent || 0);
           const allSixSurvivedReload = countBeforeReload === 6 && countAfterReload === 6;
+          const bellBadge = document.getElementById('nav-notif-count');
+          const inboxBadge = document.querySelector('.bnav-inbox-count');
+          const matchingUnreadBadges = !bellBadge?.hidden && !inboxBadge?.hidden &&
+            bellBadge?.textContent === '6' && inboxBadge?.textContent === '6';
 
           // 3. Navigate directly to Support Forum Thread A (openForumPostDetail) -> ONLY Thread A clears; Thread B stays!
           if (typeof window.forumPosts !== 'undefined') {
@@ -7106,11 +7118,16 @@ async function getJson(url) {
 
           return {
             allSixSurvivedReload,
+            noEventBanners: inboxAlertBanners.length === 0,
+            overdueUsesSystemAlert: systemAlerts.includes('notif-task-overdue-902-2026-11-27'),
+            matchingUnreadBadges,
             forumAClearedOnlyA,
             task901ClearedOnly901,
-            markAllPersistsZero: countAfterMarkAllReload === 0
+            markAllPersistsZero: countAfterMarkAllReload === 0 && bellBadge?.hidden && inboxBadge?.hidden
           };
         } finally {
+          window.showToast = originalToast;
+          window.triggerPortalSystemNotification = originalSystemNotification;
           localStorage.removeItem(userDismissKey);
           localStorage.removeItem(userInboxKey);
           window._allPortalNotifications = [];
@@ -7133,10 +7150,13 @@ async function getJson(url) {
     });
     const nInbox = (notifInboxDiag.result && notifInboxDiag.result.value) || {};
     assert.strictEqual(nInbox.allSixSurvivedReload, true, 'Unread inbox notifications (including 30d task, due-soon, overdue, forum, and order status) must persist across reloads without disappearing');
+    assert.strictEqual(nInbox.noEventBanners, true, 'Incoming Inbox alerts must not also show an in-portal banner');
+    assert.strictEqual(nInbox.overdueUsesSystemAlert, true, 'An overdue Inbox reminder must still reach the system notification handler');
+    assert.strictEqual(nInbox.matchingUnreadBadges, true, 'The header bell and mobile Inbox must show the same unread count after reload');
     assert.strictEqual(nInbox.forumAClearedOnlyA, true, 'Opening a specific Support Forum thread must clear only that thread notification while leaving other threads unread');
     assert.strictEqual(nInbox.task901ClearedOnly901, true, 'Opening a specific task must clear only that task notifications (assignment + due-soon) while leaving other tasks and orders unread');
     assert.strictEqual(nInbox.markAllPersistsZero, true, 'Mark All as Read must clear all notifications and remain cleared after reload');
-    console.log('  ✔ Notification inbox persistence (no auto-vanish) and contextual source auto-clear verified in browser');
+    console.log('  ✔ System notifications, banner suppression, matching unread badges, and Inbox persistence verified in browser');
 
     // ── Admin Catalog Products View Switcher & Docked Ask Stedfast Right Sidebar Verification ──
     await sendCmd('Emulation.setDeviceMetricsOverride', {

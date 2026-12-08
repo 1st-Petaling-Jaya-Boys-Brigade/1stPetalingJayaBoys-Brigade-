@@ -213,16 +213,26 @@
   color: var(--accent);
 }
 
-.notif-badge-dot {
+.nav-notif-count,
+.bnav-inbox-count {
   position: absolute;
-  top: 7px;
-  right: 8px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #ef4444;
-  border: 2px solid var(--bg-nav);
-  box-shadow: 0 0 6px rgba(239, 68, 68, 0.6);
+  min-width: 15px;
+  padding: 1px 4px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--btn-on-accent);
+  font-size: 9px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  line-height: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.nav-notif-count {
+  inset-block-start: -3px;
+  inset-inline-end: -3px;
+  box-shadow: 0 0 0 2px var(--bg-nav);
 }
 
 .notif-dropdown-card {
@@ -982,6 +992,7 @@
 }
 
 .bnav-btn[hidden],
+.nav-notif-count[hidden],
 .bnav-inbox-count[hidden] {
   display: none;
 }
@@ -1025,17 +1036,8 @@
 }
 
 .bnav-inbox-count {
-  position: absolute;
   inset-block-start: -4px;
   inset-inline-start: 60%;
-  min-width: 15px;
-  padding: 1px 4px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  color: var(--btn-on-accent);
-  font-size: 9px;
-  font-weight: 750;
-  line-height: 13px;
 }
 
 .mobile-menu-heading,
@@ -2037,7 +2039,6 @@
     box-sizing: border-box !important;
   }
 
-  .notif-badge-dot,
   .nav-avatar-status-dot {
     border-color: var(--bg-card);
   }
