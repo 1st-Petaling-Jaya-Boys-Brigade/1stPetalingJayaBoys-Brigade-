@@ -41,6 +41,8 @@ var galleryImages = (function() {
   return JSON.parse(JSON.stringify(DEFAULT_GALLERY_IMAGES));
 })();
 var _currentGalleryFilter = 'all'; // 'all' | 'photos' | 'videos'
+var galleryVideoObserver = null;
+var galleryRatioCacheTimer;
 
 /**
  * Resolves Supabase client instance across environments
@@ -176,11 +178,67 @@ function configureGalleryThumbs(container, items) {
     var item = items[Number(img.dataset.galleryItem)];
     if (!item) return;
     var url = typeof item === 'string' ? item : item.url;
+    var tile = img.closest('.gallery-media-tile');
+    if (tile) {
+      img.onload = function() {
+        rememberGalleryRatio(tile, item, img.naturalWidth, img.naturalHeight);
+      };
+    }
     loadGalleryMedia(img, url, getGalleryThumbnailUrl(url, item.type), function() {
       img.onerror = null;
+      img.onload = null;
       img.src = 'assets/logo.png';
     });
   });
+}
+
+function galleryLayoutRatio(ratio) {
+  // Keep panoramas and unusually narrow media usable as touch targets.
+  return Number.isFinite(ratio) && ratio > 0 ? Math.max(0.45, Math.min(4, ratio)) : 1;
+}
+
+function rememberGalleryRatio(tile, item, width, height) {
+  var ratio = width / height;
+  if (!tile?.isConnected || !Number.isFinite(ratio) || ratio <= 0) return;
+  tile.style.setProperty('--gallery-ratio', galleryLayoutRatio(ratio));
+  if (typeof item !== 'object' || item.aspectRatio === ratio) return;
+  item.aspectRatio = ratio;
+  clearTimeout(galleryRatioCacheTimer);
+  galleryRatioCacheTimer = setTimeout(function() {
+    try { localStorage.setItem('bb_gallery_cache', JSON.stringify(galleryImages)); } catch (_) {}
+  }, 200);
+}
+
+function configureGalleryVideoPreviews(grid, items) {
+  var videos = grid.querySelectorAll('video[data-gallery-item]');
+  if (!videos.length) return;
+
+  function loadPreview(video) {
+    var item = items[Number(video.dataset.galleryItem)];
+    var url = typeof item === 'string' ? item : item.url;
+    video.onloadedmetadata = function() {
+      rememberGalleryRatio(video.parentElement, item, video.videoWidth, video.videoHeight);
+    };
+    loadGalleryMedia(video, url, url, function() {
+      var placeholder = document.createElement('img');
+      placeholder.alt = '';
+      placeholder.src = 'assets/logo.png';
+      video.replaceWith(placeholder);
+    });
+  }
+
+  if (typeof IntersectionObserver !== 'function') {
+    videos.forEach(loadPreview);
+    return;
+  }
+  galleryVideoObserver = new IntersectionObserver(function(entries, observer) {
+    entries.forEach(function(entry) {
+      if (!entry.isIntersecting || !entry.target.isConnected) return;
+      observer.unobserve(entry.target);
+      loadPreview(entry.target);
+    });
+  }, { rootMargin: '200px' });
+  videos.forEach(function(video) { galleryVideoObserver.observe(video); });
 }
 
 /**
@@ -469,10 +527,11 @@ async function loadGallery() {
         // Keep the cached gallery when a refresh cannot reach the database.
       }
       if (Array.isArray(rows) && rows.length > 0) {
+        var savedRatios = new Map(galleryImages.map(function(item) { return [item?.url, item?.aspectRatio]; }));
         galleryImages.length = 0;
         rows.forEach(function(r) {
           var detectedType = r.type || (isVideoMedia(r.url) ? 'video' : 'image');
-          galleryImages.push({ id: r.id, url: r.url, type: detectedType });
+          galleryImages.push({ id: r.id, url: r.url, type: detectedType, aspectRatio: savedRatios.get(r.url) });
         });
         try {
           if (typeof localStorage !== 'undefined') {
@@ -551,6 +610,10 @@ function renderGallery() {
   var countBadge    = document.getElementById('gallery-media-count-badge');
   var isHomeGridVisible = homeGrid && (!homeGrid.closest || !homeGrid.closest('[style*="display:none"]'));
 
+  if (galleryVideoObserver) {
+    galleryVideoObserver.disconnect();
+    galleryVideoObserver = null;
+  }
   renderStoryHighlightsReel();
   renderAdminStoryHighlights();
 
@@ -613,10 +676,16 @@ function renderGallery() {
       : '';
 
     // Public grid item with clickable lightbox preview
-    pubHtml += '<div class="gallery-img-wrap" data-lightbox-idx="' + i + '" style="cursor:pointer;" title="Click to view ' + (isVid ? 'video' : 'photo') + '">'
+    var mediaUrl = isVid && parseGalleryUrl(rawUrl);
+    var isDirectVideo = mediaUrl && !galleryMediaSource(mediaUrl);
+    var publicPreview = isDirectVideo
+      ? '<video data-gallery-item="' + i + '" preload="metadata" muted playsinline aria-hidden="true"></video>'
+      : thumbnail;
+    pubHtml += '<button type="button" class="gallery-img-wrap gallery-media-tile" data-lightbox-idx="' + i
+      + '" aria-label="View ' + (isVid ? 'video' : 'photo') + ' ' + (i + 1) + '" style="--gallery-ratio:' + galleryLayoutRatio(item.aspectRatio) + ';">'
       + videoBadgeHtml
-      + thumbnail
-      + '</div>';
+      + publicPreview
+      + '</button>';
 
     // Home teaser: limit to first 6 items
     if (homeGrid && i < 6) {
@@ -637,6 +706,7 @@ function renderGallery() {
   if (grid) {
     grid.innerHTML = pubHtml;
     configureGalleryThumbs(grid, filtered);
+    configureGalleryVideoPreviews(grid, filtered);
     grid.querySelectorAll('[data-lightbox-idx]').forEach(function(el) {
       el.addEventListener('click', function() {
         var idx = parseInt(el.getAttribute('data-lightbox-idx'), 10);
