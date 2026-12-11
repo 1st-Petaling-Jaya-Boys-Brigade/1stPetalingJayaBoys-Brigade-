@@ -1227,7 +1227,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261208b'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261211a'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1242,7 +1242,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261208b'
+          remotePortalVersion: '20261211a'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1273,7 +1273,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261208b',
+      portalVersion: '20261211a',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -3477,6 +3477,46 @@ async function getJson(url) {
         layoutObserver.disconnect();
         const adminLayoutShift = layoutEntries.filter(entry => !entry.hadRecentInput).reduce((total, entry) => total + entry.value, 0);
 
+        // Open an editor from a scrolled member list, as on a longer roster.
+        await window.openAdmin(true);
+        window.switchAdminSection('members');
+        const rosterFixture = document.createElement('div');
+        rosterFixture.style.minHeight = '200vh';
+        const editMember = document.createElement('button');
+        editMember.type = 'button';
+        editMember.textContent = 'Edit fixture member';
+        editMember.onclick = () => window.openEditMember('fixture-member@example.com');
+        rosterFixture.appendChild(editMember);
+        membersSec.appendChild(rosterFixture);
+        overlay.scrollTop = 120;
+        const rosterPosition = overlay.scrollTop;
+        editMember.focus({ preventScroll: true });
+        editMember.click();
+        const drawer = editMemberModal.querySelector('.adm-member-drawer-card');
+        await new Promise(resolve => setTimeout(resolve, 250));
+        const bounds = editMemberModal.getBoundingClientRect();
+        const initialDrawerPosition = drawer.scrollTop;
+        drawer.scrollTop = drawer.scrollHeight;
+        const saveButton = drawer.querySelector('button.submit-btn.gold');
+        const saveBounds = saveButton.getBoundingClientRect();
+        const drawerChecks = {
+          viewportCovered: Math.abs(bounds.top) < 1 && Math.abs(bounds.bottom - window.innerHeight) < 1 &&
+            document.elementsFromPoint(8, window.innerHeight - 2).includes(editMemberModal),
+          backgroundLocked: rosterPosition > 0 && overlay.scrollTop === rosterPosition && overlay.inert &&
+            getComputedStyle(overlay).overflowY === 'hidden' && getComputedStyle(document.documentElement).overflowY === 'hidden',
+          drawerScrolls: initialDrawerPosition === 0 && drawer.scrollTop > 0 &&
+            saveBounds.top >= 0 && saveBounds.bottom <= window.innerHeight && getComputedStyle(drawer).overscrollBehaviorY === 'contain',
+          outlineStudioRemoved: !drawer.querySelector('.em-creator-outline-box, #em-chosen-outline')
+        };
+        saveButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        drawerChecks.restored = getComputedStyle(editMemberModal).display === 'none' &&
+          !overlay.inert && getComputedStyle(overlay).overflowY === 'auto' &&
+          overlay.scrollTop === rosterPosition && document.activeElement === editMember;
+        editMember.click();
+        window.closeAdmin(true);
+        drawerChecks.closesWithAdmin = getComputedStyle(editMemberModal).display === 'none' && !overlay.inert;
+        rosterFixture.remove();
+
         // Restore authenticated member session for subsequent portal tests
         if (typeof sessionSet === 'function') {
           sessionSet('ic', '010101-14-1234');
@@ -3505,6 +3545,7 @@ async function getJson(url) {
           viewModeState,
           closeState,
           visitedSections,
+          drawerChecks,
           adminLayoutShift,
           shiftSources: layoutEntries.filter(entry => !entry.hadRecentInput).flatMap(entry =>
             entry.sources.map(source => [source.node?.id, source.node?.className, source.previousRect.x, source.currentRect.x]))
@@ -3516,6 +3557,11 @@ async function getJson(url) {
 
     const adminResult = evalAdminController.result.value;
     assert.ok(adminResult, JSON.stringify(evalAdminController.exceptionDetails));
+    assert.deepStrictEqual(adminResult.drawerChecks, {
+      viewportCovered: true, backgroundLocked: true, drawerScrolls: true,
+      outlineStudioRemoved: true, restored: true, closesWithAdmin: true
+    }, 'Member editor must cover the viewport and contain scrolling while the roster stays in position');
+    console.log('  ✔ Member editor covers the viewport and keeps the underlying roster in place');
     assert.ok(adminResult.visitedSections.every(Boolean), 'All scoped tabs must open');
     assert.strictEqual(adminResult.closeState.wrapped, true, 'Tab wraps within the admin overlay');
     assert.strictEqual(adminResult.closeState.wrappedBack, true, 'Shift+Tab wraps within the admin overlay');
