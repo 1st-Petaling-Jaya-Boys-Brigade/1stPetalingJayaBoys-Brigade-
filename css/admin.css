@@ -1718,7 +1718,12 @@
   color: #94a3b8;
 }
 
-/* ── SLIDE-OVER RIGHT SIDE DRAWER FOR EDIT MEMBER (IMAGE 2 & 3) ── */
+/* Member editor sits beside the Admin Console so its backdrop stays viewport-fixed. */
+html:has(#edit-member-modal.active),
+#admin-overlay:has(+ #edit-member-modal.active) {
+  overflow: hidden !important;
+}
+
 #edit-member-modal.adm-member-drawer-modal[style*="display: none"],
 #edit-member-modal.adm-member-drawer-modal[style*="display:none"] {
   display: none !important;
@@ -1741,8 +1746,7 @@
 #edit-member-modal .adm-member-drawer-card {
   width: 500px !important;
   max-width: 92vw !important;
-  height: 100vh !important;
-  height: 100dvh !important;
+  min-height: 0;
   margin: 0 !important;
   padding: max(28px, var(--safe-area-top)) max(32px, var(--safe-area-right)) max(48px, var(--safe-area-bottom)) 32px !important;
   box-sizing: border-box !important;
@@ -1752,6 +1756,7 @@
   background: var(--bg-card) !important;
   box-shadow: -16px 0 48px rgba(0, 0, 0, 0.6) !important;
   overflow-y: auto !important;
+  overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   overflow-x: hidden !important;
   display: flex !important;

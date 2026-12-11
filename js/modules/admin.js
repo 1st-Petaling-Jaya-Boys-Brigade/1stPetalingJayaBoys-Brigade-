@@ -1454,6 +1454,7 @@
   var _adminPreviousFocus = null;
   var _adminPreviousOverflow = '';
   var _adminPreviousTitle = '';
+  var _memberDrawerPreviousFocus = null;
 
   (function restoreAdminSession() {
     try {
@@ -1822,8 +1823,9 @@
     if (!overlay || overlay.style.display === 'none') return;
     // Leave nested dialogs to their own handlers, including dialogs mounted on body.
     if (event.target && event.target.closest &&
-        event.target.closest('.portal-modal-overlay, #edit-member-modal, #adm-event-edit-modal, .adm-product-modal-overlay')) return;
-    var controls = Array.from(overlay.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]')).filter(function(node) {
+        event.target.closest('.portal-modal-overlay, #adm-event-edit-modal, .adm-product-modal-overlay')) return;
+    var scope = document.querySelector('#edit-member-modal.active') || overlay;
+    var controls = Array.from(scope.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]')).filter(function(node) {
       return node.getClientRects().length > 0 && !node.closest('[inert]');
     });
     if (!controls.length) return;
@@ -1966,6 +1968,7 @@
 
   function closeAdmin(skipHistory) {
     if (typeof document === 'undefined') return;
+    closeEditMember();
     if (typeof window !== 'undefined') window.flushGfDraft?.();
     _adminLifecycle++;
     if (typeof resetAdminCalendarDate === 'function') resetAdminCalendarDate();
@@ -2047,6 +2050,7 @@
   function backToAdminHome() {
     if (!verifyAdminSessionSync()) return;
     if (typeof document === 'undefined') return;
+    closeEditMember();
     if (typeof resetAdminCalendarDate === 'function') resetAdminCalendarDate();
     closeColumnFilterMenu();
     closeGlobalPopovers();
@@ -2153,6 +2157,7 @@
       }
     }
 
+    if (section !== 'members') closeEditMember();
     var toolbar = document.querySelector('.adm-toolbar-row');
     if (toolbar) toolbar.style.display = 'none';
 
@@ -3225,7 +3230,7 @@
     var modal = document.getElementById('edit-member-modal');
     if (modal) {
       modal.setAttribute('data-original-name', '');
-      modal.style.display = 'block';
+      showMemberDrawer(modal);
     }
   }
 
@@ -3271,74 +3276,6 @@
             '</span>' +
           '</div>' +
         '</div>';
-    }
-
-
-    // Creator Outline Studio Section in Member Edit Modal
-    var isCreatorUser = (typeof isCreatorSession === 'function') ? isCreatorSession() : false;
-    var existingOutlineBox = modalContainer ? modalContainer.querySelector('.em-creator-outline-box') : null;
-    if (modalContainer && isCreatorUser) {
-      if (!existingOutlineBox) {
-        existingOutlineBox = document.createElement('div');
-        existingOutlineBox.className = 'em-creator-outline-box';
-        existingOutlineBox.style.cssText = 'margin-top:14px;padding:14px;background:rgba(217,163,35,0.06);border:1px solid rgba(217,163,35,0.3);border-radius:12px;';
-        var saveBtn = modalContainer.querySelector('button[type="submit"]') || modalContainer.querySelector('.modal-footer') || modalContainer.lastElementChild;
-        if (saveBtn && saveBtn.parentNode) {
-          saveBtn.parentNode.insertBefore(existingOutlineBox, saveBtn);
-        } else {
-          modalContainer.appendChild(existingOutlineBox);
-        }
-      }
-      existingOutlineBox.style.display = 'block';
-
-      var curMemOutline = (typeof getMemberAvatarOutline === 'function')
-        ? getMemberAvatarOutline(m.email || m.ic, m.name)
-        : { style: 'none', config: { label: 'Standard (None)' } };
-
-      var stylesCatalog = (typeof AVATAR_OUTLINE_STYLES !== 'undefined') ? AVATAR_OUTLINE_STYLES : {};
-      var swatchesHtml = '';
-      Object.keys(stylesCatalog).forEach(function(k) {
-        var st = stylesCatalog[k];
-        var isAct = (st.id === curMemOutline.style);
-        var swatchBg = st.swatch || (st.id === 'rgb' ? 'conic-gradient(from -45deg, #ff4b4b, #3b82f6, #22c55e, #facc15)' : 'var(--border-card)');
-        swatchesHtml +=
-          '<button type="button" class="creator-swatch-btn' + (isAct ? ' active' : '') + '" data-outline-id="' + st.id + '" style="margin:2px;">' +
-            '<span class="creator-swatch-dot" style="background:' + swatchBg + ';"></span>' +
-            '<span>' + ((typeof escapeHtml === 'function') ? escapeHtml(st.label) : st.label) + '</span>' +
-          '</button>';
-      });
-
-      existingOutlineBox.innerHTML =
-        '<div style="font-weight:700;font-size:13px;color:var(--gold);display:flex;align-items:center;gap:6px;margin-bottom:6px;">' +
-          '<svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m4.93 4.93 4.24 4.24"/><path d="m14.83 9.17 4.24-4.24"/><path d="m14.83 14.83 4.24 4.24"/><path d="m9.17 14.83-4.24 4.24"/></svg>' +
-          'Creator Avatar Outline Studio (Creator Exclusive)' +
-        '</div>' +
-        '<div style="font-size:11px;color:var(--text-muted);margin-bottom:10px;">Select custom outline, multi-stop gradient, or rotating RGB animation for this member:</div>' +
-        '<input type="hidden" id="em-chosen-outline" value="' + curMemOutline.style + '" />' +
-        '<div class="creator-swatches-wrap" style="display:flex;flex-wrap:wrap;gap:6px;">' +
-          swatchesHtml +
-        '</div>';
-
-      existingOutlineBox.querySelectorAll('.creator-swatch-btn').forEach(function(sBtn) {
-        sBtn.addEventListener('click', function() {
-          existingOutlineBox.querySelectorAll('.creator-swatch-btn').forEach(function(b) { b.classList.remove('active'); });
-          sBtn.classList.add('active');
-          var chosenStyle = sBtn.getAttribute('data-outline-id');
-          var hiddenInput = document.getElementById('em-chosen-outline');
-          if (hiddenInput) hiddenInput.value = chosenStyle;
-
-          if (_customAvatarOutlinesMap) {
-            _customAvatarOutlinesMap[(m.email || m.ic).toLowerCase()] = { style: chosenStyle };
-          }
-          if (presCard) {
-            var updatedAvatar = getAdminMemberAvatarHtml(m.name, m.email || m.ic, 44, pInfo);
-            var avWrap = presCard.firstElementChild;
-            if (avWrap) presCard.replaceChild(document.createRange().createContextualFragment(updatedAvatar).firstElementChild, avWrap);
-          }
-        });
-      });
-    } else if (existingOutlineBox) {
-      existingOutlineBox.style.display = 'none';
     }
 
     var set = function(id, val) {
@@ -3402,14 +3339,32 @@
     var modal = document.getElementById('edit-member-modal');
     if (modal) {
       modal.setAttribute('data-original-name', m.name || '');
-      modal.style.display = 'block';
+      showMemberDrawer(modal);
     }
+  }
+
+  function showMemberDrawer(modal) {
+    if (!modal.classList.contains('active')) _memberDrawerPreviousFocus = document.activeElement;
+    modal.style.display = 'block';
+    modal.classList.add('active');
+    var overlay = document.getElementById('admin-overlay');
+    if (overlay) overlay.inert = true;
+    var drawer = modal.firstElementChild;
+    if (!drawer) return;
+    drawer.scrollTop = 0;
+    drawer.querySelector('button')?.focus({ preventScroll: true });
   }
 
   function closeEditMember() {
     if (typeof document === 'undefined') return;
     var modal = document.getElementById('edit-member-modal');
-    if (modal) modal.style.display = 'none';
+    if (!modal || !modal.classList.contains('active')) return;
+    modal.style.display = 'none';
+    modal.classList.remove('active');
+    var overlay = document.getElementById('admin-overlay');
+    if (overlay) overlay.inert = false;
+    if (_memberDrawerPreviousFocus?.isConnected) _memberDrawerPreviousFocus.focus({ preventScroll: true });
+    _memberDrawerPreviousFocus = null;
   }
 
   async function persistAdminMember(client, memberId, create, updates) {
@@ -3580,13 +3535,6 @@
         if (!hasAdminModuleAccess('members')) return false;
         await persistAdminMember(client, originalIc, false, updates);
         if (typeof showToast === 'function') showToast('Member updated!', 'success');
-      }
-
-      var chosenOutlineInput = document.getElementById('em-chosen-outline');
-      if (hasAdminModuleAccess('members') && chosenOutlineInput && typeof saveMemberAvatarOutline === 'function' && typeof isCreatorSession === 'function' && isCreatorSession()) {
-        var outlineToSave = chosenOutlineInput.value;
-        var actorEm = (typeof sessionGet === 'function' ? (sessionGet('email') || sessionGet('ic')) : '') || '';
-        await saveMemberAvatarOutline(ic || originalIc, outlineToSave, actorEm);
       }
 
       var memberTargetKey = originalIc || ic;
