@@ -122,7 +122,7 @@ Deno.test('group verification checks sender membership when regular participants
   }
 });
 
-Deno.test('Saturday 8am sends one group message, even on repeat invocation', async () => {
+Deno.test('Saturday 8am sends one formatted group message, even on repeat invocation', async () => {
   const mock = harness();
   const results = await Promise.all([1, 2].map(() =>
     handleWeeklyTaskSummary(request(false), name => env[name], mock.fetcher, saturday)));
@@ -134,10 +134,10 @@ Deno.test('Saturday 8am sends one group message, even on repeat invocation', asy
     '*Tasks Summary for this week*',
     '5 Dec 2026 – 11 Dec 2026',
     '',
-    '1. HQ',
+    'HQ',
     '- Write a brief: `5 Dec 2026` (Due this week) [ _Unassigned_ ]',
     '',
-    '2. Recruitment Programme',
+    'Recruitment Programme',
     '- Target Workbook Rework: `26 Nov 2026` (Overdue) [ _Jeshua Test_ ]',
     '- Review next steps: `11 Dec 2026` (Due this week) [ _Jordan Test_ ]'
   ].join('\n'));

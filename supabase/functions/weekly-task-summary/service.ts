@@ -70,13 +70,13 @@ export function buildTaskSummary(tasks: Task[], weekStart: string) {
   const appendTask = (task: Task, indent = '') => {
     const pastDue = task.due_date < weekStart;
     if (pastDue) overdue++;
-    lines.push(indent + '- ' + singleLine(task.title) + ': `' + formatDate(task.due_date) +
-      '` (' + (pastDue ? 'Overdue' : 'Due this week') + ') [ _' + singleLine(task.assignee) + '_ ]');
+    const dueDate = '`' + formatDate(task.due_date) + '`';
+    const assignee = '_' + singleLine(task.assignee) + '_';
+    const status = pastDue ? 'Overdue' : 'Due this week';
+    lines.push(`${indent}- ${singleLine(task.title)}: ${dueDate} (${status}) [ ${assignee} ]`);
   };
-  let projectNumber = 0;
   for (const project of projects.values()) {
-    projectNumber++;
-    lines.push('', projectNumber + '. ' + project.name);
+    lines.push('', project.name);
     const subtasks = new Map<string, Task[]>();
     for (const task of project.tasks.filter(task => task.parent_id)) {
       const parentId = task.parent_id!;
