@@ -134,10 +134,10 @@ Deno.test('Saturday 8am sends one group message, even on repeat invocation', asy
     '*Tasks Summary for this week*',
     '5 Dec 2026 – 11 Dec 2026',
     '',
-    'HQ',
+    '1. HQ',
     '- Write a brief: `5 Dec 2026` (Due this week) [ _Unassigned_ ]',
     '',
-    'Recruitment Programme',
+    '2. Recruitment Programme',
     '- Target Workbook Rework: `26 Nov 2026` (Overdue) [ _Jeshua Test_ ]',
     '- Review next steps: `11 Dec 2026` (Due this week) [ _Jordan Test_ ]'
   ].join('\n'));
