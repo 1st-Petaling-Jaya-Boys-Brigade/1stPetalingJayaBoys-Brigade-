@@ -189,6 +189,7 @@ async function getJson(url) {
           canActivateMember,
           tasksIntercepted,
           redirectTarget,
+          hasSingleLaunchEntry: history.length === 1,
           hasProtectedSidebarLinks: Array.from(document.querySelectorAll('.sidebar-nav button')).some(button => getComputedStyle(button).display !== 'none'),
           guestProfileCurrent: document.getElementById('sidebar-user-card').getAttribute('aria-current') === 'page'
         };
@@ -211,6 +212,7 @@ async function getJson(url) {
     assert.strictEqual(gDiag.canActivateMember, true, 'AuthGuard must allow public access to Member tab');
     assert.strictEqual(gDiag.tasksIntercepted, true, 'Unauthorized tab switch must be intercepted and redirected to Member');
     assert.strictEqual(gDiag.redirectTarget, 'tasks', 'AuthGuard must remember intended destination');
+    assert.strictEqual(gDiag.hasSingleLaunchEntry, true, 'Sign-in redirects must keep Back at the first real screen');
     assert.strictEqual(gDiag.hasProtectedSidebarLinks, false, 'Signed-out desktop sidebar must hide protected links');
     assert.strictEqual(gDiag.guestProfileCurrent, true, 'Profile footer marks sign-in as the current page');
     console.log('\n[Authenticated Portal Gatekeeper]');
@@ -395,9 +397,21 @@ async function getJson(url) {
             const searchWorks = taskVisible && !board.textContent.includes(task.title);
             search.value = '';
             search.dispatchEvent(new Event('input'));
+            setTasksViewMode('projects', { updateRoute: true });
+            setTasksViewMode('mytasks', { updateRoute: true });
+            const traverseHistory = async direction => {
+              const popped = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+              history[direction]();
+              await Promise.race([popped, new Promise(resolve => setTimeout(resolve, 500))]);
+            };
+            await traverseHistory('back');
+            const backRestoresProjects = location.hash === '#tasks' && projectsTab.classList.contains('active');
+            await traverseHistory('forward');
+            const forwardRestoresTasks = location.hash === '#tasks' && tasksTab.classList.contains('active');
             return { projectsCompact, projectsDeleteVisible, tasksCompact, tasksAddVisible, layoutBeforeSearch, boardFits,
               boardCompact, noExtraHeading, noBoardDelete, modesWork, searchWorks,
               overviewToolbarAligned, tasksControlsAligned, tasksContentAligned, projectToolbarAligned, projectControlsAligned,
+              backRestoresProjects, forwardRestoresTasks,
               measurements: { projectsToolbar, tasksToolbars: Object.fromEntries(tasksToolbars),
                 projectToolbars: Object.fromEntries(projectToolbars) } };
           } finally {
@@ -1227,7 +1241,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261211a'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261213a'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1242,7 +1256,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261211a'
+          remotePortalVersion: '20261213a'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1273,7 +1287,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261211a',
+      portalVersion: '20261213a',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,

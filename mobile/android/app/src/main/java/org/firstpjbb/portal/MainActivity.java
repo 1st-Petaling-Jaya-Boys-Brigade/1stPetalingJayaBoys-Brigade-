@@ -12,7 +12,10 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.provider.Settings;
+import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
@@ -54,6 +57,9 @@ public class MainActivity extends BridgeActivity {
     private volatile String pendingAuthCallbackHash = null;
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean updateDownloadInProgress = new AtomicBoolean(false);
+    private final BackNavigation backNavigation = new BackNavigation();
+    private View backExitHint;
+    private final Runnable dismissBackExitHint = this::hideBackExitHint;
 
     private String readIntentStringExtra(Intent intent, String key) {
         if (intent == null || key == null) return "";
@@ -938,28 +944,52 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    @Override
-    public void onCreate(Bundle savedInstanceState) {
-        ensureOtaServerPathHealthy();
-        super.onCreate(savedInstanceState);
+    private void hideBackExitHint() {
+        if (backExitHint != null) {
+            backExitHint.removeCallbacks(dismissBackExitHint);
+            backExitHint.setVisibility(View.GONE);
+        }
+    }
+
+    private void registerPortalBackHandler() {
+        ViewGroup content = findViewById(android.R.id.content);
+        backExitHint = getLayoutInflater().inflate(R.layout.portal_back_exit_hint, content, false);
+        content.addView(backExitHint);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
                 WebView webView = getBridge() == null ? null : getBridge().getWebView();
-                if (webView != null && webView.canGoBack()) {
-                    webView.goBack();
-                    return;
-                }
-
-                // Hand Back to Android at the start of the portal's history.
-                setEnabled(false);
-                try {
-                    getOnBackPressedDispatcher().onBackPressed();
-                } finally {
-                    setEnabled(true);
+                BackNavigation.Action action = backNavigation.press(
+                    webView != null && webView.canGoBack(), SystemClock.uptimeMillis());
+                switch (action) {
+                    case GO_BACK:
+                        hideBackExitHint();
+                        webView.goBack();
+                        break;
+                    case SHOW_EXIT_HINT:
+                        backExitHint.removeCallbacks(dismissBackExitHint);
+                        backExitHint.setVisibility(View.VISIBLE);
+                        backExitHint.postDelayed(dismissBackExitHint, BackNavigation.EXIT_WINDOW_MS);
+                        break;
+                    case EXIT:
+                        hideBackExitHint();
+                        setEnabled(false);
+                        try {
+                            getOnBackPressedDispatcher().onBackPressed();
+                        } finally {
+                            setEnabled(true);
+                        }
+                        break;
                 }
             }
         });
+    }
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        ensureOtaServerPathHealthy();
+        super.onCreate(savedInstanceState);
+        registerPortalBackHandler();
         captureNotificationIntent(getIntent());
         captureAuthCallbackIntent(getIntent());
         AnnouncementSyncReceiver.createNotificationChannel(this);
@@ -1007,11 +1037,20 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        backNavigation.reset();
+        hideBackExitHint();
         setIntent(intent);
         captureNotificationIntent(intent);
         captureAuthCallbackIntent(intent);
         dispatchPendingNotificationToWebView();
         dispatchPendingAuthCallbackToWebView();
+    }
+
+    @Override
+    public void onPause() {
+        backNavigation.reset();
+        hideBackExitHint();
+        super.onPause();
     }
 
     @Override
