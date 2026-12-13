@@ -640,7 +640,7 @@ var AuthGuard = {
   setRedirectTarget: function(route) {
     if (!route) return;
     var cleanRoute = String(route).toLowerCase().trim().replace(/^#/, '');
-    if (cleanRoute === 'member') return;
+    if (cleanRoute === 'member' || /(?:^|&)(?:id_token|error|access_token)=/.test(cleanRoute)) return;
     _redirectTarget = cleanRoute;
     try {
       if (typeof sessionStorage !== 'undefined') {
@@ -658,6 +658,11 @@ var AuthGuard = {
     try {
       if (typeof sessionStorage !== 'undefined') {
         var saved = sessionStorage.getItem('bb_redirect_target');
+        // Discard Google callback fragments saved as routes by earlier builds.
+        if (saved && /(?:^#?|&)(?:id_token|error|access_token)=/i.test(saved)) {
+          sessionStorage.removeItem('bb_redirect_target');
+          return null;
+        }
         if (saved && saved !== 'member') {
           return saved;
         }

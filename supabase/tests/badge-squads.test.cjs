@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { createHash, randomBytes } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
-const migration = readFileSync('supabase/migrations/058_badge_squads.sql', 'utf8');
+const migration = ['058_badge_squads.sql', '059_badge_self_tracking.sql']
+  .map(file => readFileSync('supabase/migrations/' + file, 'utf8')).join('\n');
 
 async function fixture(PGlite) {
   const db = new PGlite();
@@ -66,8 +67,17 @@ async function main() {
   const before = await admin('admin');
   assert.equal(before.members.length, 5);
   assert.deepEqual(before.squads, []);
+  const unassigned = await tracker('c', 'c');
+  assert.equal(unassigned.editable, true);
+  const own = await tracker('c', 'c', { ...unassigned.progress, bb1: true }, unassigned.revision);
+  assert.equal(own.progress.bb1, true);
+  const noLeader = await admin('admin', [{ name: 'North', leader: null, members: ['c'] }], before.revision);
+  assert.equal((await tracker('c', 'c')).editable, true);
+  const ownUpdated = await tracker('c', 'c', { ...own.progress, bb1: false }, own.revision);
+  await assert.rejects(tracker('a', 'c'), denied);
   const squads = [{ name: 'North', leader: 'a', members: ['c','e'] }, { name: 'South', leader: 'b', members: ['d'] }];
-  const first = await admin('root', squads, before.revision);
+  const first = await admin('root', squads, noLeader.revision);
+  await assert.rejects(tracker('c', 'c', {}, ownUpdated.revision), denied);
   await assert.rejects(admin('admin', [], before.revision), { code: '40001' });
   await assert.rejects(admin('admin', [...squads, { name: 'West', leader: 'b', members: ['c'] }], first.revision), { code: '23505' });
   await assert.rejects(admin('admin', [{ name: 'East', leader: 'x', members: [] }], first.revision), { code: '22023' });
@@ -79,7 +89,7 @@ async function main() {
   assert.equal(self.progress.bb4, true);
   assert.deepEqual(self.members, []);
   await assert.rejects(tracker('c', 'c', {}, self.revision), denied);
-  await assert.rejects(tracker('a', 'a', {}, self.revision), denied);
+  assert.equal((await tracker('a', 'a')).editable, true, 'A leader without a leader of their own can self-track');
   await assert.rejects(tracker('c', 'e'), denied);
   await assert.rejects(tracker('b', 'c'), denied);
   await assert.rejects(tracker('b', 'c', {}, self.revision), denied);
@@ -99,6 +109,7 @@ async function main() {
   await assert.rejects(tracker('a', 'c', {}, saved.revision), denied);
   await assert.rejects(tracker('a', 'c'), denied);
   assert.deepEqual((await tracker('b', 'c')).progress, progress);
+  assert.equal((await tracker('e', 'e')).editable, true, 'Removing an assignment restores self-tracking');
   await db.exec("reset role; update bb_members set email='b@example.invalid' where ic='d'; set role anon");
   await assert.rejects(tracker('b', 'c'), denied);
   await db.exec("reset role; update bb_members set department='deleted' where ic='d'; set role anon");
@@ -109,12 +120,15 @@ async function main() {
   await db.exec("reset role; update bb_members set department='deleted' where ic='b'; set role anon");
   await assert.rejects(tracker('b', 'c'), denied);
   assert.equal((await admin('admin')).squads[0].leader, null);
+  assert.equal((await tracker('c', 'c')).editable, true, 'A deactivated leader no longer prevents self-tracking');
   await assert.rejects(admin('admin', [], moved.revision), { code: '40001' });
   await db.exec("reset role; insert into bb_config values ('bb_blocked_emails', '[{\"email\":\"a@example.invalid\"}]'); update bb_portal_push_sessions set expires_at=now() where email='c@example.invalid'; set role anon");
   await assert.rejects(tracker('a', 'a'), denied);
   await assert.rejects(tracker('c', 'c'), denied);
   await db.exec('reset role');
-  const audits = await db.query("select actor_id, target_id from bb_audit_logs where action='badge.member_update' order by target_id");
+  const selfAudits = await db.query("select actor_id, target_id from bb_audit_logs where action='badge.member_update' and actor_role='member'");
+  assert.deepEqual(selfAudits.rows, Array(2).fill({ actor_id: 'c', target_id: 'c' }));
+  const audits = await db.query("select actor_id, target_id from bb_audit_logs where action='badge.member_update' and actor_role='squad_leader' order by target_id");
   assert.deepEqual(audits.rows, [{ actor_id: 'a', target_id: 'c' }, { actor_id: 'b', target_id: 'd' }]);
   await db.close();
   console.log('Badge migration, direct access, roster changes, self, cross-squad, family, stale and revoked sessions passed.');
