@@ -1241,7 +1241,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261213e'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261213f'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1256,7 +1256,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261213e'
+          remotePortalVersion: '20261213f'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1287,7 +1287,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261213e',
+      portalVersion: '20261213f',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -1950,6 +1950,34 @@ async function getJson(url) {
     console.log(
       "  ✔ Badges tab renders cleanly with interactive President's Award tracker checklist"
     );
+
+    const badgeHeader = await sendCmd('Runtime.evaluate', {
+      expression: `(() => {
+        const panel = document.createElement('div');
+        const previous = _badgeManagement;
+        try {
+          const members = Array.from({ length: 5 }, (_, i) => ({ ic: String(i), name: 'Member ' + i }));
+          renderBadgeManagement(panel, { members, squads: [] });
+          const table = panel.querySelector('[aria-label="Member assignments"]');
+          const sheet = table.parentElement;
+          sheet.style.cssText = 'position:fixed;inset:12px 12px auto;max-height:120px;z-index:99999';
+          panel.replaceChildren(sheet);
+          document.body.append(panel);
+          const header = table.tHead.rows[0].cells[1];
+          const select = table.querySelector('select:disabled');
+          const top = header.getBoundingClientRect().top;
+          sheet.scrollTop = select.getBoundingClientRect().top - top;
+          const rect = select.getBoundingClientRect();
+          return sheet.scrollTop > 0 && header.getBoundingClientRect().top === top &&
+            document.elementFromPoint(rect.left + 16, top + 16) === header;
+        } finally {
+          _badgeManagement = previous;
+          panel.remove();
+        }
+      })()`,
+      returnByValue: true
+    });
+    assert.strictEqual(badgeHeader.result.value, true, 'Badge squad header must cover a scrolled Unassigned dropdown');
 
     // 17. Test Weekly Parade Schedule & NCO Tasks Kanban Board in Browser
     console.log('\n[Weekly Parade Schedule & NCO Tasks Board Verification]');

@@ -321,6 +321,7 @@
 }
 .badge-sheet-scroll {
   overflow: auto;
+  isolation: isolate;
   max-height: 54vh;
   border-radius: 12px;
   border: 1px solid var(--border-card);
@@ -342,9 +343,11 @@
   vertical-align: middle;
 }
 .badge-sheet :is(th, td):last-child { border-right: 0; }
+/* Paint sticky cells above translucent dropdowns, with the corner above both axes. */
 .badge-sheet thead th {
   position: sticky;
   top: 0;
+  z-index: 2;
   background: var(--bg-card-subtle);
   font: 700 11px var(--font-headline);
   text-transform: uppercase;
@@ -391,9 +394,8 @@
   .badge-sheet :is(th, td) { padding: 7px 8px; }
   .badge-sheet :is(input, select) { min-width: 124px; max-width: 36vw; }
   .badge-sheet[aria-label="Badge squads"] { min-width: 0; }
-  .badge-sheet tbody th { position: sticky; left: 0; background: var(--bg-card); min-width: 106px; }
-  .badge-sheet[aria-label="Member assignments"] thead th:first-child { left: 0; z-index: 2; }
-  .badge-sheet thead th { z-index: 1; }
+  .badge-sheet tbody th { position: sticky; left: 0; z-index: 1; background: var(--bg-card); min-width: 106px; }
+  .badge-sheet[aria-label="Member assignments"] thead th:first-child { left: 0; z-index: 3; }
 }
 
 .adm-subtab {
