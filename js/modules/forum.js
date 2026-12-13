@@ -1107,7 +1107,7 @@ var PORTAL_100_FAQS = [
     "num": 38,
     "question": "How do I get my completed badge approved?",
     "category": "My Badges, Awards & Syllabi",
-    "answer": "After your assessment, ask your squad leader to record the result. Open **My Badges** to check your level and award date.",
+    "answer": "After your assessment, ask your squad leader to record the result. If you have no squad or your squad has no leader, you can record your level and award date yourself in **My Badges**.",
     "actions": [
       {
         "label": "Go to My Badges",
@@ -3904,7 +3904,7 @@ var PORTAL_NAVIGATION_MAP = [
     tabName: 'My Badges',
     keywords: ['badge', 'badges', 'my badges', 'proficiency', 'service awards', 'special awards', 'compulsory', 'target', 'founder', 'president', 'achievement tracker', 'grid view', 'list view', 'basic advanced'],
     title: 'My Badges Achievement Tracker',
-    description: 'Open **My Badges** to view your awards, levels and dates in **Grid View** or **List View**. Squad leaders can use **View tracker** to select an assigned member and update their progress.',
+    description: 'Open **My Badges** to view your awards, levels and dates in **Grid View** or **List View**. If you have no assigned squad leader, you can update your own progress. Squad leaders can use **View tracker** to select an assigned member.',
     actions: [
       { label: 'Go to My Badges', action: 'navigate', target: 'badges', icon: 'badges' }
     ]

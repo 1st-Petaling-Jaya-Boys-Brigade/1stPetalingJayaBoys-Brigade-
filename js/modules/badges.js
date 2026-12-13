@@ -565,6 +565,8 @@ function showTrackerSelection(tracker) {
   }
   if (selected && tracker.editable) {
     setTrackerHeading(selected.name, selected.squad + ' · Changes save automatically');
+  } else if (tracker.editable && tracker.target === tracker.actor) {
+    setTrackerHeading('My Badges', 'You can update your own badges. Changes save automatically.');
   } else {
     setTrackerHeading('My Badges', 'Your squad leader updates your badges and awards.');
   }
@@ -572,8 +574,8 @@ function showTrackerSelection(tracker) {
 
 function canEditBadges(ic) {
   return Boolean(_badgeTracker && _badgeTracker.actor === currentBadgeActor() &&
-    _badgeTracker.target === ic && _badgeTracker.actor !== ic && _badgeTracker.editable &&
-    _badgeTracker.members.some(function(m) { return m.ic === ic; }));
+    _badgeTracker.target === ic && _badgeTracker.editable === true &&
+    (_badgeTracker.actor === ic || _badgeTracker.members.some(function(m) { return m.ic === ic; })));
 }
 
 async function openBadgeTracker(ic) {
@@ -616,7 +618,7 @@ function refreshBadgeCards() {
 }
 
 async function upsertMemberBadges(ic, saved) {
-  if (!canEditBadges(ic) || _badgeTracker.saving) throw new Error('Squad leader access required');
+  if (!canEditBadges(ic) || _badgeTracker.saving) throw new Error('Badge editing access required');
   var tracker = _badgeTracker;
   tracker.saving = true;
   var list = document.getElementById('badges-list');
@@ -651,6 +653,7 @@ async function persistBadgeCheckoff(ic, saved) {
   } catch (err) {
     if (_badgeTracker === tracker) {
       showToast(err.code === '40001' ? 'Another update was saved first. Please review the latest progress.'
+        : err.code === '42501' ? 'Your badge permissions changed. Reloading badges.'
         : 'Could not confirm the update. Reloading badges.', 'error');
       await openBadgeTracker(ic);
     }
@@ -1554,10 +1557,13 @@ async function loadBadgeManagement() {
     var data = await getSupaClient().rpc('rpc_admin_badge_squads', { p_token: token });
     if (_badgeManagement !== sheet || token !== window.getAdminSessionToken()) return;
     renderBadgeManagement(panel, data);
-  } catch (_) {
+  } catch (error) {
     if (_badgeManagement !== sheet) return;
     _badgeManagement = null;
-    panel.innerHTML = 'Could not load squad assignments. <button type="button" class="adm-subtab">Retry</button>';
+    var reason = error.code === 'PGRST202' ? 'Squad management is awaiting a database update.'
+      : error.code === '42501' ? 'Sign in again with Badges administration access.'
+      : 'Could not load squad assignments. Check your connection and try again.';
+    panel.innerHTML = reason + ' <button type="button" class="adm-subtab">Retry</button>';
     panel.querySelector('button').onclick = loadBadgeManagement;
   }
 }
@@ -1576,7 +1582,7 @@ function renderBadgeManagement(panel, data) {
       '<button class="adm-subtab" type="button" data-add>+ Add squad</button>' +
       '<span role="status"></span><button class="adm-subtab" type="button" data-reset>Reload</button>' +
       '<button class="submit-btn gold" type="button" data-save disabled>Save changes</button></div>' +
-    '<p class="badge-management-help">Squad leaders can update badges only for members assigned below. Everyone’s own tracker is read-only. These assignments leave profile platoons unchanged.</p>' +
+    '<p class="badge-management-help">Members manage their own badges until you assign them to a squad with a leader. The leader then updates their badges. Profile platoons stay unchanged.</p>' +
     '<div class="badge-sheet-scroll"><table class="badge-sheet" aria-label="Badge squads">' +
       '<thead><tr><th>Squad name</th><th>Squad leader</th><th>Members</th><th aria-label="Actions"></th></tr></thead><tbody></tbody></table></div>' +
     '<div class="badge-sheet-tools"><h3>Member assignments</h3>' +

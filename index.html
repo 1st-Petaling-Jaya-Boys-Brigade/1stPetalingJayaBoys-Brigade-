@@ -25,17 +25,17 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta http-equiv="X-Frame-Options" content="DENY">
-<script src="js/core/theme.js?v=20261213d"></script>
+<script src="js/core/theme.js?v=20261213e"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin="anonymous" referrerpolicy="no-referrer">
 <!-- Modular Stylesheets -->
-<link rel="stylesheet" href="css/variables.css?v=20261213d">
-<link rel="stylesheet" href="css/base.css?v=20261213d">
-<link rel="stylesheet" href="css/nav.css?v=20261213d">
-<link rel="stylesheet" href="css/components.css?v=20261213d">
-<link rel="stylesheet" href="css/admin.css?v=20261213d">
+<link rel="stylesheet" href="css/variables.css?v=20261213e">
+<link rel="stylesheet" href="css/base.css?v=20261213e">
+<link rel="stylesheet" href="css/nav.css?v=20261213e">
+<link rel="stylesheet" href="css/components.css?v=20261213e">
+<link rel="stylesheet" href="css/admin.css?v=20261213e">
 <style>
 /* ── Guaranteed Critical Pre-Auth Shield (Prevents Any Flash of Home/Header/Sidebar Before Login) ── */
 :root.auth-screen-active #site-header,
@@ -3296,32 +3296,32 @@
   </section>
 </dialog>
 
-<script src="js/config.js?v=20261213d"></script>
+<script src="js/config.js?v=20261213e"></script>
 <script src="assets/vendor/qrcode-generator.js?v=2.0.4" defer></script>
-<script src="js/core/install.js?v=20261213d" defer></script>
-<script src="js/api/supabase.js?v=20261213d"></script>
-<script src="js/api/web-push.js?v=20261213d"></script>
-<script src="js/api/fcm.js?v=20261213d"></script>
-<script src="js/core/session.js?v=20261213d"></script>
-<script src="js/core/rbac.js?v=20261213d"></script>
-<script src="js/core/utils.js?v=20261213d"></script>
-<script src="js/core/ui.js?v=20261213d"></script>
-<script src="js/core/loading.js?v=20261213d"></script>
-<script src="js/modules/member.js?v=20261213d"></script>
-<script src="js/api/sheets.js?v=20261213d"></script>
-<script src="js/modules/attendance.js?v=20261213d"></script>
-<script src="js/modules/announcements.js?v=20261213d"></script>
-<script src="js/modules/gallery.js?v=20261213d"></script>
-<script src="js/modules/resources.js?v=20261213d"></script>
-<script src="js/modules/calendar.js?v=20261213d"></script>
-<script src="js/modules/orders.js?v=20261213d"></script>
-<script src="js/core/form-response-workbook.js?v=20261213d"></script>
-<script src="js/modules/forms.js?v=20261213d"></script>
-<script src="js/modules/badges.js?v=20261213d"></script>
-<script src="js/modules/tasks.js?v=20261213d"></script>
-<script src="js/modules/admin.js?v=20261213d"></script>
-<script src="js/modules/forum.js?v=20261213d"></script>
-<script src="js/modules/arcade.js?v=20261213d"></script>
+<script src="js/core/install.js?v=20261213e" defer></script>
+<script src="js/api/supabase.js?v=20261213e"></script>
+<script src="js/api/web-push.js?v=20261213e"></script>
+<script src="js/api/fcm.js?v=20261213e"></script>
+<script src="js/core/session.js?v=20261213e"></script>
+<script src="js/core/rbac.js?v=20261213e"></script>
+<script src="js/core/utils.js?v=20261213e"></script>
+<script src="js/core/ui.js?v=20261213e"></script>
+<script src="js/core/loading.js?v=20261213e"></script>
+<script src="js/modules/member.js?v=20261213e"></script>
+<script src="js/api/sheets.js?v=20261213e"></script>
+<script src="js/modules/attendance.js?v=20261213e"></script>
+<script src="js/modules/announcements.js?v=20261213e"></script>
+<script src="js/modules/gallery.js?v=20261213e"></script>
+<script src="js/modules/resources.js?v=20261213e"></script>
+<script src="js/modules/calendar.js?v=20261213e"></script>
+<script src="js/modules/orders.js?v=20261213e"></script>
+<script src="js/core/form-response-workbook.js?v=20261213e"></script>
+<script src="js/modules/forms.js?v=20261213e"></script>
+<script src="js/modules/badges.js?v=20261213e"></script>
+<script src="js/modules/tasks.js?v=20261213e"></script>
+<script src="js/modules/admin.js?v=20261213e"></script>
+<script src="js/modules/forum.js?v=20261213e"></script>
+<script src="js/modules/arcade.js?v=20261213e"></script>
 
 <script>
 
@@ -4035,8 +4035,30 @@ window.addEventListener('focus', function() {
   }
 });
 
+// Google returns to the same URL used by the tab router. Consume the response
+// before any tab, notification or signed-out redirect can replace the fragment.
+function processGoogleSignInReturn(startup) {
+  var googleOidcHash = window.location.hash || '';
+  var isResponse = function(hash) {
+    return /(?:^#?|&)(?:id_token|error)=/.test(hash);
+  };
+  if (!isResponse(googleOidcHash) && startup && window.PortalAuth?.consumePendingAuthCallback) {
+    try { googleOidcHash = window.PortalAuth.consumePendingAuthCallback() || ''; } catch (_) {}
+  }
+  if (!isResponse(googleOidcHash)) return false;
+  history.replaceState({ tab: 'member', admin: false }, '', '#member');
+  switchTab('member', null, true);
+  updateOfflineIndicator();
+  updateNavUserHeader();
+  handleGoogleOidcCallback(googleOidcHash).catch(function() {
+    showToast('Google sign-in could not be completed. Please try again.', 'error');
+  });
+  return true;
+}
+
 // ── Init ───────────────────────────────────────────────────────────────────
 window.addEventListener('load', function() {
+  if (processGoogleSignInReturn(true)) return;
   try {
     if (typeof localStorage !== 'undefined') localStorage.removeItem('bb_default_tab');
   } catch (_) {}
@@ -4232,23 +4254,8 @@ window.addEventListener('load', function() {
     }
   }, 120000);
 
-  // Intercept Google OIDC redirect callback (#id_token=... or #error=...&state=...) or cold-start Android app deep link
-  var rawStartupHash = (typeof window !== 'undefined' && window.location && window.location.hash) ? window.location.hash : '';
-  var googleOidcHash = /(?:^#|&)(?:id_token|error)=/.test(rawStartupHash) && /(?:^#|&)state=/.test(rawStartupHash) ? rawStartupHash : '';
-  if (!googleOidcHash && typeof window !== 'undefined' && window.PortalAuth && typeof window.PortalAuth.consumePendingAuthCallback === 'function') {
-    try {
-      var nativeAuthHash = window.PortalAuth.consumePendingAuthCallback();
-      if (nativeAuthHash && /(?:^#|&)(?:id_token|error)=/.test(nativeAuthHash) && /(?:^#|&)state=/.test(nativeAuthHash)) {
-        googleOidcHash = nativeAuthHash;
-      }
-    } catch (_) {}
-  }
-  if (googleOidcHash && typeof history !== 'undefined' && history.replaceState) {
-    history.replaceState({ tab: 'member', admin: false }, '', '#member');
-  }
-
   // Initialize initial history state for browser Undo/Redo stack
-  var initialHash = googleOidcHash ? 'member' : (((typeof window !== 'undefined' && window.location.hash ? window.location.hash.replace('#', '').trim() : '') || 'home'));
+  var initialHash = window.location.hash.replace('#', '').trim() || 'home';
   if (initialHash === 'calendar') initialHash = 'parade';
   var isTaskBriefHash = initialHash.startsWith('tasks/');
   var validInitialTabs = Object.keys(TAB_TITLES);
@@ -4258,10 +4265,7 @@ window.addEventListener('load', function() {
   if (typeof history !== 'undefined' && history.replaceState) {
     history.replaceState({ tab: isTaskBriefHash ? 'tasks' : initialHash, admin: initialHash === 'admin' }, '', '#' + initialHash);
   }
-  if (googleOidcHash && typeof handleGoogleOidcCallback === 'function') {
-    handleHashNavigation();
-    handleGoogleOidcCallback(googleOidcHash);
-  } else if (ic && incomingNotifRoute && typeof handlePortalNotificationDeepLink === 'function') {
+  if (ic && incomingNotifRoute && typeof handlePortalNotificationDeepLink === 'function') {
     handlePortalNotificationDeepLink(incomingNotifRoute);
   } else {
     handleHashNavigation();
@@ -4269,6 +4273,7 @@ window.addEventListener('load', function() {
 });
 
 function handleHashNavigation(event) {
+  if (processGoogleSignInReturn(false)) return;
   var state = (event && event.state) || null;
   var hash = (typeof window !== 'undefined' && window.location.hash ? window.location.hash.replace('#', '').trim() : '');
   if (hash === 'calendar') hash = 'parade';

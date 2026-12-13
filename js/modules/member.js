@@ -2212,7 +2212,7 @@ function handoffGoogleAuthToNativeApp(hashString, options) {
 
       var sub = document.createElement('p');
       sub.className = 'google-not-found-hint';
-      sub.textContent = 'Google sign-in verified. Tap below if the 1st PJ Boys\' Brigade app does not reopen automatically.';
+      sub.textContent = 'Return to the 1st PJ Boys\' Brigade app to finish signing in. Tap below if it does not reopen automatically.';
 
       var actions = document.createElement('div');
       actions.className = 'google-not-found-actions';
@@ -2270,23 +2270,22 @@ function handoffGoogleAuthToNativeApp(hashString, options) {
   return { ok: true, handedOffToApp: true, deepLinkUrl: urls.deepLinkUrl, intentUrl: urls.intentUrl };
 }
 
-function readPendingGoogleOidcState() {
-  var raw = '';
-  try { raw = sessionStorage.getItem(GOOGLE_OIDC_STATE_KEY) || ''; } catch (_) {}
-  if (!raw) {
-    try { raw = localStorage.getItem(GOOGLE_OIDC_STATE_KEY) || ''; } catch (_) {}
-  }
-  try { sessionStorage.removeItem(GOOGLE_OIDC_STATE_KEY); } catch (_) {}
-  try { localStorage.removeItem(GOOGLE_OIDC_STATE_KEY); } catch (_) {}
-  if (!raw) return null;
-  try {
-    var parsed = JSON.parse(raw);
-    if (!parsed || !parsed.state || !parsed.nonce) return null;
-    if (parsed.createdAt && (Date.now() - parsed.createdAt) > 10 * 60 * 1000) return null;
-    return parsed;
-  } catch (_) {
-    return null;
-  }
+function takeGoogleOidcState(returnedState) {
+  if (!returnedState) return null;
+  var matched = null;
+  // Android may recreate its WebView while the account chooser is open.
+  // A stale callback must not cancel a more recent login in either store.
+  ['sessionStorage', 'localStorage'].forEach(function(key) {
+    try {
+      var storage = window[key];
+      var entry = JSON.parse(storage.getItem(GOOGLE_OIDC_STATE_KEY));
+      if (!entry || entry.state !== returnedState) return;
+      storage.removeItem(GOOGLE_OIDC_STATE_KEY);
+      var age = Date.now() - entry.createdAt;
+      if (entry.nonce && age >= 0 && age <= 10 * 60 * 1000 && !matched) matched = entry;
+    } catch (_) {}
+  });
+  return matched;
 }
 
 async function verifyGoogleLoginToken(payload) {
@@ -2514,6 +2513,8 @@ async function handleGoogleAuthResult(result, rememberMe, options) {
   return outcome;
 }
 
+var _lastGoogleReturnState = '';
+
 async function handleGoogleOidcCallback(hashString, options) {
   var cleanHash = String(hashString || '').replace(/^#/, '');
   if (!cleanHash) return null;
@@ -2528,14 +2529,18 @@ async function handleGoogleOidcCallback(hashString, options) {
     return handoffGoogleAuthToNativeApp(cleanHash, options);
   }
 
-  var pending = readPendingGoogleOidcState();
-
-  if (!pending || !returnedState || pending.state !== returnedState) {
+  // onNewIntent, onResume and the cold-start bridge may deliver the same return.
+  if (returnedState && returnedState === _lastGoogleReturnState) {
+    return { ok: false, code: 'DUPLICATE_CALLBACK' };
+  }
+  var pending = takeGoogleOidcState(returnedState);
+  if (!pending) {
     if (typeof showToast === 'function') {
       showToast('Google sign-in session expired. Please try again.', 'warning', 4500);
     }
     return { ok: false, code: 'STATE_MISMATCH' };
   }
+  _lastGoogleReturnState = returnedState;
 
   if (oauthError || !idToken) {
     if (oauthError && oauthError !== 'access_denied' && typeof showToast === 'function') {
