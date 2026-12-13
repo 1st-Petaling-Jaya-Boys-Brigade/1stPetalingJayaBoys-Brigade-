@@ -395,9 +395,21 @@ async function getJson(url) {
             const searchWorks = taskVisible && !board.textContent.includes(task.title);
             search.value = '';
             search.dispatchEvent(new Event('input'));
+            setTasksViewMode('projects', { updateRoute: true });
+            setTasksViewMode('mytasks', { updateRoute: true });
+            const traverseHistory = async direction => {
+              const popped = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+              history[direction]();
+              await Promise.race([popped, new Promise(resolve => setTimeout(resolve, 500))]);
+            };
+            await traverseHistory('back');
+            const backRestoresProjects = location.hash === '#tasks' && projectsTab.classList.contains('active');
+            await traverseHistory('forward');
+            const forwardRestoresTasks = location.hash === '#tasks' && tasksTab.classList.contains('active');
             return { projectsCompact, projectsDeleteVisible, tasksCompact, tasksAddVisible, layoutBeforeSearch, boardFits,
               boardCompact, noExtraHeading, noBoardDelete, modesWork, searchWorks,
               overviewToolbarAligned, tasksControlsAligned, tasksContentAligned, projectToolbarAligned, projectControlsAligned,
+              backRestoresProjects, forwardRestoresTasks,
               measurements: { projectsToolbar, tasksToolbars: Object.fromEntries(tasksToolbars),
                 projectToolbars: Object.fromEntries(projectToolbars) } };
           } finally {
@@ -1227,7 +1239,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261211a'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261213a'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1242,7 +1254,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261211a'
+          remotePortalVersion: '20261213a'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1273,7 +1285,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261211a',
+      portalVersion: '20261213a',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,

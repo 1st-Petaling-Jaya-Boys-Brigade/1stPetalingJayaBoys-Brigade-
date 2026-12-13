@@ -1138,7 +1138,14 @@ function syncTasksBoardViewportLock() {
 function setTasksViewMode(mode, options) {
   var prevMode = _tasksViewMode;
   _tasksViewMode = mode || 'projects';
-  if (options?.updateRoute && _tasksViewMode !== 'board') writeTasksRoute('#tasks', _tasksViewMode);
+  if (options?.updateRoute && _tasksViewMode !== 'board') {
+    // Projects and Tasks share a URL. Record the outgoing view for Back navigation.
+    if (prevMode !== _tasksViewMode && typeof window !== 'undefined' &&
+        window.location.hash === '#tasks' && ['projects', 'mytasks'].includes(prevMode)) {
+      writeTasksRoute('#tasks', prevMode, true);
+    }
+    writeTasksRoute('#tasks', _tasksViewMode);
+  }
   if (prevMode !== _tasksViewMode && typeof resetTasksFiltersToDefault === 'function') {
     resetTasksFiltersToDefault();
   }
@@ -2210,7 +2217,8 @@ function writeTasksRoute(hash, view, replace) {
   if (!hash || typeof window === 'undefined' || typeof history === 'undefined' ||
       typeof document === 'undefined' || !document.getElementById('page-tasks')?.classList.contains('active')) return;
   var state = { tab: 'tasks', taskView: view, taskDetail: Boolean(parseTaskBriefHash(hash)) };
-  if (replace || window.location.hash === hash) history.replaceState(state, '', hash);
+  var switchingViews = hash === '#tasks' && history.state?.taskView && history.state.taskView !== view;
+  if (replace || (window.location.hash === hash && !switchingViews)) history.replaceState(state, '', hash);
   else history.pushState(state, '', hash);
 }
 
