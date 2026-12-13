@@ -6,7 +6,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const DEFAULT_MIN_NATIVE_VERSION_CODE = 1106;
+// 1.0.138 is the first signed APK with the native Back and exit confirmation fix.
+const DEFAULT_MIN_NATIVE_VERSION_CODE = 1138;
 
 function buildApkVersionManifest(opts) {
   const versionCode = Number(opts.versionCode);
@@ -14,9 +15,11 @@ function buildApkVersionManifest(opts) {
     throw new Error('Invalid PORTAL_APK_VERSION_CODE: ' + opts.versionCode);
   }
   const minNativeVersionCode = Number(
-    opts.minNativeVersionCode !== undefined ? opts.minNativeVersionCode : DEFAULT_MIN_NATIVE_VERSION_CODE
+    opts.minNativeVersionCode !== undefined
+      ? opts.minNativeVersionCode
+      : Math.min(DEFAULT_MIN_NATIVE_VERSION_CODE, versionCode)
   );
-  if (!Number.isInteger(minNativeVersionCode) || minNativeVersionCode < 1) {
+  if (!Number.isInteger(minNativeVersionCode) || minNativeVersionCode < 1 || minNativeVersionCode > versionCode) {
     throw new Error('Invalid minNativeVersionCode: ' + opts.minNativeVersionCode);
   }
   const versionName = String(opts.versionName || '1.0').trim() || '1.0';
@@ -96,7 +99,7 @@ if (require.main === module) {
 
   const manifest = buildApkVersionManifest({
     versionCode: process.env.PORTAL_APK_VERSION_CODE || '1',
-    minNativeVersionCode: process.env.PORTAL_MIN_NATIVE_VERSION_CODE || String(DEFAULT_MIN_NATIVE_VERSION_CODE),
+    minNativeVersionCode: process.env.PORTAL_MIN_NATIVE_VERSION_CODE || undefined,
     versionName: process.env.PORTAL_APK_VERSION_NAME || '1.0',
     portalVersion: process.env.PORTAL_WEB_VERSION || '',
     commitSha: process.env.GITHUB_SHA || '',
