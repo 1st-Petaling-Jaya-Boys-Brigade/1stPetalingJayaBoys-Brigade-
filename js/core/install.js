@@ -66,10 +66,14 @@
     ) {
       try {
         var parsed = JSON.parse(window.PortalUpdate.getInstalledAppInfo() || '{}');
+        var versionCode = Number(parsed.versionCode) || 1;
+        var versionName = String(parsed.versionName || '1.0');
         return {
           platform: 'android-apk',
-          versionCode: Number(parsed.versionCode) || 1,
-          versionName: String(parsed.versionName || '1.0'),
+          versionCode: versionCode,
+          versionName: versionName,
+          nativeVersionCode: Number(parsed.nativeVersionCode) || versionCode,
+          nativeVersionName: String(parsed.nativeVersionName || versionName),
           portalVersion: webVersion,
           canInstallPackages: Boolean(parsed.canInstallPackages)
         };
@@ -87,6 +91,8 @@
         platform: 'android-apk',
         versionCode: envCode,
         versionName: envName,
+        nativeVersionCode: envCode,
+        nativeVersionName: envName,
         portalVersion: webVersion,
         canInstallPackages: false
       };
@@ -113,7 +119,7 @@
     return (num / (1024 * 1024)).toFixed(1) + ' MB';
   }
 
-  function readCachedNativeRequirement(installedCode) {
+  function readCachedNativeRequirement(installed) {
     if (typeof localStorage === 'undefined') return null;
     try {
       var raw = localStorage.getItem(REQUIRED_NATIVE_UPDATE_KEY);
@@ -123,11 +129,21 @@
         localStorage.removeItem(REQUIRED_NATIVE_UPDATE_KEY);
         return null;
       }
-      if (Number(installedCode) >= Number(parsed.remoteVersionCode)) {
+      var isApkUpdate = parsed.updateKind === 'native-store';
+      var installedCode = isApkUpdate ? installed.nativeVersionCode || installed.versionCode : installed.versionCode;
+      var targetCode = isApkUpdate
+        ? Number(parsed.requiredNativeVersionCode) || Number(parsed.remoteVersionCode)
+        : Number(parsed.remoteVersionCode);
+      if (installedCode >= targetCode) {
         localStorage.removeItem(REQUIRED_NATIVE_UPDATE_KEY);
         return null;
       }
-      return parsed;
+      return Object.assign({}, parsed, {
+        mode: 'native',
+        available: true,
+        installedVersionCode: installedCode,
+        installedVersionName: isApkUpdate ? installed.nativeVersionName || installed.versionName : installed.versionName
+      });
     } catch (_) {
       return null;
     }
@@ -144,6 +160,7 @@
         REQUIRED_NATIVE_UPDATE_KEY,
         JSON.stringify({
           updateKind: String(state.updateKind || 'ota-bundle'),
+          requiredNativeVersionCode: Number(state.requiredNativeVersionCode) || 0,
           remoteVersionCode: Number(state.remoteVersionCode),
           remoteVersionName: String(state.remoteVersionName || ''),
           portalVersion: String(state.portalVersion || ''),
@@ -602,7 +619,7 @@
     var installed = getInstalledPortalVersionInfo();
     badge.textContent =
       installed.platform === 'android-apk'
-        ? 'v' + installed.versionName + ' (Build #' + installed.versionCode + ')'
+        ? 'Android App v' + installed.nativeVersionName + ' (Build ' + installed.nativeVersionCode + ')'
         : 'Portal ' + (installed.portalVersion || 'latest');
     badge.style.color = '';
   }
@@ -668,16 +685,22 @@
     var installed = getInstalledPortalVersionInfo();
     var installedCode = Number((res && res.installedVersionCode) || installed.versionCode) || 1;
     var installedName = String((res && res.installedVersionName) || installed.versionName || '1.0');
+    var nativeCode = Number(res?.nativeVersionCode) || installed.nativeVersionCode || installedCode;
+    var minimumNative = Number(res?.minNativeVersionCode) || 0;
+    var remoteCode = Number(res?.remoteVersionCode);
+    var isApkUpdate = res?.updateKind === 'native-store' || nativeCode < minimumNative;
+    var comparisonCode = isApkUpdate ? nativeCode : installedCode;
 
-    if (res && res.ok && res.available && Number(res.remoteVersionCode) > installedCode) {
+    if (res && res.ok && res.available && remoteCode > comparisonCode) {
       var updateState = {
         mode: 'native',
-        updateKind: String(res.updateKind || 'ota-bundle'),
+        updateKind: isApkUpdate ? 'native-store' : 'ota-bundle',
         available: true,
         mandatory: res.mandatory !== false,
-        installedVersionCode: installedCode,
-        installedVersionName: installedName,
-        remoteVersionCode: Number(res.remoteVersionCode),
+        installedVersionCode: comparisonCode,
+        installedVersionName: isApkUpdate ? installed.nativeVersionName || installedName : installedName,
+        requiredNativeVersionCode: isApkUpdate ? (nativeCode < minimumNative ? minimumNative : remoteCode) : 0,
+        remoteVersionCode: remoteCode,
         remoteVersionName: String(res.remoteVersionName || installedName),
         portalVersion: String(res.portalVersion || ''),
         commitSha: String(res.commitSha || ''),
@@ -705,26 +728,16 @@
       }
       refreshSettingsVersionCardStatus({ available: false });
       if (wasManual && typeof showToast === 'function') {
-        showToast('You are using the latest Android app (v' + installedName + ').', 'success', 4000);
+        showToast('The portal is up to date.', 'success', 4000);
       }
       return { ok: true, available: false, mode: 'native' };
     }
 
     // Offline / transient network error: preserve cached mandatory update if already known
-    var cachedReq = readCachedNativeRequirement(installedCode);
+    var cachedReq = readCachedNativeRequirement(installed);
     if (cachedReq) {
-      var cachedState = Object.assign(
-        {
-          mode: 'native',
-          available: true,
-          mandatory: cachedReq.mandatory !== false,
-          installedVersionCode: installedCode,
-          installedVersionName: installedName
-        },
-        cachedReq
-      );
-      showPortalUpdateModal(cachedState);
-      return cachedState;
+      showPortalUpdateModal(cachedReq);
+      return cachedReq;
     }
 
     if (wasManual && typeof showToast === 'function') {
@@ -830,21 +843,8 @@
     ) {
       _manualCheckPending = Boolean(opts.manual);
       var installed = getInstalledPortalVersionInfo();
-      var cached = readCachedNativeRequirement(installed.versionCode);
-      if (cached) {
-        showPortalUpdateModal(
-          Object.assign(
-            {
-              mode: 'native',
-              available: true,
-              mandatory: cached.mandatory !== false,
-              installedVersionCode: installed.versionCode,
-              installedVersionName: installed.versionName
-            },
-            cached
-          )
-        );
-      }
+      var cached = readCachedNativeRequirement(installed);
+      if (cached) showPortalUpdateModal(cached);
       var manifestUrl =
         (typeof window.PORTAL_APK_MANIFEST_URL === 'string' && window.PORTAL_APK_MANIFEST_URL) ||
         RELEASE_DOWNLOAD_PREFIX + 'v1.0.0/app-version.json';
@@ -871,21 +871,8 @@
 
     if (isNativeAndroidUpdater()) {
       var installed = getInstalledPortalVersionInfo();
-      var cachedReq = readCachedNativeRequirement(installed.versionCode);
-      if (cachedReq) {
-        showPortalUpdateModal(
-          Object.assign(
-            {
-              mode: 'native',
-              available: true,
-              mandatory: cachedReq.mandatory !== false,
-              installedVersionCode: installed.versionCode,
-              installedVersionName: installed.versionName
-            },
-            cachedReq
-          )
-        );
-      }
+      var cachedReq = readCachedNativeRequirement(installed);
+      if (cachedReq) showPortalUpdateModal(cachedReq);
     }
 
     setTimeout(function() {

@@ -7145,7 +7145,7 @@ function renderSettingsPage() {
     ? window.getInstalledPortalVersionInfo()
     : { platform: 'web', versionName: (typeof PORTAL_APP_VERSION !== 'undefined' ? PORTAL_APP_VERSION : 'latest'), portalVersion: (typeof PORTAL_APP_VERSION !== 'undefined' ? PORTAL_APP_VERSION : 'latest') };
   var currentVerDisplay = versionInfo.platform === 'android-apk'
-    ? ('Android App v' + (versionInfo.versionName || '1.0') + ' (Build ' + (versionInfo.versionCode || 1) + ')')
+    ? ('Android App v' + (versionInfo.nativeVersionName || versionInfo.versionName || '1.0') + ' (Build ' + (versionInfo.nativeVersionCode || versionInfo.versionCode || 1) + ')')
     : ('Portal v' + (versionInfo.portalVersion || versionInfo.versionName || 'latest'));
 
   var sections = [
