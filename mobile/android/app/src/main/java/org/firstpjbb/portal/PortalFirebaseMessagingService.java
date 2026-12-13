@@ -207,8 +207,8 @@ public class PortalFirebaseMessagingService extends FirebaseMessagingService {
             if (cleanBody.isEmpty()) cleanBody = "Tap to open and view update in the portal.";
 
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
-                .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), R.mipmap.ic_launcher))
+                .setSmallIcon(R.drawable.ic_stat_portal)
+                .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), R.drawable.portal_notification_logo))
                 .setContentTitle(cleanTitle)
                 .setContentText(cleanBody)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(cleanBody))

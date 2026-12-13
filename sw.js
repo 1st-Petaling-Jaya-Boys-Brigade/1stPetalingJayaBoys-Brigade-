@@ -12,9 +12,11 @@ if (typeof importScripts === 'function') {
   } catch (_) {}
 }
 
-const CACHE_VERSION = '20261213a';
+const CACHE_VERSION = '20261213b';
 const STATIC_CACHE_NAME = 'bb-portal-static-' + CACHE_VERSION;
 const DATA_CACHE_NAME = 'bb-portal-data-' + CACHE_VERSION;
+const NOTIFICATION_ICON = './assets/portal-icon-192.png';
+const NOTIFICATION_BADGE = './assets/portal-notification-badge.png';
 
 // Core static assets required for the offline application shell
 const PRECACHE_ASSETS = [
@@ -22,7 +24,8 @@ const PRECACHE_ASSETS = [
   './index.html',
   './manifest.json',
   './assets/logo.png',
-  './assets/portal-icon-192.png',
+  NOTIFICATION_ICON,
+  NOTIFICATION_BADGE,
   './assets/portal-icon-512.png',
   './css/variables.css',
   './css/base.css',
@@ -296,8 +299,6 @@ if (typeof self !== 'undefined' && 'addEventListener' in self) {
     var title = payload.title || "1st Petaling Jaya Boys' Brigade";
     var body = payload.body || payload.snippet || 'New company announcement posted.';
     var tag = payload.tag || ('bb-notif-' + Date.now());
-    var iconUrl = payload.icon || './assets/portal-icon-192.png';
-    var badgeUrl = payload.badge || './assets/logo.png';
     var soundUrl = './assets/Sound%20Effects/Notification%20Sound_PopSound%20(1).wav';
     var rawCategory = (payload.data && payload.data.category) || payload.category || '';
     var rawTargetId = (payload.data && payload.data.targetId) || payload.targetId || '';
@@ -311,8 +312,8 @@ if (typeof self !== 'undefined' && 'addEventListener' in self) {
 
     var notifOptions = {
       body: body,
-      icon: iconUrl,
-      badge: badgeUrl,
+      icon: payload.icon || NOTIFICATION_ICON,
+      badge: NOTIFICATION_BADGE,
       tag: tag,
       renotify: !(rawCategory === 'task_comment' && payload.notifId),
       requireInteraction: false,
@@ -369,8 +370,8 @@ if (typeof self !== 'undefined' && 'addEventListener' in self) {
             '📢 ' + (latest.title || "New Company Announcement"),
             {
               body: cleanSnippet || 'Tap to view announcement.',
-              icon: './assets/portal-icon-192.png',
-              badge: './assets/logo.png',
+              icon: NOTIFICATION_ICON,
+              badge: NOTIFICATION_BADGE,
               tag: 'bb-announcement-' + annId,
               renotify: true,
               vibrate: [200, 100, 200, 100, 200],
