@@ -82,7 +82,7 @@ var DEFAULT_FOUNDERS_REQS = [
 
 // In-memory caches to eliminate N+1 network waterfalls
 var _badgeDefsCache = null;
-var _memberBadgesCache = {};
+
 var _deletedBadgesCache = null;
 var PRESIDENTS_REQS = DEFAULT_PRESIDENTS_REQS;
 var _badgesDisplayMode = (typeof localStorage !== 'undefined' ? localStorage.getItem('bb_badges_display_mode') : null) || 'grid';
@@ -136,10 +136,7 @@ function setBadgesDisplayMode(mode) {
       localStorage.setItem('bb_badges_display_mode', _badgesDisplayMode);
     }
   } catch (_) {}
-  var ic = (typeof sessionGet === 'function') ? sessionGet('ic') : '';
-  if (ic) {
-    loadBadges(ic);
-  }
+  return refreshBadgeCards();
 }
 
 /**
@@ -148,10 +145,7 @@ function setBadgesDisplayMode(mode) {
  */
 function filterBadgesByCategory(cat) {
   _badgesActiveCategory = cat || 'all';
-  var ic = (typeof sessionGet === 'function') ? sessionGet('ic') : '';
-  if (ic) {
-    loadBadges(ic);
-  }
+  return refreshBadgeCards();
 }
 
 /**
@@ -163,13 +157,13 @@ function checkBadgesAccess() {
   var gate     = document.getElementById('badges-gate');
   var loggedIn = document.getElementById('badges-logged-in');
   if (!ic) {
+    clearBadgeTracker();
     if (gate)     gate.style.display = 'block';
     if (loggedIn) loggedIn.style.display = 'none';
   } else {
     if (gate)     gate.style.display = 'none';
     if (loggedIn) loggedIn.style.display = 'block';
-    loadBadges(ic);
-    renderPresidentsTracker(ic);
+    return openBadgeTracker(ic);
   }
 }
 
@@ -520,48 +514,147 @@ async function savePresidentsReqs(reqs) {
   return writeBadgeConfig('bb_presidents_reqs', reqs);
 }
 
-/**
- * Upserts a member's badge progress record into Supabase bb_member_badges
- * @param {string} ic
- * @param {Object} saved
- */
-var _isSavingBadges = false;
+// Keep only the currently authorized tracker in memory. Never broadcast progress or member IDs.
+var _badgeTracker = null;
+var _badgeRequest = 0;
+
+function currentBadgeActor() {
+  return typeof sessionGet === 'function' ? sessionGet('ic') : '';
+}
+
+function clearBadgeTracker() {
+  _badgeRequest++;
+  _badgeTracker = null;
+  if (typeof document === 'undefined') return;
+  ['badges-list', 'presidents-tracker'].forEach(function(id) {
+    var el = document.getElementById(id);
+    if (el) {
+      el.innerHTML = '';
+      el.inert = false;
+    }
+  });
+  var picker = document.querySelector('.badge-member-picker');
+  if (picker) {
+    picker.hidden = true;
+    picker.querySelector('select').innerHTML = '';
+  }
+  var empty = document.getElementById('badge-no-results');
+  if (empty) empty.style.display = 'none';
+  setTrackerHeading('My Badges', '');
+}
+
+function setTrackerHeading(title, message) {
+  var heading = document.querySelector('.badge-tracker-heading');
+  if (!heading) return;
+  heading.querySelector('.page-title').textContent = title;
+  heading.querySelector('.page-subtitle').textContent = message;
+}
+
+function showTrackerSelection(tracker) {
+  var picker = document.querySelector('.badge-member-picker');
+  var selected = tracker.members.find(function(m) { return m.ic === tracker.target; });
+  if (picker) {
+    var select = picker.querySelector('select');
+    select.replaceChildren(new Option('My badges', tracker.actor));
+    tracker.members.forEach(function(m) {
+      select.add(new Option(m.squad + ' · ' + [m.rank, m.name].filter(Boolean).join(' '), m.ic));
+    });
+    select.value = tracker.target;
+    select.disabled = false;
+    picker.hidden = !tracker.members.length;
+  }
+  if (selected && tracker.editable) {
+    setTrackerHeading(selected.name, selected.squad + ' · Changes save automatically');
+  } else {
+    setTrackerHeading('My Badges', 'Your squad leader updates your badges and awards.');
+  }
+}
+
+function canEditBadges(ic) {
+  return Boolean(_badgeTracker && _badgeTracker.actor === currentBadgeActor() &&
+    _badgeTracker.target === ic && _badgeTracker.actor !== ic && _badgeTracker.editable &&
+    _badgeTracker.members.some(function(m) { return m.ic === ic; }));
+}
+
+async function openBadgeTracker(ic) {
+  var actor = currentBadgeActor();
+  clearBadgeTracker();
+  if (!actor) return;
+  var request = _badgeRequest;
+  setTrackerHeading('Badges & Awards', 'Loading badges…');
+  try {
+    var result = await window.PortalWebPush.badgeTracker(ic);
+    if (_badgeRequest !== request || actor !== currentBadgeActor()) return;
+    if (result?.target !== ic || !result.progress || !result.revision || !Array.isArray(result.members)) {
+      throw new Error('Missing badge tracker');
+    }
+    _badgeTracker = Object.assign({ actor: actor }, result);
+    showTrackerSelection(_badgeTracker);
+    await Promise.all([loadBadges(ic, result.progress), renderPresidentsTracker(ic, result.progress)]);
+  } catch (error) {
+    if (_badgeRequest !== request || actor !== currentBadgeActor()) return;
+    clearBadgeTracker();
+    var denied = error.status === 401 || error.status === 403 || error.code === '42501';
+    if (denied && ic !== actor) {
+      showToast('This member is no longer available to you.', 'warning');
+      return openBadgeTracker(actor);
+    }
+    setTrackerHeading('My Badges', denied ? 'Sign out and sign in again to view your badges.' : 'Could not load badges.');
+    var list = document.getElementById('badges-list');
+    if (list) list.innerHTML = '<button class="adm-subtab" type="button" onclick="checkBadgesAccess()">Retry</button>';
+  }
+}
+
+function renderBadgesHub() {
+  if (!_badgeTracker || _badgeTracker.saving) return;
+  var actor = currentBadgeActor();
+  if (actor) return openBadgeTracker(_badgeTracker?.actor === actor ? _badgeTracker.target : actor);
+}
+
+function refreshBadgeCards() {
+  if (_badgeTracker) return loadBadges(_badgeTracker.target, _badgeTracker.progress);
+}
 
 async function upsertMemberBadges(ic, saved) {
-  if (!ic) return false;
-  if (!_memberBadgesCache) _memberBadgesCache = {};
-  var prevSaved = _memberBadgesCache[ic] ? JSON.parse(JSON.stringify(_memberBadgesCache[ic])) : null;
-  var client = getSupaClient();
+  if (!canEditBadges(ic) || _badgeTracker.saving) throw new Error('Squad leader access required');
+  var tracker = _badgeTracker;
+  tracker.saving = true;
+  var list = document.getElementById('badges-list');
+  if (list) list.inert = true;
+  var picker = document.querySelector('.badge-member-picker select');
+  if (picker) picker.disabled = true;
   try {
-    if (!client) throw new Error('Database client unavailable');
-    var existing = await client.get('bb_member_badges?ic=eq.' + encodeURIComponent(ic) + '&select=id');
-    if (existing && existing.length) {
-      await client.patch('bb_member_badges?ic=eq.' + encodeURIComponent(ic), {
-        badge_data: JSON.stringify(saved),
-        updated_at: new Date().toISOString()
-      });
-    } else {
-      await client.post('bb_member_badges', {
-        ic: ic,
-        badge_data: JSON.stringify(saved),
-        updated_at: new Date().toISOString()
-      });
+    var result = await window.PortalWebPush.badgeTracker(ic, saved, tracker.revision);
+    if (result?.target !== ic || !result.editable || !result.progress || !result.revision) {
+      throw new Error('Badge update could not be confirmed');
     }
-    _memberBadgesCache[ic] = saved;
-    if (typeof window !== 'undefined' && window.PortalRealtime && typeof window.PortalRealtime.broadcast === 'function') {
-      window.PortalRealtime.broadcast('badges', 'update', { ic: ic });
-    } else if (typeof global !== 'undefined' && global.PortalRealtime && typeof global.PortalRealtime.broadcast === 'function') {
-      global.PortalRealtime.broadcast('badges', 'update', { ic: ic });
-    }
+    window.PortalRealtime?.broadcast?.('badges', 'update', {});
+    if (_badgeTracker !== tracker || tracker.actor !== currentBadgeActor()) return false;
+    Object.assign(tracker, result);
+    showTrackerSelection(tracker);
+    await Promise.all([loadBadges(ic, tracker.progress), renderPresidentsTracker(ic, tracker.progress)]);
     return true;
-  } catch (e) {
-    console.error('upsertMemberBadges error:', e);
-    if (prevSaved) {
-      _memberBadgesCache[ic] = prevSaved;
-    } else {
-      delete _memberBadgesCache[ic];
+  } finally {
+    tracker.saving = false;
+    if (_badgeTracker === tracker) {
+      if (list) list.inert = false;
+      if (picker) picker.disabled = false;
     }
-    throw e;
+  }
+}
+
+async function persistBadgeCheckoff(ic, saved) {
+  var tracker = _badgeTracker;
+  if (!canEditBadges(ic) || tracker.saving) return false;
+  try {
+    return await upsertMemberBadges(ic, saved);
+  } catch (err) {
+    if (_badgeTracker === tracker) {
+      showToast(err.code === '40001' ? 'Another update was saved first. Please review the latest progress.'
+        : 'Could not confirm the update. Reloading badges.', 'error');
+      await openBadgeTracker(ic);
+    }
+    return false;
   }
 }
 
@@ -1021,28 +1114,60 @@ function evaluatePresidentsCriteria(saved, defs) {
   };
 }
 
-/**
- * Loads member badges into view and binds interactive event handlers
- * @param {string} ic
- * @param {Object} [preloadedSaved]
- */
+function repeatBadgeData(saved, id) {
+  var rep = saved[id + '_rep'];
+  if (rep && typeof rep === 'object' && !Array.isArray(rep)) {
+    return { count: Math.min(100, Math.max(0, Math.floor(Number(rep.count)) || 0)),
+      dates: Array.isArray(rep.dates) ? rep.dates.slice() : [] };
+  }
+  var old = safeMigrateEntry(saved[id]);
+  return { count: old.basic || old.advanced ? 1 : 0, dates: [old.basicDate || old.advancedDate || ''] };
+}
+
+function badgeControls(badge, saved, editable) {
+  var id = badge.id;
+  var entry = safeMigrateEntry(saved[id]);
+  var safeId = escapeHtml(String(id));
+  var name = escapeHtml(badge.name);
+  function dateField(key, value, label) {
+    if (!editable) return value ? '<time>' + escapeHtml(String(value)) + '</time>' : '';
+    return '<input type="date" class="badge-date-input" data-date-key="' + key + '" value="' +
+      escapeHtml(String(value || '')) + '" aria-label="' + name + ' · ' + label + ' date">';
+  }
+  function tier(key, label) {
+    var earned = entry[key] || (!badge.hasAdvanced && entry.advanced);
+    var cls = 'tier-' + (badge.hasAdvanced ? key : 'single') + (earned ? ' active' : '');
+    var text = label || (earned ? 'Awarded' : (editable ? 'Mark as Earned' : 'Not awarded'));
+    var content = text + (earned ? ' &#10003;' : '');
+    var control = editable
+      ? '<button type="button" class="badge-tier-btn ' + cls + '" data-tier="' + key + '" aria-pressed="' + !!earned + '">' + content + '</button>'
+      : '<span class="badge-outcome ' + cls + '">' + content + '</span>';
+    return '<div class="badge-achievement">' + control +
+      (earned ? dateField(key, entry[key + 'Date'], label || 'Achievement') : '') + '</div>';
+  }
+  if (!badge.repeatable) {
+    return badge.hasAdvanced ? tier('basic', 'Basic') + tier('advanced', 'Advanced') : tier('basic', '');
+  }
+  var rep = repeatBadgeData(saved, id);
+  var count = '<strong>' + rep.count + (rep.count === 1 ? ' year' : ' years') + '</strong>';
+  if (editable) {
+    count = '<button type="button" class="badge-tier-btn" data-rep-dec="' + safeId + '" aria-label="Decrease ' + name + '"' +
+      (rep.count === 0 ? ' disabled' : '') + '>−</button>' + count +
+      '<button type="button" class="badge-tier-btn" data-rep-inc="' + safeId + '" aria-label="Increase ' + name + '"' +
+      (rep.count === 100 ? ' disabled' : '') + '>+</button>';
+  }
+  var dates = '';
+  for (var i = 0; i < rep.count; i++) dates += dateField(i, rep.dates[i], 'Year ' + (i + 1));
+  return '<div class="badge-achievement"><div class="badge-years">' + count + '</div>' + dates + '</div>';
+}
 
 async function loadBadges(ic, preloadedSaved) {
-  var client = getSupaClient();
-  var saved = preloadedSaved || (_memberBadgesCache && _memberBadgesCache[ic]) || null;
-  if (!saved && client) {
-    try {
-      var brows = await client.get('bb_member_badges?ic=eq.' + encodeURIComponent(ic) + '&select=badge_data');
-      if (brows && brows.length) saved = JSON.parse(brows[0].badge_data || '{}');
-      else saved = {};
-      if (!_memberBadgesCache) _memberBadgesCache = {};
-      _memberBadgesCache[ic] = saved;
-    } catch (e) {
-      saved = {};
-    }
-  }
-  saved = saved || {};
+  if (!preloadedSaved) return openBadgeTracker(ic || currentBadgeActor());
+  var request = _badgeRequest;
+  var saved = preloadedSaved;
   var defs = await getBadgeDefs();
+  if (request !== _badgeRequest) return;
+  var editable = canEditBadges(ic);
   var container = (typeof document !== 'undefined') ? document.getElementById('badges-list') : null;
   if (!container) return;
 
@@ -1108,7 +1233,7 @@ async function loadBadges(ic, preloadedSaved) {
     html += '<div class="badge-cat-section" data-cat-section="' + escapeHtml(cat) + '" style="' + catDisplayStyle + '">';
     html += '<div class="badge-cat-header" data-cat-label="1">'
       + '<span class="badge-cat-title">' + escapeHtml(cat) + '</span>'
-      + '<span class="badge-cat-badge-count">' + catBadges.length + ' Badges' + (cat === 'Proficiency Awards' && displayMode === 'grid' ? ' &bull; 5 per row' : '') + '</span>'
+      + '<span class="badge-cat-badge-count">' + catBadges.length + ' Badges</span>'
       + '</div>';
 
     if (displayMode === 'grid') {
@@ -1116,10 +1241,6 @@ async function loadBadges(ic, preloadedSaved) {
       html += '<div class="badges-grid">';
       catBadges.forEach(function(b) {
         var safeBadgeImg = b.image ? ((typeof safeUrl === 'function') ? safeUrl(b.image, '') : b.image) : '';
-        var entry = safeMigrateEntry(saved[b.id]);
-        var isEarned = entry.basic || entry.advanced;
-        var hasAdvOption = !!b.hasAdvanced;
-
         html += '<div class="badge-grid-card" data-badge-card="1" data-badge-id="' + escapeHtml(String(b.id ?? '')) + '" data-badge-name="' + escapeHtml(String(b.name || '').toLowerCase()) + '">';
 
         // Image
@@ -1134,62 +1255,7 @@ async function loadBadges(ic, preloadedSaved) {
         // Name
         html += '<div class="badge-card-name">' + escapeHtml(b.name) + '</div>';
 
-        // Buttons
-        if (b.repeatable) {
-          var repData = saved[b.id + '_rep'];
-          if (!repData || typeof repData !== 'object' || Array.isArray(repData)) {
-            var old = safeMigrateEntry(saved[b.id]);
-            repData = { count: (old.basic || old.advanced) ? 1 : 0, dates: old.basic ? [old.basicDate] : [] };
-          }
-          var count = repData.count || 0;
-          var dates = repData.dates || [];
-
-          html += '<div class="badge-card-actions" style="margin-bottom:8px;">';
-          html += '<button type="button" class="badge-tier-btn" data-rep-dec="' + escapeHtml(String(b.id ?? '')) + '" data-ic="' + escapeHtml(String(ic ?? '')) + '" style="flex:0 0 34px;height:34px;border-radius:50%;font-size:18px;">&minus;</button>';
-          html += '<div style="text-align:center;min-width:44px;">'
-            + '<div style="font-family:var(--font-headline);font-size:22px;font-weight:700;color:' + (count > 0 ? 'var(--brand-gold)' : 'var(--text-muted)') + ';line-height:1;">' + count + '</div>'
-            + '<div style="font-size:9px;color:var(--text-muted);text-transform:uppercase;margin-top:2px;">years</div>'
-            + '</div>';
-          html += '<button type="button" class="badge-tier-btn" data-rep-inc="' + escapeHtml(String(b.id ?? '')) + '" data-ic="' + escapeHtml(String(ic ?? '')) + '" style="flex:0 0 34px;height:34px;border-radius:50%;font-size:18px;color:var(--brand-gold);background:rgba(245,197,66,0.15);border-color:rgba(245,197,66,0.4);">+</button>';
-          html += '</div>';
-
-          if (count > 0) {
-            html += '<div class="badge-card-date-wrap">';
-            for (var di = 0; di < count; di++) {
-              html += '<input type="date" id="badge-rep-' + b.id + '-' + di + '" value="' + escapeHtml(String(dates[di] ?? '')) + '" class="badge-date-input" title="Year ' + (di + 1) + '" style="margin-bottom:3px;"/>';
-            }
-            html += '</div>';
-          }
-        } else if (hasAdvOption) {
-          html += '<div class="badge-card-actions">';
-          html += '<button type="button" class="badge-tier-btn tier-basic' + (entry.basic ? ' active' : '') + '" data-badge-id="' + escapeHtml(String(b.id ?? '')) + '" data-tier="basic" data-ic="' + escapeHtml(String(ic ?? '')) + '">Basic' + (entry.basic ? ' &#10003;' : '') + '</button>';
-          html += '<button type="button" class="badge-tier-btn tier-advanced' + (entry.advanced ? ' active' : '') + '" data-badge-id="' + escapeHtml(String(b.id ?? '')) + '" data-tier="advanced" data-ic="' + escapeHtml(String(ic ?? '')) + '">Advanced' + (entry.advanced ? ' &#10003;' : '') + '</button>';
-          html += '</div>';
-
-          // Dates
-          if (isEarned) {
-            html += '<div class="badge-card-date-wrap">';
-            if (entry.basic) {
-              html += '<input type="date" id="badge-basic-' + escapeHtml(String(b.id ?? '')) + '" class="badge-date-input" value="' + escapeHtml(String(entry.basicDate ?? '')) + '" title="Basic Date Achieved" style="margin-bottom:3px;"/>';
-            }
-            if (entry.advanced) {
-              html += '<input type="date" id="badge-adv-' + escapeHtml(String(b.id ?? '')) + '" class="badge-date-input" value="' + escapeHtml(String(entry.advancedDate ?? '')) + '" title="Advanced Date Achieved"/>';
-            }
-            html += '</div>';
-          }
-        } else {
-          // Single milestone / awarded
-          html += '<div class="badge-card-actions">';
-          html += '<button type="button" class="badge-tier-btn tier-single' + (isEarned ? ' active' : '') + '" data-badge-id="' + escapeHtml(String(b.id ?? '')) + '" data-tier="basic" data-ic="' + escapeHtml(String(ic ?? '')) + '">' + (isEarned ? 'Awarded &#10003;' : 'Mark as Earned') + '</button>';
-          html += '</div>';
-
-          if (isEarned) {
-            html += '<div class="badge-card-date-wrap">';
-            html += '<input type="date" id="badge-basic-' + escapeHtml(String(b.id ?? '')) + '" class="badge-date-input" value="' + escapeHtml(String(entry.basicDate ?? '')) + '" title="Date Achieved"/>';
-            html += '</div>';
-          }
-        }
-
+        html += '<div class="badge-card-actions">' + badgeControls(b, saved, editable) + '</div>';
         html += '</div>'; // End card
       });
       html += '</div>'; // End badges-grid
@@ -1198,8 +1264,6 @@ async function loadBadges(ic, preloadedSaved) {
       html += '<div class="badges-list-table">';
       catBadges.forEach(function(b) {
         var safeBadgeImg = b.image ? ((typeof safeUrl === 'function') ? safeUrl(b.image, '') : b.image) : '';
-        var entry = safeMigrateEntry(saved[b.id]);
-        var isEarned = entry.basic || entry.advanced;
         var hasAdvOption = !!b.hasAdvanced;
 
         html += '<div class="badge-list-row" data-badge-card="1" data-badge-id="' + escapeHtml(String(b.id ?? '')) + '" data-badge-name="' + escapeHtml(String(b.name || '').toLowerCase()) + '">';
@@ -1217,29 +1281,7 @@ async function loadBadges(ic, preloadedSaved) {
           + '</div>';
         html += '</div>';
 
-        // Right: Interactive Controls & Date
-        html += '<div class="badge-list-actions">';
-        if (b.repeatable) {
-          var repData = saved[b.id + '_rep'];
-          if (!repData || typeof repData !== 'object' || Array.isArray(repData)) {
-            var old = safeMigrateEntry(saved[b.id]);
-            repData = { count: (old.basic || old.advanced) ? 1 : 0, dates: old.basic ? [old.basicDate] : [] };
-          }
-          var count = repData.count || 0;
-          html += '<button type="button" class="badge-tier-btn" data-rep-dec="' + escapeHtml(String(b.id ?? '')) + '" data-ic="' + escapeHtml(String(ic ?? '')) + '" style="width:32px;height:32px;padding:0;border-radius:50%;">&minus;</button>';
-          html += '<span style="font-family:var(--font-headline);font-size:18px;font-weight:700;color:' + (count > 0 ? 'var(--brand-gold)' : 'var(--text-muted)') + ';min-width:30px;text-align:center;">' + count + '</span>';
-          html += '<button type="button" class="badge-tier-btn" data-rep-inc="' + escapeHtml(String(b.id ?? '')) + '" data-ic="' + escapeHtml(String(ic ?? '')) + '" style="width:32px;height:32px;padding:0;border-radius:50%;color:var(--brand-gold);">+</button>';
-        } else if (hasAdvOption) {
-          html += '<button type="button" class="badge-tier-btn tier-basic' + (entry.basic ? ' active' : '') + '" data-badge-id="' + escapeHtml(String(b.id ?? '')) + '" data-tier="basic" data-ic="' + escapeHtml(String(ic ?? '')) + '">Basic' + (entry.basic ? ' &#10003;' : '') + '</button>';
-          html += '<input type="date" id="badge-basic-' + escapeHtml(String(b.id ?? '')) + '" class="badge-date-input" value="' + escapeHtml(String(entry.basicDate ?? '')) + '" title="Basic Date" style="' + (entry.basic ? '' : 'opacity:0.35;') + '"/>';
-          html += '<button type="button" class="badge-tier-btn tier-advanced' + (entry.advanced ? ' active' : '') + '" data-badge-id="' + escapeHtml(String(b.id ?? '')) + '" data-tier="advanced" data-ic="' + escapeHtml(String(ic ?? '')) + '">Advanced' + (entry.advanced ? ' &#10003;' : '') + '</button>';
-          html += '<input type="date" id="badge-adv-' + escapeHtml(String(b.id ?? '')) + '" class="badge-date-input" value="' + escapeHtml(String(entry.advancedDate ?? '')) + '" title="Advanced Date" style="' + (entry.advanced ? '' : 'opacity:0.35;') + '"/>';
-        } else {
-          html += '<button type="button" class="badge-tier-btn tier-single' + (isEarned ? ' active' : '') + '" data-badge-id="' + escapeHtml(String(b.id ?? '')) + '" data-tier="basic" data-ic="' + escapeHtml(String(ic ?? '')) + '">' + (isEarned ? 'Awarded &#10003;' : 'Mark as Earned') + '</button>';
-          html += '<input type="date" id="badge-basic-' + escapeHtml(String(b.id ?? '')) + '" class="badge-date-input" value="' + escapeHtml(String(entry.basicDate ?? '')) + '" title="Date Achieved" style="' + (isEarned ? '' : 'opacity:0.35;') + '"/>';
-        }
-        html += '</div>';
-
+        html += '<div class="badge-list-actions">' + badgeControls(b, saved, editable) + '</div>';
         html += '</div>'; // End list row
       });
       html += '</div>'; // End list table
@@ -1253,183 +1295,63 @@ async function loadBadges(ic, preloadedSaved) {
     button.addEventListener('click', function() { filterBadgesByCategory(button.getAttribute('data-badge-category')); });
   });
 
-  // 3. Attach Interactive Event Listeners
-  container.querySelectorAll('.badge-tier-btn[data-badge-id]').forEach(function(el) {
-    el.addEventListener('click', function(e) {
-      e.preventDefault();
-      var bId = el.getAttribute('data-badge-id');
-      var bIc = el.getAttribute('data-ic');
-      var bTier = el.getAttribute('data-tier') || 'basic';
-      toggleBadge(bId, bIc, bTier);
-    });
-  });
+  var field = document.getElementById('badge-search');
+  if (field?.value) filterBadges(field.value);
+  if (!editable) return;
 
-  container.querySelectorAll('[data-rep-inc]').forEach(function(btn) {
-    btn.addEventListener('click', function(e) {
-      e.preventDefault();
-      adjustRepBadge(btn.getAttribute('data-rep-inc'), btn.getAttribute('data-ic'), 1);
+  container.querySelectorAll('[data-badge-card]').forEach(function(card) {
+    var id = card.dataset.badgeId;
+    card.querySelectorAll('[data-tier]').forEach(function(button) {
+      button.onclick = function() { toggleBadge(id, ic, button.dataset.tier); };
     });
-  });
-
-  container.querySelectorAll('[data-rep-dec]').forEach(function(btn) {
-    btn.addEventListener('click', function(e) {
-      e.preventDefault();
-      adjustRepBadge(btn.getAttribute('data-rep-dec'), btn.getAttribute('data-ic'), -1);
+    card.querySelectorAll('[data-rep-inc], [data-rep-dec]').forEach(function(button) {
+      button.onclick = function() { adjustRepBadge(id, ic, button.hasAttribute('data-rep-inc') ? 1 : -1); };
+    });
+    card.querySelectorAll('[data-date-key]').forEach(function(input) {
+      input.onchange = function() { saveBadgeDate(ic, id, input.dataset.dateKey, input.value); };
     });
   });
 }
 
-/**
- * Adjusts count on a repeatable badge (e.g. Service Years)
- * @param {string} badgeId
- * @param {string} ic
- * @param {number} delta
- */
-async function adjustRepBadge(badgeId, ic, delta) {
-  if (!_memberBadgesCache) _memberBadgesCache = {};
-  var saved = _memberBadgesCache[ic] || null;
-  var client = getSupaClient();
-  if (!saved && client) {
-    try {
-      var brows = await client.get('bb_member_badges?ic=eq.' + encodeURIComponent(ic) + '&select=badge_data');
-      if (brows && brows.length) saved = JSON.parse(brows[0].badge_data || '{}');
-      else saved = {};
-      _memberBadgesCache[ic] = saved;
-    } catch (e) {
-      saved = {};
-    }
-  }
-  saved = saved || {};
-  var repData = saved[badgeId + '_rep'];
-  if (!repData || typeof repData !== 'object' || Array.isArray(repData)) {
-    var old = safeMigrateEntry(saved[badgeId]);
-    repData = { count: (old.basic || old.advanced) ? 1 : 0, dates: old.basic ? [old.basicDate] : [] };
-  }
-  if (![-1, 1].includes(delta)) return;
-  var newCount = Math.min(100, Math.max(0, (Math.floor(Number(repData.count)) || 0) + delta));
-  var dates = Array.isArray(repData.dates) ? repData.dates.slice(0, newCount) : [];
-  while (dates.length < newCount) dates.push('');
-  return persistBadgeCheckoff(ic, Object.assign({}, saved, { [badgeId + '_rep']: { count: newCount, dates: dates } }));
+function adjustRepBadge(badgeId, ic, delta) {
+  if (!canEditBadges(ic) || ![-1, 1].includes(delta)) return false;
+  var saved = _badgeTracker.progress;
+  var rep = repeatBadgeData(saved, badgeId);
+  rep.count = Math.min(100, Math.max(0, rep.count + delta));
+  rep.dates = rep.dates.slice(0, rep.count);
+  while (rep.dates.length < rep.count) rep.dates.push('');
+  return persistBadgeCheckoff(ic, Object.assign({}, saved, { [badgeId + '_rep']: rep }));
 }
 
-/**
- * Toggles a basic or advanced tier on a member's badge
- * @param {string} badgeId
- * @param {string} ic
- * @param {string} tier ('basic' | 'advanced')
- */
-async function toggleBadge(badgeId, ic, tier) {
-  if (!_memberBadgesCache) _memberBadgesCache = {};
-  var saved = _memberBadgesCache[ic] || null;
-  var client = getSupaClient();
-  if (!saved && client) {
-    try {
-      var brows = await client.get('bb_member_badges?ic=eq.' + encodeURIComponent(ic) + '&select=badge_data');
-      if (brows && brows.length) saved = JSON.parse(brows[0].badge_data || '{}');
-      else saved = {};
-      _memberBadgesCache[ic] = saved;
-    } catch (e) {
-      saved = {};
-    }
-  }
-  saved = saved || {};
+function toggleBadge(badgeId, ic, tier) {
+  if (!canEditBadges(ic) || !['basic', 'advanced'].includes(tier)) return false;
+  var saved = _badgeTracker.progress;
   var entry = safeMigrateEntry(saved[badgeId]);
-  var todayStr = new Date().toISOString().split('T')[0];
-
-  if (tier === 'advanced') {
-    entry.advanced = !entry.advanced;
-    if (entry.advanced && !entry.advancedDate) {
-      entry.advancedDate = todayStr;
-    }
-  } else {
-    entry.basic = !entry.basic;
-    if (entry.basic && !entry.basicDate) {
-      entry.basicDate = todayStr;
-    }
+  var badge = _badgeDefsCache?.find(function(b) { return b.id === badgeId; });
+  if (badge && !badge.hasAdvanced && entry.advanced) {
+    entry.basic = true;
+    entry.advanced = false;
   }
-
+  entry[tier] = !entry[tier];
+  if (entry[tier] && !entry[tier + 'Date']) {
+    entry[tier + 'Date'] = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kuala_Lumpur' });
+  }
   return persistBadgeCheckoff(ic, Object.assign({}, saved, { [badgeId]: entry }));
 }
 
-async function persistBadgeCheckoff(ic, saved) {
-  if (_isSavingBadges) return false;
-  _isSavingBadges = true;
-  try {
-    await upsertMemberBadges(ic, saved);
-    await Promise.all([loadBadges(ic, saved), renderPresidentsTracker(ic, saved)]);
-    return true;
-  } catch (_) {
-    if (typeof showToast === 'function') showToast('Badge progress could not be saved.', 'error');
-    return false;
-  } finally {
-    _isSavingBadges = false;
+function saveBadgeDate(ic, id, key, date) {
+  if (!canEditBadges(ic)) return false;
+  var saved = _badgeTracker.progress;
+  if (key === 'basic' || key === 'advanced') {
+    var entry = safeMigrateEntry(saved[id]);
+    entry[key + 'Date'] = date;
+    return persistBadgeCheckoff(ic, Object.assign({}, saved, { [id]: entry }));
   }
-}
-
-/**
- * Persists all member self-reported dates and checks to Supabase
- */
-async function saveBadges() {
-  if (_isSavingBadges) return;
-  if (typeof sessionGet !== 'function') return;
-  var ic = sessionGet('ic');
-  if (!ic) return;
-
-  var saveBtn = typeof document !== 'undefined' ? (document.querySelector('button[onclick="saveBadges()"]') || document.querySelector('#badges-list ~ button.submit-btn')) : null;
-  if (saveBtn) saveBtn.disabled = true;
-  _isSavingBadges = true;
-
-  try {
-    var defs = await getBadgeDefs();
-    if (!_memberBadgesCache) _memberBadgesCache = {};
-    var saved = JSON.parse(JSON.stringify(_memberBadgesCache[ic] || {}));
-
-    defs.forEach(function(b) {
-      if (b.repeatable) {
-        var repData = saved[b.id + '_rep'] || { count: 0, dates: [] };
-        var newDates = [];
-        for (var di = 0; di < repData.count; di++) {
-          var el = document.getElementById('badge-rep-' + b.id + '-' + di);
-          newDates.push(el ? el.value : (repData.dates?.[di] || ''));
-        }
-        repData.dates = newDates;
-        saved[b.id + '_rep'] = repData;
-      } else {
-        var entry = safeMigrateEntry(saved[b.id]);
-        var bd = document.getElementById('badge-basic-' + b.id);
-        var ad = document.getElementById('badge-adv-'   + b.id);
-        if (bd) entry.basicDate = bd.value;
-        if (ad) entry.advancedDate = ad.value;
-        saved[b.id] = entry;
-      }
-    });
-
-    await upsertMemberBadges(ic, saved);
-    renderPresidentsTracker(ic, saved);
-
-    if (typeof logAuditEvent === 'function') {
-      logAuditEvent({
-        action: 'badge.member_update',
-        targetType: 'member_badges',
-        targetId: ic,
-        actorId: ic,
-        actorRole: (typeof sessionGet === 'function' ? sessionGet('role') : '') || 'member',
-        details: { badges_count: Object.keys(saved).length }
-      });
-    }
-
-    if (typeof showToast === 'function') {
-      showToast('Badges saved successfully!', 'success');
-    }
-  } catch (err) {
-    console.error('Failed to save badges:', err);
-    if (typeof showToast === 'function') {
-      showToast('Failed to save badges: ' + (err.message || 'Network error'), 'error', 4500);
-    }
-  } finally {
-    _isSavingBadges = false;
-    if (saveBtn) saveBtn.disabled = false;
-  }
+  var rep = repeatBadgeData(saved, id);
+  var index = Number(key);
+  if (!Number.isInteger(index) || index < 0 || index >= rep.count) return false;
+  rep.dates[index] = date;
+  return persistBadgeCheckoff(ic, Object.assign({}, saved, { [id + '_rep']: rep }));
 }
 
 /**
@@ -1444,6 +1366,10 @@ function filterBadges(query) {
 
   catSections.forEach(function(sec) {
     var cards = sec.querySelectorAll('[data-badge-card]');
+    if (_badgesActiveCategory !== 'all' && sec.getAttribute('data-cat-section') !== _badgesActiveCategory) {
+      sec.style.display = 'none';
+      return;
+    }
     var catVisible = false;
     cards.forEach(function(card) {
       var name = (card.getAttribute('data-badge-name') || '').toLowerCase();
@@ -1470,23 +1396,11 @@ async function renderPresidentsTracker(ic, preloadedSaved) {
   var container = (typeof document !== 'undefined') ? document.getElementById('presidents-tracker') : null;
   if (!container) return;
 
-  var saved = preloadedSaved || (_memberBadgesCache && _memberBadgesCache[ic]) || null;
-  if (!saved && ic) {
-    var client = getSupaClient();
-    if (client) {
-      try {
-        var brows = await client.get('bb_member_badges?ic=eq.' + encodeURIComponent(ic) + '&select=badge_data');
-        if (brows && brows.length) saved = JSON.parse(brows[0].badge_data || '{}');
-        else saved = {};
-        if (!_memberBadgesCache) _memberBadgesCache = {};
-        _memberBadgesCache[ic] = saved;
-      } catch (e) {
-        saved = {};
-      }
-    }
-  }
-  saved = saved || {};
+  var request = _badgeRequest;
+  var saved = preloadedSaved || (_badgeTracker?.target === ic ? _badgeTracker.progress : null);
+  if (!saved) return;
   var defs = _badgeDefsCache || (await getBadgeDefs());
+  if (request !== _badgeRequest) return;
   var res = evaluatePresidentsCriteria(saved, defs);
 
   var statusBadgeHtml = res.overallEligible
@@ -1573,13 +1487,14 @@ async function renderPresidentsTracker(ic, preloadedSaved) {
 // ── Admin Badge & Requirements Controllers ─────────────────────────────────
 
 /**
- * Switches between Badge definitions and President's requirements admin subtabs
- * @param {string} sub ('badgedefs' | 'presidentsreqs')
+ * Switches between the badge catalog, award requirements and squad management.
  */
 async function switchBadgeSubtab(sub) {
-  ['badgedefs', 'presidentsreqs'].forEach(function(s) {
-    var p = (typeof document !== 'undefined') ? document.getElementById('subpanel-' + s) : null;
-    var b = (typeof document !== 'undefined') ? document.getElementById('subtab-' + s) : null;
+  if (sub !== 'management' && !confirmLeavingBadgeManagement(() => switchBadgeSubtab(sub))) return;
+  if (typeof document === 'undefined') return;
+  ['badgedefs', 'presidentsreqs', 'management'].forEach(function(s) {
+    var p = s === 'management' ? document.querySelector('.badge-management') : document.getElementById('subpanel-' + s);
+    var b = s === 'management' ? document.querySelector('[data-badge-management-tab]') : document.getElementById('subtab-' + s);
     if (p) p.style.display = (s === sub) ? 'block' : 'none';
     if (b) b.classList.toggle('active-subtab', s === sub);
   });
@@ -1587,7 +1502,238 @@ async function switchBadgeSubtab(sub) {
     return await renderAdminBadges();
   } else if (sub === 'presidentsreqs') {
     return await renderAdminPresidentsReqs();
+  } else if (sub === 'management') {
+    return loadBadgeManagement();
   }
+}
+
+var _badgeManagement = null;
+
+function clearBadgeManagement() {
+  _badgeManagement = null;
+  if (typeof document === 'undefined') return;
+  var panel = document.querySelector('.badge-management');
+  if (panel) {
+    panel.replaceChildren();
+    panel.inert = false;
+  }
+}
+
+function confirmLeavingBadgeManagement(onDiscard) {
+  if (!_badgeManagement) return true;
+  var sheet = _badgeManagement;
+  if (sheet.saving || sheet.confirming) return false;
+  if (sheet.dirty) {
+    sheet.confirming = true;
+    showConfirmModal('Your changes to squads and member assignments will be lost.', 'Discard unsaved changes?',
+      { confirmText: 'Discard', cancelText: 'Keep editing' }).then(function(discard) {
+      sheet.confirming = false;
+      if (!discard || sheet !== _badgeManagement) return;
+      clearBadgeManagement();
+      onDiscard();
+    });
+    return false;
+  }
+  clearBadgeManagement();
+  return true;
+}
+
+async function loadBadgeManagement() {
+  if (_badgeManagement) return;
+  var panel = document.querySelector('.badge-management');
+  var token = window.getAdminSessionToken?.();
+  if (!panel) return;
+  if (!token) {
+    panel.textContent = 'Sign in to the Admin Panel again to manage squads.';
+    return;
+  }
+  var sheet = {};
+  _badgeManagement = sheet;
+  panel.textContent = 'Loading squads…';
+  try {
+    var data = await getSupaClient().rpc('rpc_admin_badge_squads', { p_token: token });
+    if (_badgeManagement !== sheet || token !== window.getAdminSessionToken()) return;
+    renderBadgeManagement(panel, data);
+  } catch (_) {
+    if (_badgeManagement !== sheet) return;
+    _badgeManagement = null;
+    panel.innerHTML = 'Could not load squad assignments. <button type="button" class="adm-subtab">Retry</button>';
+    panel.querySelector('button').onclick = loadBadgeManagement;
+  }
+}
+
+function renderBadgeManagement(panel, data) {
+  var sheet = { dirty: false, saving: false };
+  _badgeManagement = sheet;
+  var members = data.members;
+  var squads = data.squads;
+  var byId = new Map(members.map(function(m) { return [m.ic, m]; }));
+  var assignments = new Map();
+  squads.forEach(function(s) { s.members.forEach(function(id) { assignments.set(id, s); }); });
+
+  panel.innerHTML =
+    '<div class="badge-sheet-tools"><h3>Badge squads</h3>' +
+      '<button class="adm-subtab" type="button" data-add>+ Add squad</button>' +
+      '<span role="status"></span><button class="adm-subtab" type="button" data-reset>Reload</button>' +
+      '<button class="submit-btn gold" type="button" data-save disabled>Save changes</button></div>' +
+    '<p class="badge-management-help">Squad leaders can update badges only for members assigned below. Everyone’s own tracker is read-only. These assignments leave profile platoons unchanged.</p>' +
+    '<div class="badge-sheet-scroll"><table class="badge-sheet" aria-label="Badge squads">' +
+      '<thead><tr><th>Squad name</th><th>Squad leader</th><th>Members</th><th aria-label="Actions"></th></tr></thead><tbody></tbody></table></div>' +
+    '<div class="badge-sheet-tools"><h3>Member assignments</h3>' +
+      '<input class="form-input" type="search" placeholder="Search members" aria-label="Search members">' +
+      '<select class="form-input" aria-label="Filter by squad"></select></div>' +
+    '<div class="badge-sheet-scroll"><table class="badge-sheet" aria-label="Member assignments">' +
+      '<thead><tr><th>Member</th><th>Badge squad</th><th>Squad leader</th><th>Rank</th><th>Platoon / Squad</th></tr></thead><tbody></tbody></table></div>';
+  var tables = panel.querySelectorAll('tbody');
+  var search = panel.querySelector('[type="search"]');
+  var filter = panel.querySelector('[aria-label="Filter by squad"]');
+  var save = panel.querySelector('[data-save]');
+  var status = panel.querySelector('[role="status"]');
+
+  function dirty() {
+    sheet.dirty = true;
+    save.disabled = false;
+    status.textContent = 'Unsaved changes';
+  }
+  function squadOptions(selected) {
+    return squads.map(function(s, i) {
+      return '<option value="' + i + '"' + (s === selected ? ' selected' : '') + '>' +
+        escapeHtml(s.name || 'New squad') + '</option>';
+    }).join('');
+  }
+  function updateCounts() {
+    var counts = new Map();
+    assignments.forEach(function(s) { counts.set(s, (counts.get(s) || 0) + 1); });
+    tables[0].querySelectorAll('[data-count]').forEach(function(td, i) {
+      td.textContent = counts.get(squads[i]) || 0;
+    });
+  }
+  function renderRoster() {
+    var term = search.value.trim().toLowerCase();
+    var visible = members.filter(function(m) {
+      var squad = assignments.get(m.ic);
+      if (filter.value === 'none' && squad) return false;
+      if (filter.value !== 'all' && filter.value !== 'none' && squad !== squads[filter.value]) return false;
+      return [m.name, m.rank, m.platoon, squad?.name, byId.get(squad?.leader)?.name].join(' ').toLowerCase().includes(term);
+    });
+    tables[1].innerHTML = visible.map(function(m) {
+      var squad = assignments.get(m.ic);
+      var leader = byId.get(squad?.leader);
+      return '<tr><th scope="row">' + escapeHtml(m.name || 'Unnamed member') + '</th>' +
+        '<td><select aria-label="Badge squad for ' + escapeHtml(m.name) + '"' + (!squads.length ? ' disabled' : '') + '>' +
+        '<option value="">Unassigned</option>' + squadOptions(squad) + '</select></td>' +
+        '<td>' + escapeHtml(leader?.name || '—') + '</td>' +
+        '<td>' + escapeHtml(m.rank || '—') + '</td><td>' + escapeHtml(m.platoon || '—') + '</td></tr>';
+    }).join('') || '<tr><td colspan="5">No matching members.</td></tr>';
+    tables[1].querySelectorAll('select').forEach(function(select, i) {
+      select.onchange = function() {
+        if (select.value === '') assignments.delete(visible[i].ic);
+        else assignments.set(visible[i].ic, squads[select.value]);
+        dirty();
+        updateCounts();
+        if (term || filter.value !== 'all') return renderRoster();
+        select.closest('td').nextElementSibling.textContent = byId.get(squads[select.value]?.leader)?.name || '—';
+      };
+    });
+  }
+  function updateOptions() {
+    var selected = filter.value;
+    filter.innerHTML = '<option value="all">All squads</option><option value="none">Unassigned</option>' + squadOptions();
+    filter.value = selected === 'none' || squads[selected] ? selected : 'all';
+    renderRoster();
+  }
+  function renderSquads() {
+    tables[0].innerHTML = squads.map(function(s, i) {
+      var options = members.map(function(m) {
+        return '<option value="' + escapeHtml(m.ic) + '"' + (m.ic === s.leader ? ' selected' : '') + '>' +
+          escapeHtml([m.name, m.rank, m.platoon].filter(Boolean).join(' · ')) + '</option>';
+      }).join('');
+      return '<tr><td><input aria-label="Squad name ' + (i + 1) + '" placeholder="Squad name" maxlength="80" required value="' + escapeHtml(s.name) + '"></td>' +
+        '<td><select aria-label="Squad leader ' + (i + 1) + '"><option value="">No leader</option>' + options + '</select></td>' +
+        '<td data-count></td><td><button type="button" class="badge-remove-squad">Remove</button></td></tr>';
+    }).join('') || '<tr><td colspan="4">Add a squad to assign a leader and members.</td></tr>';
+    tables[0].querySelectorAll('tr').forEach(function(row, i) {
+      if (!squads[i]) return;
+      var squad = squads[i];
+      var input = row.querySelector('input');
+      input.oninput = function() {
+        input.setCustomValidity('');
+        squad.name = input.value;
+        dirty();
+      };
+      input.onchange = updateOptions;
+      row.querySelector('select').onchange = function(event) {
+        squad.leader = event.target.value || null;
+        dirty();
+        renderRoster();
+      };
+      row.querySelector('button').onclick = async function() {
+        if (!await showConfirmModal('Members will be unassigned and keep their badge progress.',
+          'Remove ' + (squad.name.trim() || 'this squad') + '?', { confirmText: 'Remove' }) || sheet !== _badgeManagement) return;
+        assignments.forEach(function(value, id) { if (value === squad) assignments.delete(id); });
+        squads.splice(i, 1);
+        filter.value = 'all';
+        dirty();
+        renderSquads();
+      };
+    });
+    updateCounts();
+    updateOptions();
+  }
+  search.oninput = renderRoster;
+  filter.onchange = renderRoster;
+  panel.querySelector('[data-add]').onclick = function() {
+    squads.push({ name: '', leader: null });
+    dirty();
+    renderSquads();
+    tables[0].lastElementChild.querySelector('input').focus();
+  };
+  panel.querySelector('[data-reset]').onclick = function() {
+    if (confirmLeavingBadgeManagement(loadBadgeManagement)) loadBadgeManagement();
+  };
+  save.onclick = async function() {
+    if (sheet.saving || !sheet.dirty) return;
+    var names = new Set();
+    var inputs = tables[0].querySelectorAll('input');
+    for (var i = 0; i < squads.length; i++) {
+      var name = squads[i].name.trim().toLowerCase();
+      inputs[i].setCustomValidity(!name ? 'Enter a squad name.' : names.has(name) ? 'Squad names must be unique.' : '');
+      if (!inputs[i].reportValidity()) return;
+      names.add(name);
+    }
+    var rows = squads.map(function(s) {
+      return { name: s.name.trim(), leader: s.leader,
+        members: members.filter(function(m) { return assignments.get(m.ic) === s; }).map(function(m) { return m.ic; }) };
+    });
+    var token = window.getAdminSessionToken?.();
+    if (!token) {
+      status.textContent = 'Sign in to the Admin Panel again to save changes.';
+      return;
+    }
+    sheet.saving = true;
+    panel.inert = true;
+    status.textContent = 'Saving…';
+    try {
+      var updated = await getSupaClient().rpc('rpc_admin_badge_squads', {
+        p_token: token, p_revision: data.revision, p_squads: rows
+      }, { maxRetries: 0 });
+      if (_badgeManagement !== sheet || token !== window.getAdminSessionToken()) return;
+      if (!updated?.revision) throw new Error('Squad save was not confirmed');
+      panel.inert = false;
+      renderBadgeManagement(panel, updated);
+      panel.querySelector('[role="status"]').textContent = 'Changes saved';
+      window.PortalRealtime?.broadcast?.('badges', 'update', {});
+      if (_badgeTracker) renderBadgesHub();
+    } catch (error) {
+      if (_badgeManagement !== sheet) return;
+      status.textContent = error.code === '40001' ? 'Another admin made changes. Reload to review them.'
+        : 'Could not confirm changes. Reload to check assignments.';
+    } finally {
+      sheet.saving = false;
+      if (_badgeManagement === sheet) panel.inert = false;
+    }
+  };
+  renderSquads();
 }
 
 /**
@@ -1995,7 +2141,9 @@ if (typeof window !== 'undefined') {
   window.DEFAULT_FOUNDERS_REQS      = DEFAULT_FOUNDERS_REQS;
   window.PRESIDENTS_REQS            = PRESIDENTS_REQS;
   window._badgeDefsCache            = _badgeDefsCache;
-  window._memberBadgesCache         = _memberBadgesCache;
+  window.clearBadgeTracker          = clearBadgeTracker;
+  window.renderBadgesHub            = renderBadgesHub;
+  window.openBadgeTracker           = openBadgeTracker;
   window.checkBadgesAccess          = checkBadgesAccess;
   window.getBadgeDefs               = getBadgeDefs;
   window.saveBadgeDefs              = saveBadgeDefs;
@@ -2009,7 +2157,8 @@ if (typeof window !== 'undefined') {
   window.loadBadges                 = loadBadges;
   window.adjustRepBadge             = adjustRepBadge;
   window.toggleBadge                = toggleBadge;
-  window.saveBadges                 = saveBadges;
+  window.clearBadgeManagement       = clearBadgeManagement;
+  window.confirmLeavingBadgeManagement = confirmLeavingBadgeManagement;
   window.filterBadges               = filterBadges;
   window.renderPresidentsTracker    = renderPresidentsTracker;
   window.switchBadgeSubtab          = switchBadgeSubtab;
@@ -2039,7 +2188,8 @@ if (typeof module !== 'undefined' && module.exports) {
     BADGE_GROUP_MAP,
     PRESIDENTS_REQS,
     _badgeDefsCache,
-    _memberBadgesCache,
+    openBadgeTracker,
+    clearBadgeTracker,
     _deletedBadgesCache,
     checkBadgesAccess,
     getBadgeDefs,
@@ -2053,7 +2203,7 @@ if (typeof module !== 'undefined' && module.exports) {
     loadBadges,
     adjustRepBadge,
     toggleBadge,
-    saveBadges,
+    saveBadgeDate,
     filterBadges,
     renderPresidentsTracker,
     switchBadgeSubtab,

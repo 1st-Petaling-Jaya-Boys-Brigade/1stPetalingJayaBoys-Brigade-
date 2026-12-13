@@ -1592,6 +1592,7 @@
 
   function revokeAdminSession(reason) {
     var token = _adminSessionToken;
+    global.clearBadgeManagement?.();
     if (typeof window !== 'undefined') window.clearGfPrivateDrafts?.();
     _adminSessionToken = null;
     _adminSessionData = null;
@@ -1968,6 +1969,7 @@
 
   function closeAdmin(skipHistory) {
     if (typeof document === 'undefined') return;
+    if (global.confirmLeavingBadgeManagement?.(() => closeAdmin(skipHistory)) === false) return;
     closeEditMember();
     if (typeof window !== 'undefined') window.flushGfDraft?.();
     _adminLifecycle++;
@@ -2048,6 +2050,7 @@
   }
 
   function backToAdminHome() {
+    if (global.confirmLeavingBadgeManagement?.(backToAdminHome) === false) return;
     if (!verifyAdminSessionSync()) return;
     if (typeof document === 'undefined') return;
     closeEditMember();
