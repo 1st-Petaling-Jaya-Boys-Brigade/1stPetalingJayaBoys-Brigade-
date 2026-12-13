@@ -1241,7 +1241,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261213c'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261213d'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1256,7 +1256,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261213c'
+          remotePortalVersion: '20261213d'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1287,7 +1287,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261213c',
+      portalVersion: '20261213d',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -1895,14 +1895,15 @@ async function getJson(url) {
           sessionSet('ic', '010101-14-1234');
           sessionSet('name', 'Joshua Koh');
         }
-        if (typeof switchTab === 'function') {
+        const originalTracker = window.PortalWebPush.badgeTracker;
+        try {
+          window.PortalWebPush.badgeTracker = async target => ({
+            target, members: [], editable: false, progress: {}, revision: 'initial'
+          });
           switchTab('badges');
-        }
-        if (typeof renderPresidentsTracker === 'function') {
-          await renderPresidentsTracker('010101-14-1234');
-        }
-        if (typeof loadBadges === 'function') {
-          await loadBadges('010101-14-1234');
+          await checkBadgesAccess();
+        } finally {
+          window.PortalWebPush.badgeTracker = originalTracker;
         }
         const gate = document.getElementById('badges-gate');
         const loggedIn = document.getElementById('badges-logged-in');
@@ -1918,6 +1919,7 @@ async function getJson(url) {
           gateDisplay: gate ? gate.style.display : null,
           loggedInDisplay: loggedIn ? loggedIn.style.display : null,
           hasTracker: !!tracker,
+          editControls: badgeList.querySelectorAll('[data-tier], [data-rep-inc], .badge-date-input').length,
           trackerHtml: tracker ? tracker.innerHTML : '',
           searchWorks: searchEmpty && document.getElementById('badge-no-results').style.display === 'none',
           badgeListCount: badgeList ? badgeList.children.length : 0
@@ -1934,6 +1936,7 @@ async function getJson(url) {
       'Badges logged-in panel must be displayed'
     );
     assert.strictEqual(badgesInit.hasTracker, true, 'President tracker container must exist');
+    assert.strictEqual(badgesInit.editControls, 0, 'Members may only view their own progress');
     assert.ok(
       badgesInit.trackerHtml.includes("President's Award Tracker"),
       "President's Award tracker must render in #presidents-tracker"

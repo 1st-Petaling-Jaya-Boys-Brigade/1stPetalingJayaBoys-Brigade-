@@ -1011,7 +1011,7 @@ var PORTAL_100_FAQS = [
     "num": 34,
     "question": "What is the difference between Grid View and List View in My Badges?",
     "category": "My Badges, Awards & Syllabi",
-    "answer": "- **Grid View**: Displays high-resolution badge artwork with interactive Basic and Advanced stage selection buttons.\n- **List View**: Provides a streamlined tabular view showing badge names, category tags, achievement dates, and level status.",
+    "answer": "**Grid View** shows badge artwork and earned levels. **List View** shows the same progress in rows with category labels and dates. Your squad leader can update your progress in either view.",
     "actions": [
       {
         "label": "Go to My Badges",
@@ -1059,7 +1059,7 @@ var PORTAL_100_FAQS = [
     "num": 36,
     "question": "What are repeatable badges?",
     "category": "My Badges, Awards & Syllabi",
-    "answer": "Badges such as the **One Year Service Badge** can be earned repeatedly across multiple years. In the portal, clicking the badge card increments your earned service years counter.",
+    "answer": "You can earn the **One Year Service Badge** more than once. Your squad leader can record each year and its award date in **My Badges**.",
     "actions": [
       {
         "label": "Go to My Badges",
@@ -1107,7 +1107,7 @@ var PORTAL_100_FAQS = [
     "num": 38,
     "question": "How do I get my completed badge approved?",
     "category": "My Badges, Awards & Syllabi",
-    "answer": "After passing your practical assessment with an instructor or squad commander, your Platoon Commander submits your completion record to the Officer Council for verification in the Admin Console.",
+    "answer": "After your assessment, ask your squad leader to record the result. Open **My Badges** to check your level and award date.",
     "actions": [
       {
         "label": "Go to My Badges",
@@ -3904,7 +3904,7 @@ var PORTAL_NAVIGATION_MAP = [
     tabName: 'My Badges',
     keywords: ['badge', 'badges', 'my badges', 'proficiency', 'service awards', 'special awards', 'compulsory', 'target', 'founder', 'president', 'achievement tracker', 'grid view', 'list view', 'basic advanced'],
     title: 'My Badges Achievement Tracker',
-    description: 'The **My Badges** tab lets you track earned proficiency, service, compulsory, and special awards in either **Grid View (5 per row)** or **List View**, with basic and advanced tier options.',
+    description: 'Open **My Badges** to view your awards, levels and dates in **Grid View** or **List View**. Squad leaders can use **View tracker** to select an assigned member and update their progress.',
     actions: [
       { label: 'Go to My Badges', action: 'navigate', target: 'badges', icon: 'badges' }
     ]

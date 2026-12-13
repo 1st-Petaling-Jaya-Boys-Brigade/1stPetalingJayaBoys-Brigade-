@@ -267,6 +267,135 @@
   margin-top: 2px;
 }
 
+.badge-admin-tabs,
+.badge-sheet-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.badge-admin-tabs {
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  padding: 5px;
+  border-radius: 10px;
+  margin-bottom: 20px;
+}
+.badge-sheet-tools h3 {
+  font: 700 18px var(--font-headline);
+  margin: 0 6px 0 0;
+}
+.badge-sheet-tools [role="status"] {
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.badge-sheet-tools .submit-btn,
+.badge-sheet-tools .adm-subtab {
+  margin: 0;
+  min-height: 38px;
+  width: auto;
+  font-size: 13px;
+  letter-spacing: normal;
+  padding: 8px 14px;
+}
+.badge-sheet-tools .form-input {
+  margin: 0;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+  padding: 9px 12px;
+}
+.badge-sheet-tools input[type="search"] {
+  margin-left: auto;
+  width: 260px;
+}
+.badge-sheet-tools .submit-btn:disabled { opacity: .55; box-shadow: none; cursor: default; }
+.badge-management-help {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0 0 12px;
+}
+.badge-sheet-scroll {
+  overflow: auto;
+  max-height: 54vh;
+  border-radius: 12px;
+  border: 1px solid var(--border-card);
+  margin-bottom: 24px;
+  background: var(--bg-card);
+}
+.badge-sheet {
+  width: 100%;
+  min-width: 620px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  text-align: left;
+}
+.badge-sheet :is(th, td) {
+  text-align: left;
+  padding: 9px 14px;
+  border-right: 1px solid var(--border-card);
+  vertical-align: middle;
+}
+.badge-sheet :is(th, td):last-child { border-right: 0; }
+.badge-sheet thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-card-subtle);
+  font: 700 11px var(--font-headline);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  padding-block: 13px;
+  white-space: nowrap;
+}
+.badge-sheet tbody :is(th, td) { border-top: 1px solid var(--border-card); }
+.badge-sheet tbody tr:hover { background: var(--bg-card-subtle); }
+.badge-sheet :is(input, select) {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 150px;
+  max-width: 32vw;
+  padding: 8px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  border-radius: 7px;
+  border: 1px solid var(--border-card);
+  font: inherit;
+}
+.badge-sheet :is(input, select):focus { outline: 2px solid var(--accent); }
+.badge-sheet [data-count] { width: 100px; font-variant-numeric: tabular-nums; }
+.badge-sheet td:has(.badge-remove-squad) { width: 80px; }
+.badge-remove-squad {
+  background: transparent;
+  color: var(--red);
+  font: 600 12px var(--font-body);
+  border: none;
+  padding: 9px;
+  cursor: pointer;
+}
+@media (max-width: 640px) {
+  .badge-admin-tabs { gap: 4px; }
+  .badge-admin-tabs .adm-subtab { flex: 1; padding: 8px 5px; letter-spacing: 0; }
+  .badge-admin-tabs .ui-icon-sm { display: none; }
+  .badge-sheet-tools input[type="search"] { margin-left: 0; flex: 1 1 130px; padding-inline: 8px; }
+  .badge-sheet-tools select { max-width: 43%; }
+  .badge-sheet-tools h3 { flex: 1 0 50%; }
+  .badge-sheet-scroll + .badge-sheet-tools h3 { flex-basis: 100%; }
+  .badge-sheet-tools [role="status"] { width: 100%; }
+  .badge-sheet-tools [role="status"]:empty { display: none; }
+  .badge-sheet-tools .submit-btn { flex: 1; }
+  .badge-sheet :is(th, td) { padding: 7px 8px; }
+  .badge-sheet :is(input, select) { min-width: 124px; max-width: 36vw; }
+  .badge-sheet[aria-label="Badge squads"] { min-width: 0; }
+  .badge-sheet tbody th { position: sticky; left: 0; background: var(--bg-card); min-width: 106px; }
+  .badge-sheet[aria-label="Member assignments"] thead th:first-child { left: 0; z-index: 2; }
+  .badge-sheet thead th { z-index: 1; }
+}
+
 .adm-subtab {
   background: var(--bg-card-subtle);
   border: 1px solid var(--border-card);

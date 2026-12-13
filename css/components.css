@@ -15705,6 +15705,55 @@ body.light-theme .tb-mention-pill,
 }
 
 /* ── My Badges Tab Redesign (Grid & List View) ────────────────────────────── */
+.badge-tracker-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.badge-tracker-heading .page-subtitle { margin-bottom: 0; }
+.badge-member-picker {
+  min-width: 0;
+  width: min(100%, 360px);
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+.badge-member-picker[hidden] { display: none; }
+.badge-member-picker select { margin: 4px 0 0; width: 100%; }
+.badge-achievement {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+.badge-card-actions { flex-wrap: wrap; }
+.badge-card-actions .badge-achievement { flex: 1 1 80px; }
+.badge-achievement .badge-date-input { min-width: 0; max-width: 100%; }
+.badge-outcome {
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-weight: 600;
+  background: var(--bg-card-subtle);
+}
+.badge-outcome.active { background: var(--accent-soft); color: var(--accent); }
+.badge-years {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.badge-years .badge-tier-btn {
+  min-width: 32px;
+  flex: 0 0 32px;
+  font-size: 16px;
+}
+.badge-years .badge-tier-btn:disabled { opacity: .45; cursor: default; }
+.badge-achievement time { font-size: 11px; }
 .badges-view-header {
   display: flex;
   align-items: center;
@@ -16046,7 +16095,7 @@ body.light-theme .tb-mention-pill,
   flex-wrap: wrap;
 }
 
-.badge-list-actions .badge-tier-btn {
+.badge-list-actions .badge-achievement > .badge-tier-btn {
   min-width: 85px;
 }
 

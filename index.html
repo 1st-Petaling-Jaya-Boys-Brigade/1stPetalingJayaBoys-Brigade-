@@ -25,17 +25,17 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta http-equiv="X-Frame-Options" content="DENY">
-<script src="js/core/theme.js?v=20261213c"></script>
+<script src="js/core/theme.js?v=20261213d"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin="anonymous" referrerpolicy="no-referrer">
 <!-- Modular Stylesheets -->
-<link rel="stylesheet" href="css/variables.css?v=20261213c">
-<link rel="stylesheet" href="css/base.css?v=20261213c">
-<link rel="stylesheet" href="css/nav.css?v=20261213c">
-<link rel="stylesheet" href="css/components.css?v=20261213c">
-<link rel="stylesheet" href="css/admin.css?v=20261213c">
+<link rel="stylesheet" href="css/variables.css?v=20261213d">
+<link rel="stylesheet" href="css/base.css?v=20261213d">
+<link rel="stylesheet" href="css/nav.css?v=20261213d">
+<link rel="stylesheet" href="css/components.css?v=20261213d">
+<link rel="stylesheet" href="css/admin.css?v=20261213d">
 <style>
 /* ── Guaranteed Critical Pre-Auth Shield (Prevents Any Flash of Home/Header/Sidebar Before Login) ── */
 :root.auth-screen-active #site-header,
@@ -943,12 +943,19 @@
     <div class="card stripe-bg" id="badges-gate" style="display:none;text-align:center;padding:40px 20px;">
       <div class="gate-icon" style="margin:0 auto 16px;width:56px;height:56px;border-radius:50%;background:var(--bg-card-subtle);display:flex;align-items:center;justify-content:center;color:var(--accent);border:1px solid var(--border-subtle);"><svg class="ui-icon-xl" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
       <div class="page-title" style="text-align:center;">Members Only</div>
-      <div style="font-size:13px;color:var(--text-secondary);margin-bottom:24px;">Login to view and track your badges.</div>
+      <div style="font-size:13px;color:var(--text-secondary);margin-bottom:24px;">Log in to view your badges.</div>
       <button class="submit-btn gold" onclick="goToMemberTab()"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Login / Register</button>
     </div>
     <div id="badges-logged-in" style="display:none;">
-      <div class="page-title">My Badges</div>
-      <div class="page-subtitle">Achievement Tracker</div>
+      <div class="badge-tracker-heading">
+        <div>
+          <div class="page-title">My Badges</div>
+          <div class="page-subtitle" role="status">Loading your badges…</div>
+        </div>
+        <label class="badge-member-picker" hidden>View tracker
+          <select class="form-input" onchange="openBadgeTracker(this.value)"></select>
+        </label>
+      </div>
 
       <!-- President's Award tracker -->
       <div id="presidents-tracker" style="display:none;"></div>
@@ -959,14 +966,9 @@
         <input type="search" id="badge-search" placeholder="Search badges..." oninput="filterBadges(this.value)" class="form-input" style="padding-left:42px;" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" name="badge_search"/>
       </div>
 
-      <div style="background:rgba(200,150,30,0.08);border:1px solid rgba(200,150,30,0.2);border-radius:10px;padding:12px 14px;margin-bottom:16px;display:flex;align-items:flex-start;gap:10px;">
-        <svg class="ui-icon" style="color:var(--accent);flex-shrink:0;margin-top:2px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-        <div style="font-size:12px;color:var(--accent);line-height:1.6;"><strong>Self-reported:</strong> Tick the badges you have earned and enter the date achieved. This is for your own record — it is not automatically verified.</div>
-      </div>
-
       <div id="badges-list"></div>
       <div id="badge-no-results" style="display:none;color:var(--text-muted);text-align:center;padding:20px;font-size:13px;">No badges match your search.</div>
-      <button class="submit-btn gold" onclick="saveBadges()" style="margin-top:8px;"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Save Badges</button>
+
     </div>
   </div>
   </section>
@@ -2639,12 +2641,12 @@
           </div>
           <div>
             <div class="adm-section-title">Badges</div>
-            <div class="adm-section-desc">Manage badge sections and President's Award requirements</div>
+            <div class="adm-section-desc">Manage badges, President's Award requirements and squad assignments</div>
           </div>
         </div>
 
         <!-- Sub-tabs -->
-        <div style="display:flex;gap:6px;margin-bottom:18px;background:var(--bg-card);border-radius:10px;padding:5px;border:1px solid var(--border-card);">
+        <div class="badge-admin-tabs">
           <button class="adm-subtab active-subtab" id="subtab-badgedefs"  onclick="switchBadgeSubtab('badgedefs')">
             <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="7"/><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"/></svg>
             Badges
@@ -2653,7 +2655,12 @@
             <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
             President's Award
           </button>
+          <button class="adm-subtab" data-badge-management-tab type="button" onclick="switchBadgeSubtab('management')">
+            <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M10 10v10M3 15h18"/></svg>
+            Management
+          </button>
         </div>
+        <div class="badge-management" style="display:none;"></div>
 
         <!-- Badge defs panel -->
         <div id="subpanel-badgedefs">
@@ -3289,32 +3296,32 @@
   </section>
 </dialog>
 
-<script src="js/config.js?v=20261213c"></script>
+<script src="js/config.js?v=20261213d"></script>
 <script src="assets/vendor/qrcode-generator.js?v=2.0.4" defer></script>
-<script src="js/core/install.js?v=20261213c" defer></script>
-<script src="js/api/supabase.js?v=20261213c"></script>
-<script src="js/api/web-push.js?v=20261213c"></script>
-<script src="js/api/fcm.js?v=20261213c"></script>
-<script src="js/core/session.js?v=20261213c"></script>
-<script src="js/core/rbac.js?v=20261213c"></script>
-<script src="js/core/utils.js?v=20261213c"></script>
-<script src="js/core/ui.js?v=20261213c"></script>
-<script src="js/core/loading.js?v=20261213c"></script>
-<script src="js/modules/member.js?v=20261213c"></script>
-<script src="js/api/sheets.js?v=20261213c"></script>
-<script src="js/modules/attendance.js?v=20261213c"></script>
-<script src="js/modules/announcements.js?v=20261213c"></script>
-<script src="js/modules/gallery.js?v=20261213c"></script>
-<script src="js/modules/resources.js?v=20261213c"></script>
-<script src="js/modules/calendar.js?v=20261213c"></script>
-<script src="js/modules/orders.js?v=20261213c"></script>
-<script src="js/core/form-response-workbook.js?v=20261213c"></script>
-<script src="js/modules/forms.js?v=20261213c"></script>
-<script src="js/modules/badges.js?v=20261213c"></script>
-<script src="js/modules/tasks.js?v=20261213c"></script>
-<script src="js/modules/admin.js?v=20261213c"></script>
-<script src="js/modules/forum.js?v=20261213c"></script>
-<script src="js/modules/arcade.js?v=20261213c"></script>
+<script src="js/core/install.js?v=20261213d" defer></script>
+<script src="js/api/supabase.js?v=20261213d"></script>
+<script src="js/api/web-push.js?v=20261213d"></script>
+<script src="js/api/fcm.js?v=20261213d"></script>
+<script src="js/core/session.js?v=20261213d"></script>
+<script src="js/core/rbac.js?v=20261213d"></script>
+<script src="js/core/utils.js?v=20261213d"></script>
+<script src="js/core/ui.js?v=20261213d"></script>
+<script src="js/core/loading.js?v=20261213d"></script>
+<script src="js/modules/member.js?v=20261213d"></script>
+<script src="js/api/sheets.js?v=20261213d"></script>
+<script src="js/modules/attendance.js?v=20261213d"></script>
+<script src="js/modules/announcements.js?v=20261213d"></script>
+<script src="js/modules/gallery.js?v=20261213d"></script>
+<script src="js/modules/resources.js?v=20261213d"></script>
+<script src="js/modules/calendar.js?v=20261213d"></script>
+<script src="js/modules/orders.js?v=20261213d"></script>
+<script src="js/core/form-response-workbook.js?v=20261213d"></script>
+<script src="js/modules/forms.js?v=20261213d"></script>
+<script src="js/modules/badges.js?v=20261213d"></script>
+<script src="js/modules/tasks.js?v=20261213d"></script>
+<script src="js/modules/admin.js?v=20261213d"></script>
+<script src="js/modules/forum.js?v=20261213d"></script>
+<script src="js/modules/arcade.js?v=20261213d"></script>
 
 <script>
 
@@ -3385,6 +3392,9 @@ function switchTab(tab, btn, skipPush) {
 
   var settingsPage = document.getElementById('page-settings');
   if (tab === 'settings' && settingsPage?.classList.contains('active')) return;
+  if (tab !== 'badges' && document.getElementById('page-badges')?.classList.contains('active')) {
+    window.clearBadgeTracker?.();
+  }
 
   // Record browser history state on tab navigation for native Undo/Redo
   if (!skipPush && typeof history !== 'undefined' && history.pushState && typeof window !== 'undefined') {

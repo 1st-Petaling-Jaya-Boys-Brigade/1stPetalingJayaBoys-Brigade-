@@ -93,6 +93,20 @@
     return saveSession(memberEmail, result, remember);
   }
 
+  async function badgeTracker(target, progress, revision) {
+    const token = activeToken();
+    const actor = member();
+    if (!token || !actor) {
+      const error = new Error('Sign in again to view badges.');
+      error.status = 401;
+      throw error;
+    }
+    const client = window.getSupaClient?.() || window.supa;
+    return client.rpc('rpc_badge_tracker', {
+      p_token: token, p_actor: actor, p_target: target, p_progress: progress, p_revision: revision
+    }, { maxRetries: 0 });
+  }
+
   async function updateMemberProfile(memberId, updates) {
     const token = activeToken();
     if (!token || !memberId || memberId !== member()) {
@@ -407,6 +421,6 @@
     return readPortalSettings().then(settings => settings.taskParentWritesEnabled === true).catch(() => null);
   }
 
-  window.PortalWebPush = { isIOS, supportsBackgroundPush, isEnabled, readyForSetup, authorize, saveSession, enable, disable, signOut, test, notify, uploadPaymentProof, viewPaymentProof, deleteUniformOrder, uploadFormSignature, viewFormSignature, taskRequest, taskBriefsAvailable, parentTaskWritesAvailable, updateMemberProfile };
+  window.PortalWebPush = { isIOS, supportsBackgroundPush, isEnabled, readyForSetup, authorize, saveSession, enable, disable, signOut, test, notify, uploadPaymentProof, viewPaymentProof, deleteUniformOrder, uploadFormSignature, viewFormSignature, taskRequest, taskBriefsAvailable, parentTaskWritesAvailable, updateMemberProfile, badgeTracker };
   prepare();
 })();

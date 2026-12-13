@@ -2967,7 +2967,6 @@ function completeLoginWithAccount(m, rememberMe, adminSignIn) {
   };
   var fnWordle = getGlobalFn('fetchRemoteWordleState'); if (fnWordle) fnWordle();
   var fnTrivia = getGlobalFn('fetchRemoteTriviaState'); if (fnTrivia) fnTrivia();
-  var fnBadges = getGlobalFn('loadBadges'); if (fnBadges) fnBadges();
   var fnReminders = getGlobalFn('fetchRemoteMemberEvents'); if (fnReminders) fnReminders();
   var fnDismissed = getGlobalFn('fetchRemoteDismissedNotifs');
   var fnNotifs = getGlobalFn('syncAllPortalNotifications');
@@ -6058,7 +6057,6 @@ function logoutMember() {
   if (typeof window !== 'undefined') {
     window._memberAttendanceData = null;
     window._currentMemberData = null;
-    if (window._memberBadgesCache) window._memberBadgesCache = {};
     if (typeof window.updateNavUserHeader === 'function') {
       window.updateNavUserHeader();
     }

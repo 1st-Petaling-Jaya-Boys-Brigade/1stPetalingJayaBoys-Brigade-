@@ -413,6 +413,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 
 function sessionClear(options) {
   options = options || {};
+  if (typeof window !== 'undefined') window.clearBadgeTracker?.();
   var localOnly = options.localOnly === true || options.silent === true;
 
   if (typeof window !== 'undefined') window.PortalWebPush?.signOut().catch(function () {});
