@@ -189,6 +189,7 @@ async function getJson(url) {
           canActivateMember,
           tasksIntercepted,
           redirectTarget,
+          hasSingleLaunchEntry: history.length === 1,
           hasProtectedSidebarLinks: Array.from(document.querySelectorAll('.sidebar-nav button')).some(button => getComputedStyle(button).display !== 'none'),
           guestProfileCurrent: document.getElementById('sidebar-user-card').getAttribute('aria-current') === 'page'
         };
@@ -211,6 +212,7 @@ async function getJson(url) {
     assert.strictEqual(gDiag.canActivateMember, true, 'AuthGuard must allow public access to Member tab');
     assert.strictEqual(gDiag.tasksIntercepted, true, 'Unauthorized tab switch must be intercepted and redirected to Member');
     assert.strictEqual(gDiag.redirectTarget, 'tasks', 'AuthGuard must remember intended destination');
+    assert.strictEqual(gDiag.hasSingleLaunchEntry, true, 'Sign-in redirects must keep Back at the first real screen');
     assert.strictEqual(gDiag.hasProtectedSidebarLinks, false, 'Signed-out desktop sidebar must hide protected links');
     assert.strictEqual(gDiag.guestProfileCurrent, true, 'Profile footer marks sign-in as the current page');
     console.log('\n[Authenticated Portal Gatekeeper]');
