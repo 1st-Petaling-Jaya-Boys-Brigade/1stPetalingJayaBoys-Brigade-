@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { createHash, randomBytes } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
-const migration = ['058_badge_squads.sql', '059_badge_self_tracking.sql']
+const migration = ['058_badge_squads.sql', '059_badge_self_tracking.sql', '060_badge_squad_saves.sql']
   .map(file => readFileSync('supabase/migrations/' + file, 'utf8')).join('\n');
 
 async function fixture(PGlite) {
@@ -48,6 +48,12 @@ async function fixture(PGlite) {
 async function main() {
   const { PGlite } = require(resolve(process.argv[2]));
   const { db, tokens } = await fixture(PGlite);
+  // Supabase preloads safeupdate for the API role. PGlite does not include it.
+  const { rows: [save] } = await db.query(
+    "select prosrc from pg_proc where oid = 'public.rpc_admin_badge_squads(text,jsonb,text)'::regprocedure");
+  for (const [statement] of save.prosrc.matchAll(/\bdelete\s+from\s+public\.bb_badge_\w+[^;]*;/gi)) {
+    assert.match(statement, /\bwhere\b/i, 'The hosted API rejects unfiltered deletes even on an empty roster');
+  }
   const denied = { code: '42501' };
   const admin = async (token, squads, revision) => (await db.query(
     'select rpc_admin_badge_squads($1,$2,$3) as result', [token, JSON.stringify(squads) ?? null, revision ?? null])).rows[0].result;
@@ -67,6 +73,17 @@ async function main() {
   const before = await admin('admin');
   assert.equal(before.members.length, 5);
   assert.deepEqual(before.squads, []);
+  const emptySquad = [{ name: 'A1', leader: null, members: [] }];
+  const created = await admin('root', emptySquad, before.revision);
+  assert.deepEqual(created.squads, emptySquad);
+  assert.deepEqual((await admin('admin')).squads, emptySquad);
+  await assert.rejects(admin('other', [], created.revision), denied);
+  await assert.rejects(admin('admin', [...emptySquad, ...emptySquad], created.revision), { code: '23505' });
+  const renamed = await admin('admin', [{ name: 'a1', leader: null, members: ['c'] }], created.revision);
+  assert.equal(renamed.squads[0].name, 'a1');
+  const cleared = await admin('admin', [], renamed.revision);
+  assert.deepEqual(cleared.squads, []);
+  assert.equal(cleared.revision, before.revision);
   const unassigned = await tracker('c', 'c');
   assert.equal(unassigned.editable, true);
   const own = await tracker('c', 'c', { ...unassigned.progress, bb1: true }, unassigned.revision);
@@ -83,6 +100,13 @@ async function main() {
   await assert.rejects(admin('admin', [{ name: 'East', leader: 'x', members: [] }], first.revision), { code: '22023' });
   await assert.rejects(admin('admin', [...squads, { name: 'north', leader: null, members: [] }], first.revision), { code: '23505' });
   assert.deepEqual((await admin('admin')).squads, squads);
+  const reassigned = [{ ...squads[0], members: [] }, { ...squads[1], members: ['c','d'] }];
+  const changed = await admin('admin', reassigned, first.revision);
+  assert.deepEqual((await admin('admin')).squads, reassigned);
+  assert.equal((await tracker('e', 'e')).editable, true);
+  await assert.rejects(tracker('a', 'c'), denied);
+  assert.equal((await tracker('b', 'c')).editable, true);
+  assert.equal((await admin('admin', squads, changed.revision)).revision, first.revision);
 
   const self = await tracker('c', 'c');
   assert.equal(self.editable, false);
