@@ -51,7 +51,8 @@ test('native alerts honor opt-in, sound preferences, and deep-link click routing
     assert.equal(notifications[0].isExactNotification, false);
     assert.equal(notifications[0].title, 'Member name');
     assert.equal(notifications[0].body, 'Private message');
-    assert.equal(notifications[0].smallIcon, 'ic_launcher');
+    assert.equal(notifications[0].smallIcon, 'ic_stat_portal');
+    assert.equal(notifications[0].largeIcon, 'portal_notification_logo');
 
     now += 1000;
     preferences.set('bb_notif_system_enabled', 'false');

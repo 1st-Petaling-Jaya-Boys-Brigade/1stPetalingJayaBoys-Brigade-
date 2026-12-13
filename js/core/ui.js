@@ -1826,9 +1826,6 @@
       id: schedId,
       title: finalTitle,
       body: finalBody,
-      smallIcon: 'ic_launcher',
-      largeIcon: 'ic_launcher',
-      iconColor: '#002B49',
       foreground: true,
       isExactNotification: false
     };
@@ -1842,6 +1839,9 @@
     }
 
     if (window.Capacitor.getPlatform() === 'android') {
+      notification.smallIcon = 'ic_stat_portal';
+      notification.largeIcon = 'portal_notification_logo';
+      notification.iconColor = '#002B49';
       notification.channelId = 'portal-alerts-v2';
       await plugin.createChannel({
         id: 'portal-alerts-v2',
@@ -1920,10 +1920,12 @@
         if (typeof window !== 'undefined' && 'Notification' in window) {
           if (Notification.permission === 'granted') {
             var notifTitle = title || "1st Petaling Jaya Boys' Brigade";
-            var iconUrl = (options && options.icon) || 'assets/logo.png';
+            var iconUrl = (options && options.icon) || 'assets/portal-icon-192.png';
+            var badgeUrl = 'assets/portal-notification-badge.png';
             try {
               if (window.location && typeof URL === 'function') {
                 iconUrl = new URL(iconUrl, window.location.href).href;
+                badgeUrl = new URL(badgeUrl, window.location.href).href;
               }
             } catch (_) {}
 
@@ -1940,7 +1942,7 @@
             var notifOpts = {
               body: body || '',
               icon: iconUrl,
-              badge: iconUrl,
+              badge: badgeUrl,
               tag: (options && options.tag) || ('bb-notif-' + now),
               renotify: true,
               silent: isSilentSound || !soundEnabled,

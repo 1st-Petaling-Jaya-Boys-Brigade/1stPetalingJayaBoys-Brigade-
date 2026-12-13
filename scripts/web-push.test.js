@@ -11,6 +11,52 @@ const subscriptionUrl = 'https://web.push.apple.com/TEST';
 const applicationServerKey = Buffer.alloc(65, 4).toString('base64url');
 const token = 'f'.repeat(64);
 
+test('browser notifications use the colour crest and a separate status badge', async () => {
+  const scope = 'https://portal.example.test/company/';
+  const icon = 'assets/portal-icon-192.png';
+  const badge = 'assets/portal-notification-badge.png';
+  const foreground = [];
+  class TestNotification {
+    static permission = 'granted';
+    constructor(title, options) {
+      foreground.push(options);
+    }
+  }
+  const window = { location: { href: scope + '#home' }, Notification: TestNotification };
+  runInNewContext(readFileSync(join(__dirname, '../js/core/ui.js'), 'utf8'), {
+    window, Notification: TestNotification, URL, localStorage: storage()
+  });
+  window.triggerPortalSystemNotification('Test alert', 'Foreground', { force: true, silentSound: true });
+  assert.equal(foreground[0].icon, scope + icon);
+  assert.equal(foreground[0].badge, scope + badge);
+
+  const listeners = new Map();
+  const background = [];
+  const cached = [];
+  runInNewContext(readFileSync(join(__dirname, '../sw.js'), 'utf8'), {
+    URL, URLSearchParams, Request,
+    caches: { open: async () => ({ addAll: async requests => cached.push(...requests.map(request => request.url)) }) },
+    self: {
+      skipWaiting() {},
+      addEventListener: (name, listener) => listeners.set(name, listener),
+      registration: {
+        scope,
+        showNotification: async (title, options) => background.push(options)
+      }
+    }
+  });
+  let done;
+  const waitUntil = promise => { done = promise; };
+  listeners.get('push')({ waitUntil, data: { json: () => ({ title: 'Test push', body: 'Background' }) } });
+  await done;
+  assert.equal(background[0].icon, './' + icon);
+  assert.equal(background[0].badge, './' + badge);
+
+  listeners.get('install')({ waitUntil });
+  await done;
+  assert.ok(cached.includes(scope + badge));
+});
+
 function storage() {
   const records = new Map();
   return {

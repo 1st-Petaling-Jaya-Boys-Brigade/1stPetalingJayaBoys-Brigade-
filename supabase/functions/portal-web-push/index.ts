@@ -192,7 +192,7 @@ async function sendFcmTopic(account: FcmServiceAccount, accessToken: string, top
           default_sound: true,
           default_vibrate_timings: true,
           sound: 'portal_chime',
-          icon: 'ic_launcher',
+          // Use the installed app's default notification icon.
           tag: notifTag,
         },
       },
