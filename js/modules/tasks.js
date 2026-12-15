@@ -234,6 +234,10 @@ var _myTasksScopeFilter = 'me';      // 'me' | 'all'
 var _myTasksStatusFilter = 'open';   // 'open' | 'completed' | 'overdue' | 'late' | 'near' | 'all'
 var _myTasksProjectFilter = 'all';   // 'all' | <projectName>
 var _myTasksAssigneeFilter = 'all';  // 'all' | <assigneeName>
+var _myTasksSortBy = null;           // null | 'priority' | 'due'
+var _myTasksSortDir = null;          // null | 'asc' | 'desc'
+var _projListSortBy = null;          // null | 'priority' | 'due'
+var _projListSortDir = null;         // null | 'asc' | 'desc'
 var _projectProgressFilter = 'all';  // 'all' | '25' | '50' | '75' | '100'
 var _projectMemberFilter   = 'all';  // 'all' | <memberName>
 var _projectSearchQuery    = '';
@@ -265,6 +269,10 @@ function resetTasksFiltersToDefault() {
   _myTasksStatusFilter   = 'open';
   _myTasksProjectFilter  = 'all';
   _myTasksAssigneeFilter = 'all';
+  _myTasksSortBy         = null;
+  _myTasksSortDir        = null;
+  _projListSortBy        = null;
+  _projListSortDir       = null;
   _taskSearchQuery       = '';
   _projectProgressFilter = 'all';
   _projectMemberFilter   = 'all';
@@ -3472,10 +3480,13 @@ function renderTasksListView(projectName) {
     sectionTaskMap[(match || fallback).id].push(t);
   });
 
-  var html = '<div class="proj-list-wrapper">';
+  var html = '<div class="proj-list-wrapper">' +
+    '<p class="proj-list-sort-status task-sort-sr-only" role="status"></p>';
 
-  sections.forEach(function(sec) {
-    var secTasks = sectionTaskMap[sec.id] || [];
+  sections.forEach(function(sec, secIdx) {
+    var secTasksRaw = sectionTaskMap[sec.id] || [];
+    var secTaskEntries = sortTaskEntriesForList(secTasksRaw, _projListSortBy, _projListSortDir);
+    var projTableId = 'proj-list-table-' + secIdx;
 
     html += '<div class="proj-list-group" data-group-status="' + sec.key + '">' +
       '<div class="proj-list-group-header">' +
@@ -3483,7 +3494,7 @@ function renderTasksListView(projectName) {
           '<svg class="ui-icon-xs proj-list-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>' +
           '<span class="proj-list-group-dot" style="background:' + sec.dotBg + ';"></span>' +
           '<span class="proj-list-group-name">' + escapeHtml(sec.label.toUpperCase()) + '</span>' +
-          '<span class="proj-list-group-count">' + secTasks.length + '</span>' +
+          '<span class="proj-list-group-count">' + secTasksRaw.length + '</span>' +
         '</div>' +
         '<button type="button" class="proj-list-quick-add-btn" onclick="openCreateTaskModal(\'' + sec.key + '\')" title="Add task to ' + sec.label + ' via Quick Add">' +
           '<svg class="ui-icon-xs" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
@@ -3491,23 +3502,26 @@ function renderTasksListView(projectName) {
       '</div>';
 
     html += '<div class="proj-list-table-container">' +
-      '<table class="proj-list-table" role="table">' +
+      '<table class="proj-list-table" id="' + projTableId + '" role="table">' +
+        '<caption class="task-sort-sr-only">' + escapeHtml(sec.label) + ' tasks</caption>' +
         '<thead>' +
           '<tr>' +
-            '<th class="col-name" style="width:38%;">Task Name</th>' +
-            '<th class="col-status" style="width:14%;">Status</th>' +
-            '<th class="col-priority" style="width:12%;">Priority</th>' +
-            '<th class="col-assignee" style="width:18%;">Assignee</th>' +
-            '<th class="col-due" style="width:10%;">Due Date</th>' +
-            '<th class="col-estimate" style="width:8%;">Estimate</th>' +
+            '<th scope="col" class="col-name" style="width:38%;">Task Name</th>' +
+            '<th scope="col" class="col-status" style="width:14%;">Status</th>' +
+            buildTaskSortHeaderHtml('col-priority', 'priority', 'Priority', _projListSortBy, _projListSortDir, projTableId, ' style="width:12%;"') +
+            '<th scope="col" class="col-assignee" style="width:18%;">Assignee</th>' +
+            buildTaskSortHeaderHtml('col-due', 'due', 'Due Date', _projListSortBy, _projListSortDir, projTableId, ' style="width:10%;"') +
+            '<th scope="col" class="col-estimate" style="width:8%;">Estimate</th>' +
           '</tr>' +
         '</thead>' +
         '<tbody>';
 
-    if (secTasks.length === 0) {
+    if (secTaskEntries.length === 0) {
       html += '<tr class="proj-list-empty-row"><td colspan="6" style="padding:10px 14px;color:var(--text-muted);font-size:12px;font-style:italic;">No tasks in ' + sec.label + '</td></tr>';
     } else {
-      secTasks.forEach(function(t, idx) {
+      secTaskEntries.forEach(function(entry) {
+        var t = entry.task;
+        var idx = entry.defaultIdx;
         if (!/^[\w-]+$/.test(t.id || '')) return;
         _taskMap[t.id] = t;
         if (typeof window !== 'undefined') {
@@ -3521,6 +3535,8 @@ function renderTasksListView(projectName) {
         var assigneeAvatar = getAssigneeAvatarHtml(t.assignee_name, t.assignee_ic, 22);
 
         var dueDisplay = getTaskDueDisplay(t, pName);
+        var prioRank = getTaskPriorityRank(t.priority);
+        var dueTs = getTaskDueTimestamp(t);
 
         var est = t.estimate || '';
         if (!est && t.description) {
@@ -3538,7 +3554,7 @@ function renderTasksListView(projectName) {
         var isListSubtask = Boolean(t.parent_task_id);
         var listParentTitle = isListSubtask ? getTaskParentTitle(t) : '';
         var safeListParent = listParentTitle ? (typeof escapeHtml === 'function' ? escapeHtml(listParentTitle) : listParentTitle) : '';
-        html += '<tr class="proj-list-row' + (isListSubtask ? ' is-subtask' : '') + '" onclick="openTaskDetail(\'' + t.id + '\')" role="button" tabindex="0">' +
+        html += '<tr class="proj-list-row' + (isListSubtask ? ' is-subtask' : '') + '" data-task-id="' + escapeHtml(t.id) + '" data-sort-index="' + idx + '" data-sort-priority="' + prioRank + '" data-sort-due="' + (dueTs === null ? '' : String(dueTs)) + '" onclick="openTaskDetail(\'' + t.id + '\')" role="button" tabindex="0">' +
           '<td class="col-name">' +
             '<div class="proj-list-cell-name">' +
               '<span class="proj-task-id-badge">' + tidFormatted + '</span>' +
@@ -3583,6 +3599,7 @@ function renderTasksListView(projectName) {
   html += '</div>';
 
   listView.innerHTML = html;
+  wireTaskTableSorting(listView, 'project');
 }
 
 var TASK_CAL_MONTH_NAMES = [
@@ -4999,6 +5016,358 @@ function setMyTasksDisplayMode(mode) {
   renderMyTasksView();
 }
 
+/**
+ * Numeric rank for task priorities (higher number = higher priority).
+ * @param {string} priority
+ * @returns {number}
+ */
+function getTaskPriorityRank(priority) {
+  var p = String(priority || 'medium').trim().toLowerCase();
+  if (p === 'urgent') return 4;
+  if (p === 'high') return 3;
+  if (p === 'low') return 1;
+  return 2;
+}
+
+/**
+ * UTC midnight timestamp (ms) for a task's YYYY-MM-DD due date, or null if undated.
+ * @param {Object} task
+ * @returns {number|null}
+ */
+function getTaskDueTimestamp(task) {
+  var day = getTaskDueDay(task && task.due_date);
+  if (!day) return null;
+  var ts = Date.parse(day + 'T00:00:00Z');
+  return Number.isFinite(ts) ? ts : null;
+}
+
+/**
+ * Computes the next 3-state sort cycle for Priority or Due Date headers.
+ * - Priority: default (null) -> highest first ('desc', ^) -> lowest first ('asc', v) -> default (null)
+ * - Due Date: default (null) -> closest/most upcoming first ('asc', ^) -> latest/furthest first ('desc', v) -> default (null)
+ * @param {string|null} currentBy
+ * @param {string|null} currentDir
+ * @param {string} targetField
+ * @returns {{ sortBy: string|null, sortDir: string|null }}
+ */
+function getNextTaskListSortState(currentBy, currentDir, targetField) {
+  if (targetField === 'priority') {
+    if (currentBy !== 'priority' || !currentDir) {
+      return { sortBy: 'priority', sortDir: 'desc' };
+    }
+    if (currentDir === 'desc') {
+      return { sortBy: 'priority', sortDir: 'asc' };
+    }
+    return { sortBy: null, sortDir: null };
+  }
+  if (targetField === 'due') {
+    if (currentBy !== 'due' || !currentDir) {
+      return { sortBy: 'due', sortDir: 'asc' };
+    }
+    if (currentDir === 'asc') {
+      return { sortBy: 'due', sortDir: 'desc' };
+    }
+    return { sortBy: null, sortDir: null };
+  }
+  return { sortBy: null, sortDir: null };
+}
+
+/**
+ * Comparator used for both task entries and live table rows.
+ * Undated tasks always remain at the bottom when sorting by due date.
+ * @param {{ defaultIdx: number, prioRank: number, dueTs: number|null }} a
+ * @param {{ defaultIdx: number, prioRank: number, dueTs: number|null }} b
+ * @param {string|null} sortBy
+ * @param {string|null} sortDir
+ * @returns {number}
+ */
+function compareTaskSortKeys(a, b, sortBy, sortDir) {
+  if (!sortBy || !sortDir) {
+    return a.defaultIdx - b.defaultIdx;
+  }
+  if (sortBy === 'priority') {
+    if (a.prioRank !== b.prioRank) {
+      return sortDir === 'desc' ? (b.prioRank - a.prioRank) : (a.prioRank - b.prioRank);
+    }
+    return a.defaultIdx - b.defaultIdx;
+  }
+  if (sortBy === 'due') {
+    var aHasDue = a.dueTs !== null;
+    var bHasDue = b.dueTs !== null;
+    if (!aHasDue && !bHasDue) return a.defaultIdx - b.defaultIdx;
+    if (!aHasDue) return 1;
+    if (!bHasDue) return -1;
+    if (a.dueTs !== b.dueTs) {
+      return sortDir === 'asc' ? (a.dueTs - b.dueTs) : (b.dueTs - a.dueTs);
+    }
+    return a.defaultIdx - b.defaultIdx;
+  }
+  return a.defaultIdx - b.defaultIdx;
+}
+
+/**
+ * Returns task entries paired with their original default index, sorted by the active column.
+ * @param {Array<Object>} tasks
+ * @param {string|null} sortBy
+ * @param {string|null} sortDir
+ * @returns {Array<{ task: Object, defaultIdx: number, prioRank: number, dueTs: number|null }>}
+ */
+function sortTaskEntriesForList(tasks, sortBy, sortDir) {
+  var entries = (tasks || []).map(function(t, idx) {
+    return {
+      task: t,
+      defaultIdx: idx,
+      prioRank: getTaskPriorityRank(t && t.priority),
+      dueTs: getTaskDueTimestamp(t)
+    };
+  });
+  if (!sortBy || !sortDir) return entries;
+  return entries.sort(function(a, b) {
+    return compareTaskSortKeys(a, b, sortBy, sortDir);
+  });
+}
+
+/**
+ * Pure helper returning a sorted shallow copy of tasks without mutating input.
+ * @param {Array<Object>} tasks
+ * @param {string|null} sortBy
+ * @param {string|null} sortDir
+ * @returns {Array<Object>}
+ */
+function sortTasksForList(tasks, sortBy, sortDir) {
+  return sortTaskEntriesForList(tasks, sortBy, sortDir).map(function(entry) {
+    return entry.task;
+  });
+}
+
+/**
+ * Builds an accessible sortable <th> containing a full-cell <button> wired via invoker commands.
+ * Visual sort icons (↑↓ / ^ / v) are driven purely by th[aria-sort] in CSS.
+ */
+function buildTaskSortHeaderHtml(colClass, sortField, label, activeSortBy, activeSortDir, tableId, extraAttrs) {
+  var esc = typeof escapeHtml === 'function' ? escapeHtml : function(s) { return String(s || ''); };
+  var ariaSortAttr = '';
+  if (activeSortBy === sortField && (activeSortDir === 'asc' || activeSortDir === 'desc')) {
+    ariaSortAttr = ' aria-sort="' + (activeSortDir === 'asc' ? 'ascending' : 'descending') + '"';
+  }
+  var attrs = extraAttrs || '';
+  return '<th scope="col" class="' + esc(colClass) + ' task-sortable-th" data-sort-field="' + esc(sortField) + '"' + ariaSortAttr + attrs + '>'
+    + '<button type="button" class="task-sort-btn" data-no-debounce commandfor="' + esc(tableId) + '" command="--sort" data-sort-field="' + esc(sortField) + '" aria-description="Sortable">'
+    +   '<span class="task-sort-label">' + esc(label) + '</span>'
+    +   '<span class="task-sort-icon" aria-hidden="true">'
+    +     '<svg class="task-sort-svg task-sort-icon-none" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13V3M5 3L2.5 5.5M5 3L7.5 5.5"/><path d="M11 3v10M11 13l-2.5-2.5M11 13l2.5-2.5"/></svg>'
+    +     '<svg class="task-sort-svg task-sort-icon-up" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 10 8 6 12 10"/></svg>'
+    +     '<svg class="task-sort-svg task-sort-icon-down" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>'
+    +   '</span>'
+    + '</button>'
+    + '</th>';
+}
+
+/**
+ * Reorders existing <tr> elements in place inside <tbody> without rebuilding DOM nodes.
+ * Uses moveBefore() when supported with append() fallback.
+ */
+function reorderTableRows(tbody, orderedRows) {
+  if (!tbody || !orderedRows || !orderedRows.length) return;
+  var useMoveBefore = typeof Element !== 'undefined' &&
+    Element.prototype &&
+    Object.hasOwn(Element.prototype, 'moveBefore') &&
+    typeof tbody.moveBefore === 'function';
+  orderedRows.forEach(function(row) {
+    if (useMoveBefore) {
+      tbody.moveBefore(row, null);
+    } else if (typeof tbody.append === 'function') {
+      tbody.append(row);
+    } else if (typeof tbody.appendChild === 'function') {
+      tbody.appendChild(row);
+    }
+  });
+}
+
+function getTaskSortStatusMessage(sortBy, sortDir, count) {
+  var unit = count === 1 ? 'task' : 'tasks';
+  if (!sortBy || !sortDir) {
+    return 'Default task order restored, ' + count + ' ' + unit;
+  }
+  if (sortBy === 'priority') {
+    return 'Sorted by Priority, ' + (sortDir === 'desc' ? 'highest to lowest' : 'lowest to highest') + ', ' + count + ' ' + unit;
+  }
+  if (sortBy === 'due') {
+    return 'Sorted by Due Date, ' + (sortDir === 'asc' ? 'closest first' : 'furthest first') + ', ' + count + ' ' + unit;
+  }
+  return 'Default task order restored, ' + count + ' ' + unit;
+}
+
+/**
+ * Applies sort state in-place to an existing task <table> (updating th[aria-sort] and moving <tr> nodes).
+ * @param {HTMLTableElement} table
+ * @param {string|null} sortBy
+ * @param {string|null} sortDir
+ * @returns {number} Number of sortable rows in the table
+ */
+function applyTaskTableDomSort(table, sortBy, sortDir) {
+  if (!table || typeof table.querySelectorAll !== 'function') return 0;
+
+  var headers = table.querySelectorAll('thead th.task-sortable-th');
+  headers.forEach(function(th) {
+    var field = th.getAttribute('data-sort-field');
+    if (sortBy && sortDir && field === sortBy) {
+      th.setAttribute('aria-sort', sortDir === 'asc' ? 'ascending' : 'descending');
+    } else {
+      th.removeAttribute('aria-sort');
+    }
+  });
+
+  var tbody = (table.tBodies && table.tBodies[0]) || table.querySelector('tbody');
+  if (!tbody) return 0;
+
+  var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr[data-sort-index]'));
+  if (!rows.length) return 0;
+
+  var keyed = rows.map(function(row) {
+    var idxVal = parseInt(row.getAttribute('data-sort-index'), 10);
+    var prioVal = parseInt(row.getAttribute('data-sort-priority'), 10);
+    var dueRaw = row.getAttribute('data-sort-due');
+    var dueVal = (dueRaw !== null && dueRaw !== '') ? Number(dueRaw) : null;
+    return {
+      row: row,
+      defaultIdx: Number.isFinite(idxVal) ? idxVal : 0,
+      prioRank: Number.isFinite(prioVal) ? prioVal : 2,
+      dueTs: (dueVal !== null && Number.isFinite(dueVal)) ? dueVal : null
+    };
+  });
+
+  keyed.sort(function(a, b) {
+    return compareTaskSortKeys(a, b, sortBy, sortDir);
+  });
+
+  var sortedRows = keyed.map(function(item) { return item.row; });
+  table._latestSortRows = sortedRows;
+  var prefersReducedMotion = (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+
+  if (!prefersReducedMotion && sortedRows.length > 1 && sortedRows.length <= 150 && typeof table.startViewTransition === 'function') {
+    table.classList.add('is-sorting');
+    try {
+      var transition = table.startViewTransition(function() {
+        reorderTableRows(tbody, table._latestSortRows || sortedRows);
+      });
+      table._activeSortTransition = transition;
+      if (transition && transition.finished && typeof transition.finished.finally === 'function') {
+        transition.finished.finally(function() {
+          if (table._activeSortTransition === transition) {
+            table.classList.remove('is-sorting');
+            table._activeSortTransition = null;
+          }
+        });
+      } else {
+        table.classList.remove('is-sorting');
+        table._activeSortTransition = null;
+      }
+    } catch (_) {
+      table.classList.remove('is-sorting');
+      table._activeSortTransition = null;
+      reorderTableRows(tbody, table._latestSortRows || sortedRows);
+    }
+  } else {
+    table._activeSortTransition = null;
+    reorderTableRows(tbody, table._latestSortRows || sortedRows);
+  }
+
+  return sortedRows.length;
+}
+
+function handleMyTasksSortToggle(field, rootTable) {
+  var next = getNextTaskListSortState(_myTasksSortBy, _myTasksSortDir, field);
+  _myTasksSortBy = next.sortBy;
+  _myTasksSortDir = next.sortDir;
+
+  var table = rootTable || (typeof document !== 'undefined' ? document.getElementById('my-tasks-list-table') : null);
+  if (!table) return next;
+
+  var rowCount = applyTaskTableDomSort(table, _myTasksSortBy, _myTasksSortDir);
+  var card = typeof table.closest === 'function' ? table.closest('.my-tasks-table-card') : null;
+  var statusEl = card ? card.querySelector('.my-tasks-sort-status') : null;
+  if (statusEl) {
+    statusEl.textContent = getTaskSortStatusMessage(_myTasksSortBy, _myTasksSortDir, rowCount);
+  }
+  return next;
+}
+
+function handleProjectListSortToggle(field, rootContainer) {
+  var next = getNextTaskListSortState(_projListSortBy, _projListSortDir, field);
+  _projListSortBy = next.sortBy;
+  _projListSortDir = next.sortDir;
+
+  var wrapper = rootContainer || (typeof document !== 'undefined' ? document.querySelector('.proj-list-wrapper') : null);
+  if (!wrapper || typeof wrapper.querySelectorAll !== 'function') return next;
+
+  var tables = wrapper.querySelectorAll('.proj-list-table');
+  var totalRows = 0;
+  tables.forEach(function(tbl) {
+    totalRows += applyTaskTableDomSort(tbl, _projListSortBy, _projListSortDir);
+  });
+
+  var statusEl = wrapper.querySelector('.proj-list-sort-status');
+  if (statusEl) {
+    statusEl.textContent = getTaskSortStatusMessage(_projListSortBy, _projListSortDir, totalRows);
+  }
+  return next;
+}
+
+/**
+ * Wires invoker command listeners (with click fallback for older browsers) on sortable task tables.
+ * @param {HTMLElement} root
+ * @param {'mytasks'|'project'} context
+ */
+function wireTaskTableSorting(root, context) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  var selector = context === 'project' ? '.proj-list-table' : '.my-tasks-table';
+  var tables = root.querySelectorAll(selector);
+  if (!tables || !tables.length) return;
+
+  var supportsInvokerCommands = (
+    typeof HTMLButtonElement !== 'undefined' &&
+    HTMLButtonElement.prototype &&
+    ('commandForElement' in HTMLButtonElement.prototype)
+  );
+
+  tables.forEach(function(table) {
+    if (!table || table._sortWired || typeof table.addEventListener !== 'function') return;
+    table._sortWired = true;
+
+    var activateSort = function(btn) {
+      if (!btn || typeof btn.getAttribute !== 'function') return;
+      var field = btn.getAttribute('data-sort-field');
+      if (!field) return;
+      if (context === 'project') {
+        var wrapper = typeof table.closest === 'function' ? table.closest('.proj-list-wrapper') : root;
+        handleProjectListSortToggle(field, wrapper);
+      } else {
+        handleMyTasksSortToggle(field, table);
+      }
+    };
+
+    table.addEventListener('command', function(e) {
+      if (e && e.command === '--sort' && e.source) {
+        activateSort(e.source);
+      }
+    });
+
+    if (!supportsInvokerCommands) {
+      var btns = table.querySelectorAll('thead button[command="--sort"]');
+      btns.forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          activateSort(btn);
+        });
+      });
+    }
+  });
+}
+
 function buildMyTasksListHtml(filtered) {
   var esc = typeof escapeHtml === 'function' ? escapeHtml : function(s) { return String(s || ''); };
   var html = '<div class="projects-table-card my-tasks-card my-tasks-table-card">';
@@ -5014,25 +5383,29 @@ function buildMyTasksListHtml(filtered) {
       + '</div>'
       + '</div>';
   } else {
+    var orderedEntries = sortTaskEntriesForList(filtered, _myTasksSortBy, _myTasksSortDir);
     html += '<div class="my-tasks-table-container" tabindex="0" role="region" aria-label="Tasks list">'
-      + '<table class="my-tasks-table">'
+      + '<table class="my-tasks-table" id="my-tasks-list-table">'
+      + '<caption class="task-sort-sr-only">Tasks list</caption>'
       + '<thead>'
       +   '<tr>'
-      +     '<th class="col-check" aria-label="Completion status"></th>'
-      +     '<th class="col-task">Task</th>'
-      +     '<th class="col-status">Status</th>'
-      +     '<th class="col-project">Project</th>'
-      +     '<th class="col-id">ID</th>'
-      +     '<th class="col-priority">Priority</th>'
-      +     '<th class="col-assignee">Assignee</th>'
-      +     '<th class="col-due">Due Date</th>'
-      +     '<th class="col-estimate">Estimate</th>'
-      +     '<th class="col-actions" aria-label="Actions"></th>'
+      +     '<th scope="col" class="col-check" aria-label="Completion status"></th>'
+      +     '<th scope="col" class="col-task">Task</th>'
+      +     '<th scope="col" class="col-status">Status</th>'
+      +     '<th scope="col" class="col-project">Project</th>'
+      +     '<th scope="col" class="col-id">ID</th>'
+      +     buildTaskSortHeaderHtml('col-priority', 'priority', 'Priority', _myTasksSortBy, _myTasksSortDir, 'my-tasks-list-table')
+      +     '<th scope="col" class="col-assignee">Assignee</th>'
+      +     buildTaskSortHeaderHtml('col-due', 'due', 'Due Date', _myTasksSortBy, _myTasksSortDir, 'my-tasks-list-table')
+      +     '<th scope="col" class="col-estimate">Estimate</th>'
+      +     '<th scope="col" class="col-actions" aria-label="Actions"></th>'
       +   '</tr>'
       + '</thead>'
       + '<tbody>';
 
-    filtered.forEach(function(t, idx) {
+    orderedEntries.forEach(function(entry) {
+      var t = entry.task;
+      var idx = entry.defaultIdx;
       if (!/^[\w-]+$/.test(String(t.id || ''))) return;
       _taskMap[t.id] = t;
       if (typeof window !== 'undefined') {
@@ -5084,7 +5457,7 @@ function buildMyTasksListHtml(filtered) {
       var isSubtaskRow = Boolean(t.parent_task_id);
       var parentTitleRow = isSubtaskRow ? getTaskParentTitle(t) : '';
       var subtaskMarkerHtml = '<span class="my-tasks-subtask-marker" title="Subtask" aria-hidden="true"><svg class="ui-icon-xs" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg></span>';
-      html += '<tr class="my-tasks-table-row my-tasks-row' + (isSubtaskRow ? ' is-subtask' : '') + '" data-task-id="' + esc(t.id) + '" onclick="openTaskDetail(this.getAttribute(\'data-task-id\'))">'
+      html += '<tr class="my-tasks-table-row my-tasks-row' + (isSubtaskRow ? ' is-subtask' : '') + '" data-task-id="' + esc(t.id) + '" data-sort-index="' + idx + '" data-sort-priority="' + entry.prioRank + '" data-sort-due="' + (entry.dueTs === null ? '' : String(entry.dueTs)) + '" onclick="openTaskDetail(this.getAttribute(\'data-task-id\'))">'
         + '<td class="col-check" onclick="event.stopPropagation()">'
         +   (isSubtaskRow ? subtaskMarkerHtml : '<input type="checkbox" class="task-checkbox my-tasks-checkbox" ' + (isDone ? 'checked ' : '') + 'onclick="toggleTaskCheckbox(\'' + esc(t.id) + '\', event)" aria-label="Toggle task status" />')
         + '</td>'
@@ -5133,7 +5506,8 @@ function buildMyTasksListHtml(filtered) {
         + '</tr>';
     });
 
-    html += '</tbody></table></div>';
+    html += '</tbody></table></div>'
+      + '<p class="my-tasks-sort-status task-sort-sr-only" role="status"></p>';
   }
 
   html += '</div>';
@@ -5289,6 +5663,7 @@ function renderMyTasksView(bodyOnly) {
       }
       if (_myTasksDisplayMode === 'board') setupKanbanDragAndDrop();
       if (_myTasksDisplayMode === 'calendar') wireTaskCalendarToolbarKeys(existingBody);
+      if (_myTasksDisplayMode === 'list') wireTaskTableSorting(existingBody, 'mytasks');
       return;
     }
   }
@@ -5382,6 +5757,7 @@ function renderMyTasksView(bodyOnly) {
   container.innerHTML = html;
   if (_myTasksDisplayMode === 'board') setupKanbanDragAndDrop();
   if (_myTasksDisplayMode === 'calendar') wireTaskCalendarToolbarKeys(container);
+  if (_myTasksDisplayMode === 'list') wireTaskTableSorting(container, 'mytasks');
   syncTasksBoardViewportLock();
 }
 
@@ -10770,6 +11146,13 @@ window.setMyTasksStatusFilter     = setMyTasksStatusFilter;
 window.setMyTasksProjectFilter    = setMyTasksProjectFilter;
 window.resetMyTasksFilters        = resetMyTasksFilters;
 window.resetTasksFiltersToDefault = resetTasksFiltersToDefault;
+window.getTaskPriorityRank        = getTaskPriorityRank;
+window.getTaskDueTimestamp        = getTaskDueTimestamp;
+window.getNextTaskListSortState   = getNextTaskListSortState;
+window.sortTasksForList           = sortTasksForList;
+window.handleMyTasksSortToggle    = handleMyTasksSortToggle;
+window.handleProjectListSortToggle = handleProjectListSortToggle;
+window.wireTaskTableSorting       = wireTaskTableSorting;
   window.openAddProjectModal        = openAddProjectModal;
   window.renderProjectsView         = renderProjectsView;
   window.openProjectBoard           = openProjectBoard;
@@ -11192,6 +11575,23 @@ if (typeof module !== 'undefined' && module.exports) {
     getFilteredMyTasks,
     buildMyTasksListHtml,
     buildMyTasksBoardHtml,
+    getTaskPriorityRank,
+    getTaskDueTimestamp,
+    getNextTaskListSortState,
+    sortTasksForList,
+    sortTaskEntriesForList,
+    buildTaskSortHeaderHtml,
+    handleMyTasksSortToggle,
+    handleProjectListSortToggle,
+    wireTaskTableSorting,
+    get _myTasksSortBy() { return _myTasksSortBy; },
+    set _myTasksSortBy(v) { _myTasksSortBy = v; },
+    get _myTasksSortDir() { return _myTasksSortDir; },
+    set _myTasksSortDir(v) { _myTasksSortDir = v; },
+    get _projListSortBy() { return _projListSortBy; },
+    set _projListSortBy(v) { _projListSortBy = v; },
+    get _projListSortDir() { return _projListSortDir; },
+    set _projListSortDir(v) { _projListSortDir = v; },
     get _projectDisplayModeValue() { return _projectDisplayMode; },
     set _projectDisplayModeValue(v) { _projectDisplayMode = v; },
     get _myTasksDisplayMode() { return _myTasksDisplayMode; },

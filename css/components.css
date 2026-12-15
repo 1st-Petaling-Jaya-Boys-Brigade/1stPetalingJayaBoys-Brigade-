@@ -4866,7 +4866,25 @@ body.tasks-board-viewport-lock .task-col-add-status-wrapper {
   background: rgba(245, 197, 66, 0.08);
 }
 
+.my-tasks-table-card,
+.proj-list-wrapper {
+  position: relative;
+}
+
+.task-sort-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 .my-tasks-table-container {
+  position: relative;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   max-width: 100%;
@@ -4932,6 +4950,127 @@ body.tasks-board-viewport-lock .task-col-add-status-wrapper {
   position: sticky;
   top: 0;
   z-index: 2;
+}
+
+.my-tasks-table th:has(> .task-sort-btn) {
+  padding: 0;
+}
+
+.task-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 29px;
+  padding: 7px 7px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.task-sort-label {
+  white-space: nowrap;
+}
+
+.task-sort-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  opacity: 0.65;
+  transition: opacity 0.15s ease;
+}
+
+.task-sort-svg {
+  display: none;
+  flex-shrink: 0;
+}
+
+/* Unsorted default: show ↑↓ */
+.task-sortable-th:not([aria-sort]) .task-sort-icon-none {
+  display: inline-block;
+}
+
+/* Active sorted state driven purely by th[aria-sort] */
+.task-sortable-th[aria-sort] .task-sort-btn {
+  color: var(--text-primary);
+}
+
+.task-sortable-th[aria-sort] .task-sort-icon {
+  opacity: 0.9;
+}
+
+.task-sortable-th[data-sort-field='priority'][aria-sort='descending'] .task-sort-icon-up,
+.task-sortable-th[data-sort-field='due'][aria-sort='ascending'] .task-sort-icon-up {
+  display: inline-block;
+}
+
+.task-sortable-th[data-sort-field='priority'][aria-sort='ascending'] .task-sort-icon-down,
+.task-sortable-th[data-sort-field='due'][aria-sort='descending'] .task-sort-icon-down {
+  display: inline-block;
+}
+
+@media (hover: hover) {
+  .task-sort-btn:hover {
+    background: var(--bg-card-hover);
+    color: var(--text-primary);
+  }
+
+  .task-sort-btn:hover .task-sort-icon {
+    opacity: 0.95;
+  }
+}
+
+.task-sort-btn:active {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.task-sort-btn:focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: -2px !important;
+}
+
+[data-theme='light'] .task-sortable-th[aria-sort] .task-sort-btn {
+  color: #0f172a;
+}
+
+@media (hover: hover) {
+  [data-theme='light'] .task-sort-btn:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+  }
+}
+
+[data-theme='light'] .task-sort-btn:active {
+  background: #cbd5e1;
+  color: #0f172a;
+}
+
+@supports (view-transition-name: match-element) {
+  .my-tasks-table.is-sorting tbody tr,
+  .proj-list-table.is-sorting tbody tr {
+    view-transition-name: match-element;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none;
+  }
 }
 
 .my-tasks-table td {
@@ -11070,6 +11209,15 @@ body.light-theme .tb-mention-pill,
     white-space: nowrap;
   }
 
+  .my-tasks-table th:has(> .task-sort-btn) {
+    padding: 0;
+  }
+
+  .my-tasks-table .task-sort-btn {
+    padding: 6px 6px;
+    min-height: 28px;
+  }
+
   .my-tasks-table td.col-check,
   .my-tasks-table td.col-actions,
   .my-tasks-table th.col-check,
@@ -15959,6 +16107,7 @@ body.light-theme .tb-mention-pill,
   }
 }
 .proj-list-table-container {
+  position: relative;
   overflow-x: auto;
   width: 100%;
   -webkit-overflow-scrolling: touch;
@@ -15979,6 +16128,13 @@ body.light-theme .tb-mention-pill,
   letter-spacing: 0.5px;
   border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
   white-space: nowrap;
+}
+.proj-list-table th:has(> .task-sort-btn) {
+  padding: 0;
+}
+.proj-list-table .task-sort-btn {
+  padding: 8px 12px;
+  min-height: 31px;
 }
 .proj-list-row {
   cursor: pointer;
