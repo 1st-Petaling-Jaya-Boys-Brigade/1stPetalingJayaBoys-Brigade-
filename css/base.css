@@ -48,6 +48,106 @@ textarea,
   -webkit-tap-highlight-color: transparent;
 }
 
+/* ── Global Interactive Button & Control States (Zero-Specificity Baseline) ── */
+:where(
+  button,
+  [role='button'],
+  [role='tab'],
+  a.portal-btn,
+  a.submit-btn,
+  a.btn,
+  input[type='button'],
+  input[type='submit'],
+  input[type='reset']
+) {
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease,
+    box-shadow 0.14s ease,
+    filter 0.14s ease,
+    opacity 0.14s ease,
+    scale 0.12s cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+:is(
+  button,
+  [role='button'],
+  [role='tab'],
+  a.portal-btn,
+  a.submit-btn,
+  a.btn,
+  input[type='button'],
+  input[type='submit'],
+  input[type='reset']
+):is(:disabled, [aria-disabled='true'], .btn-locked) {
+  cursor: not-allowed;
+}
+
+:is(button, [role='button'], a.portal-btn, a.submit-btn, a.btn):is(.btn-loading, [aria-busy='true']) {
+  cursor: wait;
+}
+
+@media (hover: hover) {
+  :where(
+    button,
+    a.portal-btn,
+    a.submit-btn,
+    a.btn,
+    input[type='button'],
+    input[type='submit'],
+    input[type='reset']
+  ):where(:not(:disabled, [aria-disabled='true'], .btn-loading, .btn-locked, .btn-equipped):hover) {
+    filter: brightness(1.12);
+  }
+
+  :where([data-theme='light'])
+    :where(
+      button,
+      a.portal-btn,
+      a.submit-btn,
+      a.btn,
+      input[type='button'],
+      input[type='submit'],
+      input[type='reset']
+    ):where(:not(:disabled, [aria-disabled='true'], .btn-loading, .btn-locked, .btn-equipped):hover) {
+    filter: brightness(0.94);
+  }
+}
+
+:where(
+  button,
+  a.portal-btn,
+  a.submit-btn,
+  a.btn,
+  input[type='button'],
+  input[type='submit'],
+  input[type='reset']
+):where(:not(:disabled, [aria-disabled='true'], .btn-loading, .btn-locked, .btn-equipped):active) {
+  scale: 0.97;
+  filter: brightness(0.86);
+}
+
+:where([data-theme='light'])
+  :where(
+    button,
+    a.portal-btn,
+    a.submit-btn,
+    a.btn,
+    input[type='button'],
+    input[type='submit'],
+    input[type='reset']
+  ):where(:not(:disabled, [aria-disabled='true'], .btn-loading, .btn-locked, .btn-equipped):active) {
+  scale: 0.97;
+  filter: brightness(0.84);
+}
+
+:where([role='button']:not(tr), [role='tab']):where(:not(:disabled, [aria-disabled='true'], .btn-loading):active) {
+  scale: 0.985;
+}
+
 /* Prevent iOS Safari Automatic Viewport Zoom on Form Inputs */
 @media (max-width: 768px) {
   input[type='text'],
@@ -385,6 +485,19 @@ textarea,
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  :is(
+    button,
+    [role='button'],
+    [role='tab'],
+    a.portal-btn,
+    a.submit-btn,
+    a.btn,
+    input[type='button'],
+    input[type='submit'],
+    input[type='reset']
+  ):active {
+    scale: 1 !important;
   }
 }
 

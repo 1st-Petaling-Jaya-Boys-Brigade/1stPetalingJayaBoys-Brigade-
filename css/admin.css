@@ -107,15 +107,15 @@
   height: 100%;
 }
 
-.admin-count-btn:active {
-  transform: scale(0.92);
-}
-
 @media (hover: hover) {
   .admin-count-btn:hover {
     background: var(--bg-card-hover);
     border-color: var(--border-focus);
   }
+}
+
+.admin-count-btn:active {
+  scale: 0.92;
 }
 
 .admin-count-display {
@@ -147,15 +147,15 @@
   touch-action: manipulation;
 }
 
-.adm-sort-btn:active {
-  transform: scale(0.95);
-}
-
 @media (hover: hover) {
   .adm-sort-btn:hover {
     border-color: var(--accent);
     color: var(--gold);
   }
+}
+
+.adm-sort-btn:active {
+  scale: 0.95;
 }
 
 .active-sort {
@@ -179,16 +179,17 @@
   margin-bottom: 8px;
 }
 
-.adm-section-btn:active {
-  transform: scale(0.98);
-}
-
 @media (hover: hover) {
   .adm-section-btn:hover {
     border-color: var(--border-focus);
     background: var(--bg-card-hover);
     transform: translateY(-1px);
   }
+}
+
+.adm-section-btn:active {
+  scale: 0.985;
+  transform: translateY(0);
 }
 
 .adm-section-btn.active-section {
@@ -377,8 +378,21 @@
   color: var(--red);
   font: 600 12px var(--font-body);
   border: none;
+  border-radius: 6px;
   padding: 9px;
   cursor: pointer;
+  transition: var(--transition-fast);
+}
+@media (hover: hover) {
+  .badge-remove-squad:hover {
+    background: rgba(239, 68, 68, 0.12);
+    filter: none;
+  }
+}
+.badge-remove-squad:active {
+  background: rgba(239, 68, 68, 0.22);
+  scale: 0.95;
+  filter: none;
 }
 @media (max-width: 640px) {
   .badge-admin-tabs { gap: 4px; }
@@ -419,15 +433,15 @@
   transition: var(--transition-smooth);
 }
 
-.adm-subtab:active {
-  transform: scale(0.96);
-}
-
 @media (hover: hover) {
   .adm-subtab:hover {
     color: var(--gold);
     border-color: var(--accent);
   }
+}
+
+.adm-subtab:active {
+  scale: 0.96;
 }
 
 .active-subtab {
@@ -456,15 +470,15 @@
   transition: var(--transition-smooth);
 }
 
-.adm-dept-tab:active {
-  transform: scale(0.96);
-}
-
 @media (hover: hover) {
   .adm-dept-tab:hover {
     color: var(--gold);
     border-color: var(--accent);
   }
+}
+
+.adm-dept-tab:active {
+  scale: 0.96;
 }
 
 .active-dept-tab {
@@ -593,10 +607,17 @@
 }
 
 @media (hover: hover) {
-  .adm-view-btn:hover:not(.active) {
+  .adm-view-btn:where(:not(.active)):hover {
     color: var(--text-primary);
     background: var(--surface-tint);
+    filter: none;
   }
+}
+
+.adm-view-btn:active {
+  scale: 0.96;
+  background: var(--surface-tint-hover);
+  filter: brightness(0.88);
 }
 
 .adm-view-btn.active {
@@ -1986,6 +2007,20 @@ html:has(#edit-member-modal.active),
   color: var(--text-primary) !important;
 }
 
+@media (hover: hover) {
+  .adm-top-filter-btn:hover,
+  .adm-top-sort-btn:hover {
+    border-color: var(--border-hover) !important;
+    color: var(--text-primary) !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  }
+}
+
+.adm-top-filter-btn:active,
+.adm-top-sort-btn:active {
+  scale: 0.97;
+}
+
 /* Flyout Submenu Structure */
 .adm-menu-item-with-submenu {
   position: relative;
@@ -2704,6 +2739,21 @@ html:has(#edit-member-modal.active),
   cursor: pointer !important;
   margin: 0 !important;
   line-height: 1 !important;
+  transition: var(--transition-smooth);
+}
+
+@media (hover: hover) {
+  .gf-btn-preview:hover:not(:disabled),
+  .gf-btn-save:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+  }
+}
+
+.gf-btn-preview:active:not(:disabled),
+.gf-btn-save:active:not(:disabled) {
+  scale: 0.97;
+  transform: translateY(0);
 }
 
 .gf-btn-preview {
@@ -3355,6 +3405,43 @@ html:has(#edit-member-modal.active),
   background: #fff;
   color: #475569;
   cursor: zoom-in;
+  transition: var(--transition-fast);
+}
+
+@media (hover: hover) {
+  .form-signature-thumb:hover {
+    border-color: var(--accent);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+    filter: none;
+  }
+}
+
+.form-signature-thumb:active {
+  scale: 0.97;
+  filter: none;
+}
+
+/* Tactile press feedback for clickable admin rows, cards, pills, and menu rows */
+.admin-row:active,
+.adm-create-form-card:active,
+.adm-create-resource-card:active,
+.adm-resource-card:active,
+.adm-menu-item-row:active,
+.adm-overview-pill:active,
+.sfp-option:active {
+  scale: 0.985;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-row:active,
+  .adm-create-form-card:active,
+  .adm-create-resource-card:active,
+  .adm-resource-card:active,
+  .adm-menu-item-row:active,
+  .adm-overview-pill:active,
+  .sfp-option:active {
+    scale: 1 !important;
+  }
 }
 
 .form-signature-thumb:is(:hover, :focus-visible) {

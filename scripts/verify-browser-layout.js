@@ -1241,7 +1241,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215c'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215d'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1256,7 +1256,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261215c'
+          remotePortalVersion: '20261215d'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1287,7 +1287,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261215c',
+      portalVersion: '20261215d',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -8572,6 +8572,152 @@ async function getJson(url) {
       projSubVisible: true
     }, 'Assigned legacy subtasks must appear in Tasks List/Board/Calendar with Subtask badge, parent title, brief open & Project Include Subtasks toggle');
     console.log('  ✔ Assigned subtasks visibility in Projects & Tasks -> Tasks (List/Board/Calendar) & Project Include Subtasks verified in Edge');
+
+
+    // ── Button Hover & Click/Press (:active) States Verification (Light & Dark Themes) ──
+    await sendCmd('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 860,
+      deviceScaleFactor: 1,
+      mobile: false
+    });
+    await sendCmd('DOM.enable');
+    await sendCmd('CSS.enable');
+    const setupBtnHarness = await sendCmd('Runtime.evaluate', {
+      expression: `(() => {
+        const old = document.getElementById('edge-btn-state-harness');
+        if (old) old.remove();
+        const wrap = document.createElement('div');
+        wrap.id = 'edge-btn-state-harness';
+        wrap.style.cssText = 'position:fixed;top:12px;left:12px;z-index:99999;display:flex;gap:8px;padding:12px;background:var(--bg-card);';
+        wrap.innerHTML = [
+          '<button type="button" data-btn-test="submit-gold" class="submit-btn gold" style="width:auto;margin:0;">Save</button>',
+          '<button type="button" data-btn-test="portal-sec" class="portal-btn portal-btn-secondary">Cancel</button>',
+          '<button type="button" data-btn-test="portal-danger" class="portal-btn-sm portal-btn-danger">Delete</button>',
+          '<button type="button" data-btn-test="task-sec" class="task-secondary-btn">Reset</button>',
+          '<button type="button" data-btn-test="view-tab" class="view-toggle-btn">Board</button>',
+          '<button type="button" data-btn-test="theme-btn" class="theme-toggle-btn">Theme</button>',
+          '<button type="button" data-btn-test="inline-raw" style="background:var(--bg-card-subtle);border:1px solid var(--border-card);color:var(--text-primary);padding:8px 14px;border-radius:8px;">Refresh</button>',
+          '<button type="button" data-btn-test="disabled-btn" class="portal-btn portal-btn-primary" disabled>Locked</button>'
+        ].join('');
+        document.body.appendChild(wrap);
+        return document.documentElement.getAttribute('data-theme') || 'dark';
+      })()`,
+      returnByValue: true
+    });
+    const origThemeForBtns = setupBtnHarness.result.value;
+    try {
+      const { root } = await sendCmd('DOM.getDocument', { depth: -1 });
+      const testKeys = ['submit-gold', 'portal-sec', 'portal-danger', 'task-sec', 'view-tab', 'theme-btn', 'inline-raw', 'disabled-btn'];
+      const nodeIds = {};
+      for (const k of testKeys) {
+        const q = await sendCmd('DOM.querySelector', {
+          nodeId: root.nodeId,
+          selector: `#edge-btn-state-harness [data-btn-test="${k}"]`
+        });
+        assert.ok(q.nodeId > 0, `Test button ${k} must exist in DOM`);
+        nodeIds[k] = q.nodeId;
+      }
+
+      const readBtnStyle = async (key) => {
+        const res = await sendCmd('Runtime.evaluate', {
+          expression: `(() => {
+            const el = document.querySelector('#edge-btn-state-harness [data-btn-test="${key}"]');
+            const cs = getComputedStyle(el);
+            return {
+              cursor: cs.cursor,
+              bg: cs.backgroundColor,
+              border: cs.borderTopColor,
+              color: cs.color,
+              shadow: cs.boxShadow,
+              filter: cs.filter,
+              scale: cs.scale,
+              transform: cs.transform
+            };
+          })()`,
+          returnByValue: true
+        });
+        return res.result.value;
+      };
+
+      for (const motion of ['no-preference', 'reduce']) {
+        await sendCmd('Emulation.setEmulatedMedia', {
+          features: [{ name: 'prefers-reduced-motion', value: motion }]
+        });
+        for (const theme of ['dark', 'light']) {
+          await sendCmd('Runtime.evaluate', {
+            expression: `if (typeof themeApply === 'function') themeApply('${theme}', false); else document.documentElement.setAttribute('data-theme', '${theme}');`,
+            returnByValue: true
+          });
+          await new Promise(r => setTimeout(r, 180));
+
+          for (const key of testKeys) {
+            await sendCmd('CSS.forcePseudoState', { nodeId: nodeIds[key], forcedPseudoClasses: [] });
+            await new Promise(r => setTimeout(r, 40));
+            const rest = await readBtnStyle(key);
+
+            await sendCmd('CSS.forcePseudoState', { nodeId: nodeIds[key], forcedPseudoClasses: ['hover'] });
+            await new Promise(r => setTimeout(r, 170));
+            const hov = await readBtnStyle(key);
+
+            await sendCmd('CSS.forcePseudoState', { nodeId: nodeIds[key], forcedPseudoClasses: ['hover', 'active'] });
+            await new Promise(r => setTimeout(r, 170));
+            const act = await readBtnStyle(key);
+
+            await sendCmd('CSS.forcePseudoState', { nodeId: nodeIds[key], forcedPseudoClasses: [] });
+
+            if (key === 'disabled-btn') {
+              assert.strictEqual(rest.cursor, 'not-allowed', `[${motion}/${theme}] Disabled button must use cursor: not-allowed`);
+              assert.strictEqual(hov.filter, rest.filter, `[${motion}/${theme}] Disabled button must not show hover filter`);
+              assert.ok(act.scale === 'none' || act.scale === '1', `[${motion}/${theme}] Disabled button must not scale on click (got ${act.scale})`);
+            } else {
+              assert.strictEqual(rest.cursor, 'pointer', `[${motion}/${theme}] ${key} must use cursor: pointer`);
+              const hoverVisualChanged =
+                hov.bg !== rest.bg ||
+                hov.border !== rest.border ||
+                hov.color !== rest.color ||
+                hov.shadow !== rest.shadow ||
+                hov.filter !== rest.filter ||
+                hov.transform !== rest.transform;
+              assert.ok(hoverVisualChanged, `[${motion}/${theme}] ${key} must show a distinct :hover visual state`);
+              if (motion === 'no-preference') {
+                const scaleVal = parseFloat(act.scale);
+                assert.ok(
+                  Number.isFinite(scaleVal) && scaleVal > 0.85 && scaleVal < 1,
+                  `[${motion}/${theme}] ${key} must apply tactile click scale on :hover:active (got scale=${act.scale})`
+                );
+              } else {
+                assert.ok(
+                  act.scale === '1' || act.scale === 'none',
+                  `[${motion}/${theme}] ${key} must suppress spatial scale under prefers-reduced-motion: reduce (got scale=${act.scale})`
+                );
+              }
+              const activeVisualDistinctFromHover =
+                act.filter !== hov.filter ||
+                act.bg !== hov.bg ||
+                act.shadow !== hov.shadow ||
+                act.border !== hov.border ||
+                act.transform !== hov.transform;
+              assert.ok(
+                activeVisualDistinctFromHover,
+                `[${motion}/${theme}] ${key} :active press must have non-motion visual distinction from :hover`
+              );
+            }
+          }
+        }
+      }
+      console.log('  ✔ All button families (styled, danger, toolbar, theme toggle, classless inline & disabled) verified for hover & active states in Light/Dark & normal/reduced-motion modes');
+    } finally {
+      await sendCmd('Emulation.setEmulatedMedia', { features: [] });
+      await sendCmd('Runtime.evaluate', {
+        expression: `(() => {
+          const el = document.getElementById('edge-btn-state-harness');
+          if (el) el.remove();
+          if (typeof themeApply === 'function') themeApply(${JSON.stringify(origThemeForBtns)}, false);
+        })()`,
+        returnByValue: true
+      });
+    }
 
     await sendCmd('Emulation.clearDeviceMetricsOverride');
 
