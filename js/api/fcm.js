@@ -417,13 +417,18 @@
         var matched = null;
         if (Array.isArray(dir) && dir.length > 0) {
           var lk = cleanKey.toLowerCase();
-          var cleanNum = lk.replace(/[^0-9]/g, '');
+          var isNumericKey = /^\d[\d -]*\d$/.test(lk);
+          var cleanNum = isNumericKey ? lk.replace(/[^0-9]/g, '') : '';
           matched = dir.find(function(m) {
             if (!m) return false;
             var mn = (m.name || '').toLowerCase().trim();
             var me = (m.email || '').toLowerCase().trim();
-            var mic = (m.ic || '').toLowerCase().replace(/[^0-9]/g, '');
-            return mn === lk || me === lk || (cleanNum && mic && mic === cleanNum) || (m.name && m.name.toLowerCase().replace(/\s+/g, '') === lk.replace(/\s+/g, ''));
+            var micRaw = (m.ic || '').toLowerCase().trim();
+            var micIsNumeric = /^\d[\d -]*\d$/.test(micRaw);
+            var mic = micIsNumeric ? micRaw.replace(/[^0-9]/g, '') : '';
+            return mn === lk || me === lk || micRaw === lk ||
+              (cleanNum.length >= 6 && mic && mic === cleanNum) ||
+              (mn && mn.replace(/\s+/g, '') === lk.replace(/\s+/g, ''));
           });
         }
 
@@ -431,9 +436,11 @@
           var memberId = (matched.email || matched.ic || matched.name || '').toLowerCase();
           if (seenMemberKeys.has(memberId)) return;
           seenMemberKeys.add(memberId);
-          var canonicalName = type === 'task_comment'
-            ? matched.email || matched.ic || matched.name
-            : matched.name || matched.email || matched.ic;
+          var preferUniqueIdentity = type === 'task_comment' || type === 'task_assigned' ||
+            type === 'task_due_soon' || type === 'task_overdue';
+          var canonicalName = preferUniqueIdentity
+            ? (matched.email || matched.ic || matched.name)
+            : (matched.name || matched.email || matched.ic);
           var canonicalTopic = getUserTopic(canonicalName);
           if (canonicalTopic && canonicalTopic !== 'user_general') {
             uniqueTopics.add(canonicalTopic);
@@ -468,10 +475,10 @@
         body: cleanSnippet(body, 160),
         tab: tab,
         ...(params.eventId ? { eventId: params.eventId } : {}),
+        ...(typeof params.onSignInRequired === 'function' ? { onSignInRequired: params.onSignInRequired } : {}),
         ...(type === 'task_comment' ? {
           recipientKeys: commentKeys,
-          commentVersion: params.commentVersion,
-          onSignInRequired: params.onSignInRequired
+          commentVersion: params.commentVersion
         } : {})
       });
     } catch (_) {

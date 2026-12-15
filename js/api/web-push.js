@@ -287,19 +287,25 @@
         payload.commentVersion = meta.commentVersion.slice(0, 30);
       }
     }
-    try {
-      const result = await request('notify', payload, 25000);
-      return Boolean(result && ((result.sent || 0) > 0 || (result.fcmSent || 0) > 0));
-    } catch (error) {
-      if (error.status === 401 && memberId === member() && memberEmail === email() &&
-          savedSignIn()?.token === token) {
-        for (const storage of [sessionStorage, localStorage]) {
-          if (read(storage, signInKey)?.token === token) storage.removeItem(signInKey);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const result = await request('notify', payload, 25000);
+        return Boolean(result && ((result.sent || 0) > 0 || (result.fcmSent || 0) > 0));
+      } catch (error) {
+        if (error.status === 401 && memberId === member() && memberEmail === email() &&
+            savedSignIn()?.token === token) {
+          for (const storage of [sessionStorage, localStorage]) {
+            if (read(storage, signInKey)?.token === token) storage.removeItem(signInKey);
+          }
+          meta?.onSignInRequired?.();
+          return false;
         }
-        meta?.onSignInRequired?.();
+        const retryable = !error.status || error.status >= 500;
+        if (!retryable || attempt === 1) return false;
+        await new Promise(resolve => setTimeout(resolve, 600));
       }
-      return false;
     }
+    return false;
   }
 
   async function uploadPaymentProof(order, memberId, proof) {

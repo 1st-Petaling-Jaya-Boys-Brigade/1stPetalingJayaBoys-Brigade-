@@ -2511,7 +2511,13 @@ async function saveSubtaskAssignee(task, ic, name) {
   var patch = { assignee_ic: ic };
   if (legacySubtaskRoute(task.id)) patch.assignee_name = name;
   if (!await saveLinkedSubtaskFields(task, patch)) return false;
-  if (ic) publishTaskAssignment(task);
+  if (ic || name) {
+    var latest = findSubtask(task.id) || task;
+    publishTaskAssignment(Object.assign({}, latest, {
+      assignee_ic: ic || latest.assignee_ic || null,
+      assignee_name: name || latest.assignee_name || null
+    }));
+  }
   return true;
 }
 
@@ -8766,7 +8772,7 @@ async function toggleTaskDetailAssigneeMenu(e) {
   // 2. BACKGROUND REMOTE FETCH WITH 2.0s TIMEOUT RACE
   var client = getSupaClient();
   if (client) {
-    var fetchPromise = client.get('bb_members?select=ic,name,rank,department&order=name.asc');
+    var fetchPromise = client.get('bb_members?select=ic,email,name,rank,department&order=name.asc');
     var timeoutPromise = new Promise(function(resolve) { setTimeout(function() { resolve([]); }, 2000); });
     try {
       var members = await Promise.race([fetchPromise, timeoutPromise]);
@@ -8797,7 +8803,7 @@ function taskAssignmentChanged(before, after) {
 }
 
 function publishTaskAssignment(task) {
-  if (!task?.id || (!task.assignee_ic && !task.assignee_name)) return;
+  if (!task?.id || (!task.assignee_ic && !task.assignee_name)) return Promise.resolve(false);
   var session = typeof sessionGet === 'function' ? sessionGet : function() { return ''; };
   var event = {
     id: task.id,
@@ -8820,19 +8826,36 @@ function publishTaskAssignment(task) {
   var recipients = identities.length ? identities : taskAssigneeTokens(task.assignee_name);
   var actor = [session('ic'), session('email'), session('name')].flatMap(taskAssigneeTokens);
   var targetUsers = Array.from(new Set(recipients.filter(function(value) {
-    return value !== 'unassigned' && !actor.includes(value);
+    return value && value !== 'unassigned';
   })));
-  var dispatch = typeof sendPortalPushNotification === 'function' ? sendPortalPushNotification : null;
+  var selfAssigned = targetUsers.length > 0 && targetUsers.every(function(value) {
+    return actor.includes(value);
+  });
+  var dispatch = typeof sendPortalPushNotification === 'function'
+    ? sendPortalPushNotification
+    : (typeof window !== 'undefined' && typeof window.sendPortalPushNotification === 'function'
+      ? window.sendPortalPushNotification
+      : null);
   if (dispatch && targetUsers.length) {
-    dispatch({
+    var titleText = task.title || 'Task Update';
+    var bodyText = selfAssigned
+      ? ('You assigned yourself a task: ' + titleText)
+      : ((event.creator_name || 'A member') + ' assigned a task: ' + titleText);
+    return Promise.resolve(dispatch({
       type: 'task_assigned',
-      title: 'Task Assigned: ' + task.title,
-      body: (event.creator_name || 'A member') + ' assigned a task: ' + task.title,
+      title: 'Task Assigned: ' + titleText,
+      body: bodyText,
       targetUsers: targetUsers,
       tab: 'tasks',
-      targetId: task.id
-    }).catch(function() {});
+      targetId: task.id,
+      onSignInRequired: function() {
+        if (typeof showToast === 'function') {
+          showToast('Task assigned. Sign out and sign back in to restore mobile push alerts.', 'warning', 7000);
+        }
+      }
+    })).catch(function() { return false; });
   }
+  return Promise.resolve(false);
 }
 
 /**
@@ -9490,6 +9513,8 @@ function closeCreateTaskModal(clearDraft) {
       if (estEl) estEl.value = '';
       var dueEl = modal.querySelector('.new-task-due-input');
       if (dueEl) dueEl.value = '';
+      var assResetEl = modal.querySelector('.new-task-assignee-input');
+      if (assResetEl) assResetEl.value = '';
       var projSelect = modal.querySelector('.new-task-project-select');
       if (projSelect) projSelect.style.display = 'none';
       var projDisplay = modal.querySelector('.new-task-project-display');
@@ -9519,17 +9544,20 @@ async function loadNewTaskAssigneeOptions() {
   }
   if (myName) {
     var myIcVal = (typeof sessionGet === 'function' ? (sessionGet('ic') || sessionGet('email')) : '') || '';
+    var myEmailVal = (typeof sessionGet === 'function' ? sessionGet('email') : '') || '';
     if (typeof isPortalCreator === 'function' && isPortalCreator(myName, myIcVal)) {
       myIcVal = 'jeshuakoh2008@gmail.com';
+      myEmailVal = myEmailVal || 'jeshuakoh2008@gmail.com';
     }
-    membersMap[myName] = { name: myName, ic: myIcVal };
+    membersMap[myName] = { name: myName, ic: myIcVal, email: myEmailVal };
   }
   if (Array.isArray(_cachedDepartmentMembers)) {
     _cachedDepartmentMembers.forEach(function(m) {
       if (m && m.name && isMemberDepartmentRole(m)) {
         if (typeof isDeletedOrTestAccount === 'function' && isDeletedOrTestAccount(m)) return;
-        if (m.name.toLowerCase() === 'jeshua koh') m.ic = 'jeshuakoh2008@gmail.com';
-        membersMap[m.name] = m;
+        var entry = Object.assign({}, m);
+        if (entry.name.toLowerCase() === 'jeshua koh') entry.ic = 'jeshuakoh2008@gmail.com';
+        membersMap[entry.name] = entry;
       }
     });
   }
@@ -9544,17 +9572,32 @@ async function loadNewTaskAssigneeOptions() {
   });
 
   var renderSelect = function(map) {
+    var prevVal = String(sel.value || '').trim();
+    var prevOpt = (sel.selectedIndex >= 0 && sel.options) ? sel.options[sel.selectedIndex] : null;
+    var prevName = prevOpt ? String(prevOpt.getAttribute('data-name') || prevOpt.textContent || '').trim() : '';
+    if (prevName === 'Unassigned') prevName = '';
     sel.innerHTML = '<option value="">Unassigned</option>';
     Object.keys(map).sort().forEach(function(k) {
       var m = map[k];
       var opt = document.createElement('option');
-      var optVal = m.ic || m.name;
+      var optVal = m.ic || m.email || m.name;
       if (m.name && m.name.toLowerCase() === 'jeshua koh') optVal = 'jeshuakoh2008@gmail.com';
       opt.value = optVal;
       opt.setAttribute('data-name', m.name);
       opt.textContent = m.name;
       sel.appendChild(opt);
     });
+    if (prevVal || prevName) {
+      var prevValLower = prevVal.toLowerCase();
+      var prevNameLower = prevName.toLowerCase();
+      var restored = Array.from(sel.options || []).find(function(o) {
+        if (!o || !o.value) return false;
+        var oVal = String(o.value || '').trim().toLowerCase();
+        var oName = String(o.getAttribute('data-name') || o.textContent || '').trim().toLowerCase();
+        return (prevValLower && oVal === prevValLower) || (prevNameLower && oName === prevNameLower);
+      });
+      if (restored) sel.value = restored.value;
+    }
   };
 
   renderSelect(membersMap);
@@ -9562,7 +9605,7 @@ async function loadNewTaskAssigneeOptions() {
   var client = getSupaClient();
   if (client) {
     try {
-      var fetchPromise = client.get('bb_members?select=ic,name,rank,department&order=name.asc');
+      var fetchPromise = client.get('bb_members?select=ic,email,name,rank,department&order=name.asc');
       var timeoutPromise = new Promise(function(resolve) { setTimeout(function() { resolve([]); }, 2000); });
       var members = await Promise.race([fetchPromise, timeoutPromise]);
       if (Array.isArray(members) && members.length) {
@@ -9575,8 +9618,9 @@ async function loadNewTaskAssigneeOptions() {
         eligible.forEach(function(m) {
           if (!m || !m.name) return;
           if (membersMap[m.name] && String(m.ic || '').toLowerCase().startsWith('archived_')) return;
-          if (m.name.toLowerCase() === 'jeshua koh') m.ic = 'jeshuakoh2008@gmail.com';
-          membersMap[m.name] = m;
+          var entry = Object.assign({}, m);
+          if (entry.name.toLowerCase() === 'jeshua koh') entry.ic = 'jeshuakoh2008@gmail.com';
+          membersMap[entry.name] = entry;
         });
         renderSelect(membersMap);
       }
@@ -9810,8 +9854,11 @@ async function handleCreateTaskSubmit(e) {
     return;
   }
 
-  var assigneeIc = assEl ? assEl.value : '';
-  var assigneeName = (assEl && assEl.selectedIndex >= 0 && assEl.options[assEl.selectedIndex].text) || '';
+  var selectedAssOpt = (assEl && assEl.selectedIndex >= 0 && assEl.options) ? assEl.options[assEl.selectedIndex] : null;
+  var assigneeIc = assEl ? String(assEl.value || '').trim() : '';
+  var assigneeName = selectedAssOpt
+    ? String(selectedAssOpt.getAttribute('data-name') || selectedAssOpt.text || '').trim()
+    : '';
   if (assigneeName === 'Unassigned') assigneeName = '';
   if (assigneeName) {
     if (assigneeName.toLowerCase() === 'jeshua koh' || (typeof isPortalCreator === 'function' && isPortalCreator(assigneeName, ''))) {
@@ -9942,6 +9989,8 @@ async function handleCreateTaskSubmit(e) {
         if (saved && saved.id) {
           localTask.id = saved.id;
           localTask._realDbId = saved.id;
+          if (saved.assignee_ic && !localTask.assignee_ic) localTask.assignee_ic = saved.assignee_ic;
+          if (saved.assignee_name && !localTask.assignee_name) localTask.assignee_name = saved.assignee_name;
           delete _taskMap[tempId];
           _taskMap[saved.id] = localTask;
           if (typeof window !== 'undefined' && window._taskMap) {
@@ -9961,9 +10010,15 @@ async function handleCreateTaskSubmit(e) {
             window.PortalRealtime.broadcast('tasks', 'create', localTask);
             window.PortalRealtime.broadcast('tasks', 'reconcile', { tempId: tempId, task: saved });
           }
-          if (assigneeName) publishTaskAssignment(localTask);
-          if (localTask.due_date) notifyTaskDueUrgency(localTask);
-          dispatchTaskBriefMentions(saved.id, localTask.title, getTaskBriefBody(localTask.description));
+          var dispatchPostCreateAlerts = function() {
+            if (localTask.due_date) notifyTaskDueUrgency(localTask);
+            dispatchTaskBriefMentions(saved.id, localTask.title, getTaskBriefBody(localTask.description));
+          };
+          if (assigneeName || assigneeIc) {
+            publishTaskAssignment(localTask).finally(dispatchPostCreateAlerts);
+          } else {
+            dispatchPostCreateAlerts();
+          }
           return saved.id;
         } else if (!inserted) {
           throw new Error('Server returned empty task response');
@@ -9983,6 +10038,8 @@ async function handleCreateTaskSubmit(e) {
         if (doubleCheckRow && doubleCheckRow.id) {
           localTask.id = doubleCheckRow.id;
           localTask._realDbId = doubleCheckRow.id;
+          if (doubleCheckRow.assignee_ic && !localTask.assignee_ic) localTask.assignee_ic = doubleCheckRow.assignee_ic;
+          if (doubleCheckRow.assignee_name && !localTask.assignee_name) localTask.assignee_name = doubleCheckRow.assignee_name;
           delete _taskMap[tempId];
           _taskMap[doubleCheckRow.id] = localTask;
           if (typeof window !== 'undefined' && window._taskMap) {
@@ -9996,9 +10053,15 @@ async function handleCreateTaskSubmit(e) {
           if (typeof window !== 'undefined' && window.PortalRealtime && typeof window.PortalRealtime.broadcast === 'function') {
             window.PortalRealtime.broadcast('tasks', 'create', localTask);
           }
-          if (assigneeName) publishTaskAssignment(localTask);
-          if (localTask.due_date) notifyTaskDueUrgency(localTask);
-          dispatchTaskBriefMentions(doubleCheckRow.id, localTask.title, getTaskBriefBody(localTask.description));
+          var dispatchRecoveredAlerts = function() {
+            if (localTask.due_date) notifyTaskDueUrgency(localTask);
+            dispatchTaskBriefMentions(doubleCheckRow.id, localTask.title, getTaskBriefBody(localTask.description));
+          };
+          if (assigneeName || assigneeIc) {
+            publishTaskAssignment(localTask).finally(dispatchRecoveredAlerts);
+          } else {
+            dispatchRecoveredAlerts();
+          }
           return doubleCheckRow.id;
         }
 
@@ -10862,6 +10925,7 @@ if (typeof module !== 'undefined' && module.exports) {
     getTaskDueDisplay,
     getOverdueTaskReminder,
     getDueSoonTaskReminder,
+    publishTaskAssignment,
     notifyTaskDueUrgency,
     getTaskAssigneeKeys,
     saveProjectStatusesCatalog,

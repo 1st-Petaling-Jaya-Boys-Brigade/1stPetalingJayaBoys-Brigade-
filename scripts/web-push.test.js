@@ -536,3 +536,78 @@ test('publishing a custom form alerts once after the catalog write succeeds', as
   assert.equal(await forms.saveCustomForms([active]), true);
   assert.equal(dispatched.length, 1);
 });
+
+test('notify retries once on a transient 500 error and succeeds for task_assigned pushes', async () => {
+  const requests = [];
+  let notifyAttempts = 0;
+  const account = { ic: 'jeshuakoh1601@gmail.com', email: 'jeshuakoh1601@gmail.com', remember: true };
+  const window = { SUPA_URL: 'https://example.supabase.co', Notification: { permission: 'granted' }, PushManager: {} };
+  const localStorage = storage();
+  const sessionStorage = storage();
+  runInNewContext(source, {
+    window,
+    navigator: { userAgent: 'Chrome', serviceWorker: { ready: new Promise(() => {}) } },
+    localStorage, sessionStorage, AbortSignal, atob, crypto, setTimeout,
+    sessionGet: key => account[key],
+    fetch: async (_endpoint, request) => {
+      if (!request || !request.method) return Response.json({ applicationServerKey });
+      const body = JSON.parse(request.body);
+      requests.push(body);
+      if (body.action === 'session') return Response.json({ token, expiresAt: new Date(Date.now() + 60000).toISOString() });
+      if (body.action === 'notify') {
+        notifyAttempts++;
+        if (notifyAttempts === 1) return Response.json({ error: 'Timeout' }, { status: 500 });
+        return Response.json({ sent: 0, failed: 0, fcmSent: 1, fcmFailed: 0 });
+      }
+      return Response.json({ ok: true });
+    }
+  });
+  await window.PortalWebPush.authorize('jeshuakoh1601@gmail.com', 'example-password', true);
+  const delivered = await window.PortalWebPush.notify('task_assigned', ['user_jeshuakoh2008_gmail_com'], '141', {
+    title: 'Task Assigned: Parade Briefing',
+    body: 'Tester Account assigned a task: Parade Briefing',
+    tab: 'tasks'
+  });
+  assert.equal(delivered, true);
+  assert.equal(notifyAttempts, 2);
+  const lastNotify = requests.filter(r => r.action === 'notify').at(-1);
+  assert.deepEqual(lastNotify.topics, ['user_jeshuakoh2008_gmail_com']);
+  assert.equal(lastNotify.category, 'task_assigned');
+});
+
+test('task_assigned via sendPortalPushNotification resolves exact member topic without partial-digit collisions and reports missing sign-in', async () => {
+  const { push, requests } = await browser();
+  const module = { exports: {} };
+  const fcmSource = readFileSync(join(__dirname, '../js/api/fcm.js'), 'utf8');
+  const directory = [
+    { ic: 'other2008@gmail.com', email: 'other2008@gmail.com', name: 'Other Member', department: 'Media' },
+    { ic: 'jeshuakoh2008@gmail.com', email: null, name: 'Jeshua Koh', department: 'HQ' }
+  ];
+  runInNewContext(fcmSource, { module, PortalWebPush: push, _cachedDepartmentMembers: directory });
+  let signInWarnings = 0;
+  assert.equal(await module.exports.sendPortalPushNotification({
+    type: 'task_assigned',
+    title: 'Task Assigned: Kit Inspection',
+    body: 'Jeshua Koh assigned a task: Kit Inspection',
+    targetUsers: ['jeshuakoh2008@gmail.com'],
+    tab: 'tasks',
+    targetId: '145',
+    onSignInRequired: () => { signInWarnings++; }
+  }), false);
+  assert.equal(signInWarnings, 1);
+
+  await push.authorize('member@example.org', 'example-password', true);
+  assert.equal(await module.exports.sendPortalPushNotification({
+    type: 'task_assigned',
+    title: 'Task Assigned: Kit Inspection',
+    body: 'Jeshua Koh assigned a task: Kit Inspection',
+    targetUsers: ['jeshuakoh2008@gmail.com'],
+    tab: 'tasks',
+    targetId: '145',
+    onSignInRequired: () => { signInWarnings++; }
+  }), true);
+  assert.equal(signInWarnings, 1);
+  const last = requests.filter(r => r.action === 'notify').at(-1);
+  assert.deepEqual(last.topics, ['user_jeshuakoh2008_gmail_com']);
+  assert.equal(last.target, '145');
+});
