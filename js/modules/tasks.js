@@ -2511,6 +2511,12 @@ function syncLinkedSubtaskControls() {
     }));
     filter.hidden = !hasProjectSubtasks || _tasksViewMode !== 'board' || !_activeProject;
     filter.setAttribute('aria-pressed', String(_includeProjectSubtasks));
+    if (filter.classList) filter.classList.toggle('active', Boolean(_includeProjectSubtasks));
+    filter.title = _includeProjectSubtasks
+      ? 'Subtasks shown on this project view (click to hide)'
+      : 'Subtasks hidden on this project view (click to show)';
+    var stateEl = typeof filter.querySelector === 'function' ? filter.querySelector('.project-subtasks-state') : null;
+    if (stateEl) stateEl.textContent = _includeProjectSubtasks ? 'On' : 'Off';
   }
 }
 

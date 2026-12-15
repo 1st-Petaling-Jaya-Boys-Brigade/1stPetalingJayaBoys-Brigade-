@@ -20732,3 +20732,177 @@ dialog.uniform-detail-dialog::backdrop {
   opacity: 0.9;
   letter-spacing: 0.01em;
 }
+
+/* ── Secondary Task Button & Project Subtasks Toggle Switch ── */
+.task-secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card-subtle);
+  border: 1px solid var(--border-card);
+  color: var(--text-secondary);
+  font-family: var(--font-headline);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+@media (hover: hover) {
+  .task-secondary-btn:hover {
+    background: var(--bg-card-hover);
+    border-color: var(--border-hover);
+    color: var(--text-primary);
+  }
+}
+
+.task-secondary-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+[data-theme='light'] .task-secondary-btn {
+  background: var(--bg-card);
+  border-color: #cbd5e1;
+  color: var(--text-secondary);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+@media (hover: hover) {
+  [data-theme='light'] .task-secondary-btn:hover {
+    background: #f8fafc;
+    border-color: #94a3b8;
+    color: var(--text-primary);
+  }
+}
+
+.project-subtasks-filter {
+  height: 36px;
+  padding: 0 11px;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.project-subtasks-icon {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.project-subtasks-label {
+  font-weight: 700;
+}
+
+.project-subtasks-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 26px;
+  height: 15px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--border-hover, rgba(255, 255, 255, 0.22));
+  transition: background-color 0.18s ease;
+  flex-shrink: 0;
+}
+
+[data-theme='light'] .project-subtasks-switch {
+  background: #cbd5e1;
+}
+
+.project-subtasks-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  transform: translateX(0);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease;
+}
+
+.project-subtasks-state {
+  min-width: 20px;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
+.project-subtasks-filter[aria-pressed='true'],
+.project-subtasks-filter.active {
+  background: rgba(245, 197, 66, 0.16);
+  border-color: rgba(245, 197, 66, 0.58);
+  color: #fde68a;
+  box-shadow: 0 1px 6px rgba(245, 197, 66, 0.16);
+}
+
+.project-subtasks-filter[aria-pressed='true'] .project-subtasks-icon,
+.project-subtasks-filter.active .project-subtasks-icon {
+  opacity: 1;
+}
+
+.project-subtasks-filter[aria-pressed='true'] .project-subtasks-switch,
+.project-subtasks-filter.active .project-subtasks-switch {
+  background: var(--brand-gold, #f5c542);
+}
+
+.project-subtasks-filter[aria-pressed='true'] .project-subtasks-thumb,
+.project-subtasks-filter.active .project-subtasks-thumb {
+  transform: translateX(11px);
+  background: #121418;
+}
+
+.project-subtasks-filter[aria-pressed='true'] .project-subtasks-state,
+.project-subtasks-filter.active .project-subtasks-state {
+  color: #fde68a;
+}
+
+[data-theme='light'] .project-subtasks-filter[aria-pressed='true'],
+[data-theme='light'] .project-subtasks-filter.active {
+  background: rgba(154, 52, 18, 0.1);
+  border-color: #9a3412;
+  color: #9a3412;
+  box-shadow: 0 1px 4px rgba(154, 52, 18, 0.14);
+}
+
+[data-theme='light'] .project-subtasks-filter[aria-pressed='true'] .project-subtasks-switch,
+[data-theme='light'] .project-subtasks-filter.active .project-subtasks-switch {
+  background: #9a3412;
+}
+
+[data-theme='light'] .project-subtasks-filter[aria-pressed='true'] .project-subtasks-thumb,
+[data-theme='light'] .project-subtasks-filter.active .project-subtasks-thumb {
+  background: #ffffff;
+}
+
+[data-theme='light'] .project-subtasks-filter[aria-pressed='true'] .project-subtasks-state,
+[data-theme='light'] .project-subtasks-filter.active .project-subtasks-state {
+  color: #9a3412;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-secondary-btn,
+  .project-subtasks-switch,
+  .project-subtasks-thumb {
+    transition: none;
+  }
+}
+
+@media (max-width: 600px) {
+  #page-tasks .project-subtasks-filter {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 9px;
+    gap: 5px;
+    font-size: 12px;
+  }
+}

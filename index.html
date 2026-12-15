@@ -25,17 +25,17 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta http-equiv="X-Frame-Options" content="DENY">
-<script src="js/core/theme.js?v=20261215b"></script>
+<script src="js/core/theme.js?v=20261215c"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin="anonymous" referrerpolicy="no-referrer">
 <!-- Modular Stylesheets -->
-<link rel="stylesheet" href="css/variables.css?v=20261215b">
-<link rel="stylesheet" href="css/base.css?v=20261215b">
-<link rel="stylesheet" href="css/nav.css?v=20261215b">
-<link rel="stylesheet" href="css/components.css?v=20261215b">
-<link rel="stylesheet" href="css/admin.css?v=20261215b">
+<link rel="stylesheet" href="css/variables.css?v=20261215c">
+<link rel="stylesheet" href="css/base.css?v=20261215c">
+<link rel="stylesheet" href="css/nav.css?v=20261215c">
+<link rel="stylesheet" href="css/components.css?v=20261215c">
+<link rel="stylesheet" href="css/admin.css?v=20261215c">
 <style>
 /* ── Guaranteed Critical Pre-Auth Shield (Prevents Any Flash of Home/Header/Sidebar Before Login) ── */
 :root.auth-screen-active #site-header,
@@ -1202,7 +1202,12 @@
                 <span>Tasks</span>
               </button>
             </div>
-            <button type="button" class="task-secondary-btn project-subtasks-filter" onclick="toggleProjectSubtasks()" aria-pressed="false" hidden>Include subtasks</button>
+            <button type="button" class="task-secondary-btn project-subtasks-filter" onclick="toggleProjectSubtasks()" aria-label="Include subtasks" aria-pressed="false" title="Subtasks hidden on this project view (click to show)" hidden>
+              <svg class="ui-icon-xs project-subtasks-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg>
+              <span class="project-subtasks-label">Subtasks</span>
+              <span class="project-subtasks-switch" aria-hidden="true"><span class="project-subtasks-thumb"></span></span>
+              <span class="project-subtasks-state" aria-hidden="true">Off</span>
+            </button>
             <button type="button" class="task-refresh-btn" onclick="refreshLinkedSubtasks();if(_tasksViewMode==='projects'){renderProjectsView();}else if(_tasksViewMode==='mytasks'){renderMyTasksView();}else{renderTasksBoard(_activeProject);}" title="Refresh View">
               <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
             </button>
@@ -3296,32 +3301,32 @@
   </section>
 </dialog>
 
-<script src="js/config.js?v=20261215b"></script>
+<script src="js/config.js?v=20261215c"></script>
 <script src="assets/vendor/qrcode-generator.js?v=2.0.4" defer></script>
-<script src="js/core/install.js?v=20261215b" defer></script>
-<script src="js/api/supabase.js?v=20261215b"></script>
-<script src="js/api/web-push.js?v=20261215b"></script>
-<script src="js/api/fcm.js?v=20261215b"></script>
-<script src="js/core/session.js?v=20261215b"></script>
-<script src="js/core/rbac.js?v=20261215b"></script>
-<script src="js/core/utils.js?v=20261215b"></script>
-<script src="js/core/ui.js?v=20261215b"></script>
-<script src="js/core/loading.js?v=20261215b"></script>
-<script src="js/modules/member.js?v=20261215b"></script>
-<script src="js/api/sheets.js?v=20261215b"></script>
-<script src="js/modules/attendance.js?v=20261215b"></script>
-<script src="js/modules/announcements.js?v=20261215b"></script>
-<script src="js/modules/gallery.js?v=20261215b"></script>
-<script src="js/modules/resources.js?v=20261215b"></script>
-<script src="js/modules/calendar.js?v=20261215b"></script>
-<script src="js/modules/orders.js?v=20261215b"></script>
-<script src="js/core/form-response-workbook.js?v=20261215b"></script>
-<script src="js/modules/forms.js?v=20261215b"></script>
-<script src="js/modules/badges.js?v=20261215b"></script>
-<script src="js/modules/tasks.js?v=20261215b"></script>
-<script src="js/modules/admin.js?v=20261215b"></script>
-<script src="js/modules/forum.js?v=20261215b"></script>
-<script src="js/modules/arcade.js?v=20261215b"></script>
+<script src="js/core/install.js?v=20261215c" defer></script>
+<script src="js/api/supabase.js?v=20261215c"></script>
+<script src="js/api/web-push.js?v=20261215c"></script>
+<script src="js/api/fcm.js?v=20261215c"></script>
+<script src="js/core/session.js?v=20261215c"></script>
+<script src="js/core/rbac.js?v=20261215c"></script>
+<script src="js/core/utils.js?v=20261215c"></script>
+<script src="js/core/ui.js?v=20261215c"></script>
+<script src="js/core/loading.js?v=20261215c"></script>
+<script src="js/modules/member.js?v=20261215c"></script>
+<script src="js/api/sheets.js?v=20261215c"></script>
+<script src="js/modules/attendance.js?v=20261215c"></script>
+<script src="js/modules/announcements.js?v=20261215c"></script>
+<script src="js/modules/gallery.js?v=20261215c"></script>
+<script src="js/modules/resources.js?v=20261215c"></script>
+<script src="js/modules/calendar.js?v=20261215c"></script>
+<script src="js/modules/orders.js?v=20261215c"></script>
+<script src="js/core/form-response-workbook.js?v=20261215c"></script>
+<script src="js/modules/forms.js?v=20261215c"></script>
+<script src="js/modules/badges.js?v=20261215c"></script>
+<script src="js/modules/tasks.js?v=20261215c"></script>
+<script src="js/modules/admin.js?v=20261215c"></script>
+<script src="js/modules/forum.js?v=20261215c"></script>
+<script src="js/modules/arcade.js?v=20261215c"></script>
 
 <script>
 
