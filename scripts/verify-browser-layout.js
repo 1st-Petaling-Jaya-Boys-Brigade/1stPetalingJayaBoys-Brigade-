@@ -1241,7 +1241,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215g'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215h'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1256,7 +1256,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261215g'
+          remotePortalVersion: '20261215h'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1287,7 +1287,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261215g',
+      portalVersion: '20261215h',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -8736,7 +8736,16 @@ async function getJson(url) {
         const origScope = typeof _myTasksScopeFilter !== 'undefined' ? _myTasksScopeFilter : 'me';
         const origStatus = typeof _myTasksStatusFilter !== 'undefined' ? _myTasksStatusFilter : 'open';
         const origDept = sessionGet('department');
+        const sb = typeof getSupaClient === 'function' ? getSupaClient() : null;
+        const origSbGet = sb && typeof sb.get === 'function' ? sb.get : null;
         try {
+          if (origSbGet) {
+            sb.get = async function(path, opts) {
+              if (typeof path === 'string' && path.indexOf('bb_tasks') !== -1) return null;
+              return origSbGet.call(this, path, opts);
+            };
+          }
+          if (typeof _fetchAllRemoteTasksSeq === 'number') _fetchAllRemoteTasksSeq++;
           sessionSet('department', 'HQ', { localOnly: true });
           const pastDate = '2025-11-10';
           const soonDate = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
@@ -8881,13 +8890,14 @@ async function getJson(url) {
             }
           };
         } finally {
+          if (origSbGet && sb) sb.get = origSbGet;
           _allLoadedTasks = origTasks;
           window._taskMap = _taskMap = origTaskMap;
           _myTasksScopeFilter = origScope;
           _myTasksStatusFilter = origStatus;
           _myTasksDisplayMode = origDisplay;
           if (origDept) sessionSet('department', origDept, { localOnly: true });
-          setTasksViewMode(origView || 'projects');
+          setTasksViewMode(origView || 'projects', { skipRemoteFetch: true });
         }
       })()`,
       awaitPromise: true,
@@ -8911,6 +8921,192 @@ async function getJson(url) {
       noPageOverflow: true
     }, 'Compact single-line Tasks List table & full field headers verification failed: ' + JSON.stringify(compactDiagInfo));
     console.log('  ✔ Compact single-line Tasks List table (row ' + compactDiagInfo.rowHeight + 'px, task col ' + compactDiagInfo.taskColWidth + 'px, ID ' + compactDiagInfo.idWidth + 'px, Priority ' + compactDiagInfo.prioWidth + 'px, full Estimate ' + compactDiagInfo.estHeaderWidth + 'px) & inline summary chips verified in Edge');
+
+    // Interactive Priority & Due Date 3-state header sorting verification in headless Edge
+    const sortHeaderDiag = await sendCmd('Runtime.evaluate', {
+      expression: `(async () => {
+        const origTasks = _allLoadedTasks.slice();
+        const origTaskMap = Object.assign({}, _taskMap);
+        const origView = _tasksViewMode;
+        const origDisplay = typeof _myTasksDisplayMode !== 'undefined' ? _myTasksDisplayMode : 'list';
+        const origScope = typeof _myTasksScopeFilter !== 'undefined' ? _myTasksScopeFilter : 'me';
+        const origStatus = typeof _myTasksStatusFilter !== 'undefined' ? _myTasksStatusFilter : 'open';
+        const origDept = sessionGet('department');
+        const sb = typeof getSupaClient === 'function' ? getSupaClient() : null;
+        const origSbGet = sb && typeof sb.get === 'function' ? sb.get : null;
+        try {
+          if (origSbGet) {
+            sb.get = async function(path, opts) {
+              if (typeof path === 'string' && path.indexOf('bb_tasks') !== -1) return null;
+              return origSbGet.call(this, path, opts);
+            };
+          }
+          if (typeof _fetchAllRemoteTasksSeq === 'number') _fetchAllRemoteTasksSeq++;
+          sessionSet('department', 'HQ', { localOnly: true });
+          resetTasksFiltersToDefault();
+          _allLoadedTasks = [
+            { id: 'sort-m2', title: 'Medium Late Task', status: 'todo', project_name: 'Portal Development', department: 'hq', priority: 'medium', assignee_name: 'Jeshua Koh', due_date: '2026-12-28', estimate: '1h' },
+            { id: 'sort-l0', title: 'Low Undated Task', status: 'todo', project_name: 'Portal Development', department: 'hq', priority: 'low', assignee_name: 'Jeshua Koh', due_date: null, estimate: '30m' },
+            { id: 'sort-h1', title: 'High Soon Task', status: 'inprogress', project_name: 'Portal Development', department: 'hq', priority: 'high', assignee_name: 'Jeshua Koh', due_date: '2026-12-18', estimate: '2h' },
+            { id: 'sort-m1', title: 'Medium Mid Task', status: 'todo', project_name: 'Portal Development', department: 'hq', priority: 'medium', assignee_name: 'Jeshua Koh', due_date: '2026-12-20', estimate: '45m' }
+          ];
+          setTasksViewMode('mytasks', { skipRemoteFetch: true });
+          _myTasksScopeFilter = 'all';
+          _myTasksStatusFilter = 'all';
+          _myTasksDisplayMode = 'list';
+          renderMyTasksView();
+          await new Promise(r => setTimeout(r, 20));
+
+          const table = document.getElementById('my-tasks-list-table');
+          const prioTh = table.querySelector('th.col-priority');
+          const dueTh = table.querySelector('th.col-due');
+          const prioBtn = prioTh.querySelector('button.task-sort-btn');
+          const dueBtn = dueTh.querySelector('button.task-sort-btn');
+          const statusEl = document.querySelector('.my-tasks-sort-status');
+          const initialFirstRowRef = table.querySelector('tbody tr[data-task-id="sort-h1"]');
+
+          const visibleIconOf = (th) => {
+            const icons = ['none', 'up', 'down'];
+            return icons.filter(k => getComputedStyle(th.querySelector('.task-sort-icon-' + k)).display !== 'none').join(',');
+          };
+          const rowIds = () => [...table.querySelectorAll('tbody tr[data-task-id]')].map(tr => tr.getAttribute('data-task-id'));
+          const settleSort = async () => {
+            if (table._activeSortTransition && table._activeSortTransition.updateCallbackDone) {
+              try { await table._activeSortTransition.updateCallbackDone; } catch (_) {}
+            }
+            await new Promise(r => requestAnimationFrame(() => setTimeout(r, 10)));
+          };
+
+          // 0. Default state: no sort, ↑↓ icon on both
+          const defaultOk = (
+            !prioTh.hasAttribute('aria-sort') &&
+            !dueTh.hasAttribute('aria-sort') &&
+            visibleIconOf(prioTh) === 'none' &&
+            visibleIconOf(dueTh) === 'none' &&
+            rowIds().join(',') === 'sort-m2,sort-l0,sort-h1,sort-m1'
+          );
+
+          // 1. Click Priority (1st): Highest priority first (^)
+          prioBtn.focus();
+          prioBtn.click();
+          await settleSort();
+          const prioHighOk = (
+            prioTh.getAttribute('aria-sort') === 'descending' &&
+            !dueTh.hasAttribute('aria-sort') &&
+            visibleIconOf(prioTh) === 'up' &&
+            visibleIconOf(dueTh) === 'none' &&
+            rowIds().join(',') === 'sort-h1,sort-m2,sort-m1,sort-l0' &&
+            table.querySelector('tbody tr[data-task-id="sort-h1"]') === initialFirstRowRef &&
+            document.activeElement === prioBtn &&
+            Boolean(statusEl && statusEl.textContent.includes('highest to lowest'))
+          );
+
+          // 2. Click Priority (2nd): Lowest priority first (v)
+          prioBtn.click();
+          await settleSort();
+          const prioLowOk = (
+            prioTh.getAttribute('aria-sort') === 'ascending' &&
+            visibleIconOf(prioTh) === 'down' &&
+            rowIds().join(',') === 'sort-l0,sort-m2,sort-m1,sort-h1' &&
+            Boolean(statusEl && statusEl.textContent.includes('lowest to highest'))
+          );
+
+          // 3. Click Priority (3rd): Default / no sort (↑↓)
+          prioBtn.click();
+          await settleSort();
+          const prioResetOk = (
+            !prioTh.hasAttribute('aria-sort') &&
+            visibleIconOf(prioTh) === 'none' &&
+            rowIds().join(',') === 'sort-m2,sort-l0,sort-h1,sort-m1' &&
+            Boolean(statusEl && statusEl.textContent.includes('Default task order restored'))
+          );
+
+          // 4. Click Due Date (1st): Closest/most upcoming first (^), undated at bottom
+          dueBtn.focus();
+          dueBtn.click();
+          await settleSort();
+          const dueClosestOk = (
+            dueTh.getAttribute('aria-sort') === 'ascending' &&
+            !prioTh.hasAttribute('aria-sort') &&
+            visibleIconOf(dueTh) === 'up' &&
+            visibleIconOf(prioTh) === 'none' &&
+            rowIds().join(',') === 'sort-h1,sort-m1,sort-m2,sort-l0' &&
+            document.activeElement === dueBtn &&
+            Boolean(statusEl && statusEl.textContent.includes('closest first'))
+          );
+
+          // 5. Click Due Date (2nd): Latest/furthest first (v), undated still at bottom
+          dueBtn.click();
+          await settleSort();
+          const dueFurthestOk = (
+            dueTh.getAttribute('aria-sort') === 'descending' &&
+            visibleIconOf(dueTh) === 'down' &&
+            rowIds().join(',') === 'sort-m2,sort-m1,sort-h1,sort-l0' &&
+            Boolean(statusEl && statusEl.textContent.includes('furthest first'))
+          );
+
+          // 6. Switching from Due Date v -> Priority ^ clears Due Date and sorts High -> Low
+          prioBtn.click();
+          await settleSort();
+          const switchColOk = (
+            prioTh.getAttribute('aria-sort') === 'descending' &&
+            !dueTh.hasAttribute('aria-sort') &&
+            visibleIconOf(prioTh) === 'up' &&
+            visibleIconOf(dueTh) === 'none' &&
+            rowIds().join(',') === 'sort-h1,sort-m2,sort-m1,sort-l0'
+          );
+
+          // 7. Full Due Date cycle (3 rapid clicks) returns to default order
+          dueBtn.click();
+          dueBtn.click();
+          dueBtn.click();
+          await settleSort();
+          const dueResetOk = (
+            !dueTh.hasAttribute('aria-sort') &&
+            !prioTh.hasAttribute('aria-sort') &&
+            visibleIconOf(dueTh) === 'none' &&
+            rowIds().join(',') === 'sort-m2,sort-l0,sort-h1,sort-m1'
+          );
+
+          return {
+            defaultOk,
+            prioHighOk,
+            prioLowOk,
+            prioResetOk,
+            dueClosestOk,
+            dueFurthestOk,
+            switchColOk,
+            dueResetOk,
+            finalRows: rowIds()
+          };
+        } finally {
+          if (origSbGet && sb) sb.get = origSbGet;
+          resetTasksFiltersToDefault();
+          _allLoadedTasks = origTasks;
+          window._taskMap = _taskMap = origTaskMap;
+          _myTasksScopeFilter = origScope;
+          _myTasksStatusFilter = origStatus;
+          _myTasksDisplayMode = origDisplay;
+          if (origDept) sessionSet('department', origDept, { localOnly: true });
+          setTasksViewMode(origView || 'projects', { skipRemoteFetch: true });
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    assert.ok(!sortHeaderDiag.exceptionDetails, JSON.stringify(sortHeaderDiag.exceptionDetails));
+    const { finalRows: sortFinalRows, ...sortChecks } = sortHeaderDiag.result.value;
+    assert.deepStrictEqual(sortChecks, {
+      defaultOk: true,
+      prioHighOk: true,
+      prioLowOk: true,
+      prioResetOk: true,
+      dueClosestOk: true,
+      dueFurthestOk: true,
+      switchColOk: true,
+      dueResetOk: true
+    }, 'Interactive Tasks List Priority & Due Date sorting failed: ' + JSON.stringify({ sortChecks, sortFinalRows }));
+    console.log('  ✔ Interactive Priority (^ / v / ↑↓) & Due Date (^ / v / ↑↓) 3-state header sorting verified live in Edge');
 
     await sendCmd('Emulation.clearDeviceMetricsOverride');
 
