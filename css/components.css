@@ -20641,3 +20641,94 @@ dialog.uniform-detail-dialog::backdrop {
   box-shadow: none;
   filter: grayscale(0.5);
 }
+
+/* ── Subtask Indicators in Tasks & Project Views ── */
+.my-tasks-subtask-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  vertical-align: middle;
+}
+
+.my-tasks-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.task-card-id-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.task-card-id-row .task-card-id-tag {
+  margin-bottom: 0;
+}
+
+.task-subtask-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.5;
+  white-space: nowrap;
+  flex-shrink: 0;
+  color: var(--accent-text, var(--accent));
+  background: var(--accent-soft, rgba(164, 53, 2, 0.1));
+  border: 1px solid var(--accent-border, rgba(164, 53, 2, 0.28));
+}
+
+[data-theme='dark'] .task-subtask-pill {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.34);
+}
+
+.task-subtask-pill-compact {
+  padding: 0 5px;
+  font-size: 9.5px;
+}
+
+.task-subtask-parent {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.task-card .task-subtask-parent {
+  margin-top: -4px;
+  margin-bottom: 8px;
+}
+
+.task-subtask-parent > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.task-subtask-parent-arrow {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.task-cal-subtask-tag {
+  display: inline-block;
+  font-size: 9.5px;
+  font-weight: 700;
+  opacity: 0.9;
+  letter-spacing: 0.01em;
+}
