@@ -1241,7 +1241,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261213f'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215a'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1256,7 +1256,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261213f'
+          remotePortalVersion: '20261215a'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1287,7 +1287,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261213f',
+      portalVersion: '20261215a',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -1960,7 +1960,7 @@ async function getJson(url) {
           renderBadgeManagement(panel, { members, squads: [] });
           const table = panel.querySelector('[aria-label="Member assignments"]');
           const sheet = table.parentElement;
-          sheet.style.cssText = 'position:fixed;inset:12px 12px auto;max-height:120px;z-index:99999';
+          sheet.style.cssText = 'position:fixed;inset:12px 12px auto;max-height:120px;z-index:200000';
           panel.replaceChildren(sheet);
           document.body.append(panel);
           const header = table.tHead.rows[0].cells[1];
@@ -5634,9 +5634,20 @@ async function getJson(url) {
         const activePosts = (typeof forumPosts !== 'undefined' && Array.isArray(forumPosts) && forumPosts.length)
           ? forumPosts
           : ((typeof DEFAULT_FORUM_POSTS !== 'undefined' && DEFAULT_FORUM_POSTS.length) ? DEFAULT_FORUM_POSTS : []);
-        const targetPost = activePosts[0] || null;
+        const isNonTriagePost = (p) => !!(p && p.title && (typeof triageUserQuery !== 'function' || !triageUserQuery('forum thread about ' + p.title)));
+        const origForumPosts = (typeof forumPosts !== 'undefined' && Array.isArray(forumPosts)) ? forumPosts.slice() : null;
+        let targetPost = activePosts.find(isNonTriagePost) || null;
+        if (!targetPost && typeof DEFAULT_FORUM_POSTS !== 'undefined' && DEFAULT_FORUM_POSTS.length) {
+          targetPost = DEFAULT_FORUM_POSTS.find(isNonTriagePost) || DEFAULT_FORUM_POSTS[0];
+          if (origForumPosts && typeof forumPosts !== 'undefined' && Array.isArray(forumPosts)) {
+            forumPosts.push(targetPost);
+          }
+        }
         const forumSearchQuery = targetPost ? ('forum thread about ' + targetPost.title) : 'forum thread about 80% attendance';
         const forumRes = (typeof queryHelperAgent === 'function') ? queryHelperAgent(forumSearchQuery) : null;
+        if (origForumPosts && typeof forumPosts !== 'undefined' && Array.isArray(forumPosts)) {
+          forumPosts.splice(0, forumPosts.length, ...origForumPosts);
+        }
 
         // Test action button execution
         if (typeof executeHelperAction === 'function') {
@@ -7968,6 +7979,7 @@ async function getJson(url) {
           const bnav = document.getElementById('bottom-nav');
           if (drawer && drawer.classList.contains('open')) toggleHelperAgent();
           toggleHelperAgent();
+          await new Promise(r => setTimeout(r, 220));
           await frame();
           const dRect = drawer ? drawer.getBoundingClientRect() : null;
           const dCs = drawer ? getComputedStyle(drawer) : null;
@@ -8263,6 +8275,113 @@ async function getJson(url) {
     assert.strictEqual(uSt.sheetSyncedPending, true, 'Changing status back to PENDING must sync PENDING to Google Sheets webhook');
     assert.strictEqual(uSt.hasV3Script, true, 'Settings modal must present Apps Script v3 with Order Tracker dropdown sync');
     console.log('  ✔ Admin Uniform Orders 5-status dropdown, unrestricted CANCELLED->PENDING revert & Apps Script v3 verified in Edge');
+
+    // Verify Create Task Brief modal preserves selected assignee across async member refresh and dispatches mobile push on submit
+    const createBriefPushDiag = await sendCmd('Runtime.evaluate', {
+      expression: `(async () => {
+        const origGet = supa.get;
+        const origPost = supa.post;
+        const origPush = window.sendPortalPushNotification;
+        const origBroadcast = window.PortalRealtime?.broadcast;
+        const origEmail = sessionGet('email');
+        const origIc = sessionGet('ic');
+        const origName = sessionGet('name');
+        const origDept = sessionGet('department');
+        const origRank = sessionGet('rank');
+        const origTasks = _allLoadedTasks.slice();
+        const origActiveProject = _activeProject;
+        const origParentWrites = window.PortalWebPush?.parentTaskWritesAvailable;
+        const dispatched = [];
+        let resolveMembersFetch;
+        try {
+          sessionSet('email', 'jeshuakoh2008@gmail.com', { localOnly: true });
+          sessionSet('ic', 'jeshuakoh2008@gmail.com', { localOnly: true });
+          sessionSet('name', 'Jeshua Koh', { localOnly: true });
+          sessionSet('department', 'hq', { localOnly: true });
+          sessionSet('rank', 'Sergeant', { localOnly: true });
+          _activeProject = 'Portal Development';
+          if (window.PortalWebPush) window.PortalWebPush.parentTaskWritesAvailable = async () => false;
+          if (window.PortalRealtime) window.PortalRealtime.broadcast = () => {};
+          window.sendPortalPushNotification = async payload => {
+            dispatched.push(payload);
+            return true;
+          };
+          sendPortalPushNotification = window.sendPortalPushNotification;
+          supa.get = async endpoint => {
+            if (endpoint.startsWith('bb_members?')) {
+              return await new Promise(resolve => { resolveMembersFetch = resolve; });
+            }
+            return [];
+          };
+          supa.post = async (table, payload) => {
+            if (table === 'bb_tasks') return [{ ...payload, id: 99141 }];
+            return [];
+          };
+
+          openCreateTaskModal('todo', false);
+          const modal = document.querySelector('.task-create-modal');
+          const assEl = modal.querySelector('.new-task-assignee-input');
+          const titleEl = modal.querySelector('.new-task-title-input');
+          assEl.value = 'jeshuakoh2008@gmail.com';
+          if (typeof resolveMembersFetch === 'function') {
+            resolveMembersFetch([
+              { ic: 'other2008@gmail.com', email: 'other2008@gmail.com', name: 'Other Member', rank: 'Corporal', department: 'media' },
+              { ic: 'jeshuakoh2008@gmail.com', email: null, name: 'Jeshua Koh', rank: 'Sergeant', department: 'hq' }
+            ]);
+          }
+          await new Promise(r => setTimeout(r, 40));
+          const preservedAfterRefresh = assEl.value === 'jeshuakoh2008@gmail.com';
+
+          titleEl.value = 'Browser Create Brief Push Check';
+          const form = modal.querySelector('.task-create-form');
+          await handleCreateTaskSubmit({ preventDefault() {} });
+          const created = _allLoadedTasks.find(t => t.title === 'Browser Create Brief Push Check');
+          if (created && created._creationPromise) await created._creationPromise;
+          await new Promise(r => setTimeout(r, 30));
+
+          const assignPush = dispatched.find(p => p.type === 'task_assigned');
+          const resetAfterClose = modal.querySelector('.new-task-assignee-input').value === '';
+          return {
+            hasForm: Boolean(form),
+            preservedAfterRefresh,
+            resetAfterClose,
+            pushCount: dispatched.filter(p => p.type === 'task_assigned').length,
+            pushTargetUsers: assignPush ? assignPush.targetUsers : [],
+            pushTargetId: assignPush ? String(assignPush.targetId) : '',
+            pushTab: assignPush ? assignPush.tab : '',
+            pushTitle: assignPush ? assignPush.title : ''
+          };
+        } finally {
+          closeCreateTaskModal(true);
+          supa.get = origGet;
+          supa.post = origPost;
+          window.sendPortalPushNotification = origPush;
+          sendPortalPushNotification = origPush;
+          if (window.PortalRealtime) window.PortalRealtime.broadcast = origBroadcast;
+          if (window.PortalWebPush) window.PortalWebPush.parentTaskWritesAvailable = origParentWrites;
+          _allLoadedTasks = origTasks;
+          _activeProject = origActiveProject;
+          if (origEmail) sessionSet('email', origEmail, { localOnly: true });
+          if (origIc) sessionSet('ic', origIc, { localOnly: true });
+          if (origName) sessionSet('name', origName, { localOnly: true });
+          if (origDept) sessionSet('department', origDept, { localOnly: true });
+          if (origRank) sessionSet('rank', origRank, { localOnly: true });
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    assert.ok(!createBriefPushDiag.exceptionDetails, JSON.stringify(createBriefPushDiag.exceptionDetails));
+    const cbPush = createBriefPushDiag.result.value || {};
+    assert.strictEqual(cbPush.hasForm, true, 'Create Task Brief form must exist');
+    assert.strictEqual(cbPush.preservedAfterRefresh, true, 'Selected assignee must be preserved when async bb_members refresh resolves');
+    assert.strictEqual(cbPush.resetAfterClose, true, 'Assignee selector must reset after submitting a Create Task Brief');
+    assert.strictEqual(cbPush.pushCount, 1, 'Clicking Create Task Brief assigned to Jeshua Koh must dispatch exactly 1 task_assigned push');
+    assert.deepStrictEqual(cbPush.pushTargetUsers, ['jeshuakoh2008@gmail.com'], 'Push must target Jeshua Koh canonical identifier');
+    assert.strictEqual(cbPush.pushTargetId, '99141', 'Push must target the persisted task ID');
+    assert.strictEqual(cbPush.pushTab, 'tasks', 'Push must route to tasks tab');
+    assert.strictEqual(cbPush.pushTitle, 'Task Assigned: Browser Create Brief Push Check');
+    console.log('  ✔ Create Task Brief assignee preservation & mobile push notification dispatch verified in Edge');
 
     await sendCmd('Emulation.clearDeviceMetricsOverride');
 
