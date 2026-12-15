@@ -1241,7 +1241,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215b'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215c'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1256,7 +1256,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261215b'
+          remotePortalVersion: '20261215c'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1287,7 +1287,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261215b',
+      portalVersion: '20261215c',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -8479,12 +8479,45 @@ async function getJson(url) {
           // Project board must show "Include subtasks" toggle for legacy subtasks & toggle them cleanly
           openProjectBoard('Recruitment Programme', { skipRemoteFetch: true });
           await new Promise(r => setTimeout(r, 30));
+          const origThemeSub = document.documentElement.getAttribute('data-theme');
           const incBtn = document.querySelector('.project-subtasks-filter');
           const incBtnVisible = Boolean(incBtn && !incBtn.hidden);
+          const stateEl = incBtn ? incBtn.querySelector('.project-subtasks-state') : null;
+          const thumbEl = incBtn ? incBtn.querySelector('.project-subtasks-thumb') : null;
+          const offRect = incBtn ? incBtn.getBoundingClientRect() : null;
+          const offThumbLeft = thumbEl ? thumbEl.getBoundingClientRect().left : 0;
+          if (typeof themeApply === 'function') themeApply('light', false);
+          await new Promise(r => setTimeout(r, 220));
+          const offCsLight = incBtn ? getComputedStyle(incBtn) : null;
+          const offBgLight = offCsLight ? offCsLight.backgroundColor : '';
+          const offBorderLight = offCsLight ? offCsLight.borderTopColor : '';
+          const offRadius = offCsLight ? offCsLight.borderRadius : '0px';
+          const offTextOk = Boolean(incBtn && incBtn.getAttribute('aria-pressed') === 'false' && !incBtn.classList.contains('active') && stateEl?.textContent === 'Off');
+          const incBtnStyledOk = Boolean(offRect && offRect.height >= 32 && offRadius !== '0px' && offBgLight !== 'rgb(239, 239, 239)' && thumbEl && offTextOk);
           toggleProjectSubtasks();
+          await new Promise(r => setTimeout(r, 220));
+          const onCsLight = incBtn ? getComputedStyle(incBtn) : null;
+          const onBgLight = onCsLight ? onCsLight.backgroundColor : '';
+          const onBorderLight = onCsLight ? onCsLight.borderTopColor : '';
+          const onThumbLeft = thumbEl ? thumbEl.getBoundingClientRect().left : 0;
+          const onTextOk = Boolean(incBtn && incBtn.getAttribute('aria-pressed') === 'true' && incBtn.classList.contains('active') && stateEl?.textContent === 'On');
+          const lightDistinct = Boolean(offBgLight && onBgLight && offBgLight !== onBgLight && offBorderLight !== onBorderLight);
+          if (typeof themeApply === 'function') themeApply('dark', false);
+          await new Promise(r => setTimeout(r, 220));
+          const onCsDark = incBtn ? getComputedStyle(incBtn) : null;
+          const onBgDark = onCsDark ? onCsDark.backgroundColor : '';
+          const onBorderDark = onCsDark ? onCsDark.borderTopColor : '';
           const projSubCard = document.querySelector('#tasks-columns .task-card-subtask[data-task-id="' + subId + '"]');
           const projSubVisible = Boolean(projSubCard && !projSubCard.draggable);
           toggleProjectSubtasks();
+          await new Promise(r => setTimeout(r, 220));
+          const offCsDark = incBtn ? getComputedStyle(incBtn) : null;
+          const offBgDark = offCsDark ? offCsDark.backgroundColor : '';
+          const offBorderDark = offCsDark ? offCsDark.borderTopColor : '';
+          const darkDistinct = Boolean(offBgDark && onBgDark && offBgDark !== onBgDark && offBorderDark !== onBorderDark);
+          const backToOffOk = Boolean(incBtn && incBtn.getAttribute('aria-pressed') === 'false' && !incBtn.classList.contains('active') && stateEl?.textContent === 'Off');
+          const incBtnOnOffDistinct = Boolean(onTextOk && backToOffOk && lightDistinct && darkDistinct && onThumbLeft > offThumbLeft + 5);
+          if (origThemeSub && typeof themeApply === 'function') themeApply(origThemeSub, false);
 
           return {
             listHasRow: Boolean(listRow),
@@ -8496,6 +8529,8 @@ async function getJson(url) {
             openedSubtask,
             parentCrumbVisible,
             incBtnVisible,
+            incBtnStyledOk,
+            incBtnOnOffDistinct,
             projSubVisible
           };
         } finally {
@@ -8532,6 +8567,8 @@ async function getJson(url) {
       openedSubtask: true,
       parentCrumbVisible: true,
       incBtnVisible: true,
+      incBtnStyledOk: true,
+      incBtnOnOffDistinct: true,
       projSubVisible: true
     }, 'Assigned legacy subtasks must appear in Tasks List/Board/Calendar with Subtask badge, parent title, brief open & Project Include Subtasks toggle');
     console.log('  ✔ Assigned subtasks visibility in Projects & Tasks -> Tasks (List/Board/Calendar) & Project Include Subtasks verified in Edge');
