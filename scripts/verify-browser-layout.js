@@ -1241,7 +1241,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215h'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215i'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1256,7 +1256,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261215h'
+          remotePortalVersion: '20261215i'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1287,7 +1287,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261215h',
+      portalVersion: '20261215i',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -8823,7 +8823,7 @@ async function getJson(url) {
           const allHeadersFullNoEllipsis = allHeaders.length === 10 && allHeaders.every(th =>
             getComputedStyle(th).textOverflow !== 'ellipsis' &&
             th.scrollWidth <= th.clientWidth + 1 &&
-            th.getBoundingClientRect().height <= 36
+            th.getBoundingClientRect().height <= 42
           );
           const estimateHeaderFull = Boolean(
             estHeaderEl &&
@@ -8835,15 +8835,15 @@ async function getJson(url) {
           const prioHeaderEl = document.querySelector('.my-tasks-table th.col-priority');
           const compactSideColsNeat = Boolean(
             idHeaderEl && prioHeaderEl && estHeaderEl &&
-            idHeaderEl.getBoundingClientRect().width <= 80 &&
-            prioHeaderEl.getBoundingClientRect().width <= 92 &&
-            estHeaderEl.getBoundingClientRect().width <= 80
+            idHeaderEl.getBoundingClientRect().width <= 104 &&
+            prioHeaderEl.getBoundingClientRect().width <= 108 &&
+            estHeaderEl.getBoundingClientRect().width <= 96
           );
           const statusSingleLine = Boolean(
             statusPill &&
             statusPill.textContent.trim() === 'In Progress' &&
             getComputedStyle(statusPill).textOverflow !== 'ellipsis' &&
-            statusPill.getBoundingClientRect().height <= 26 &&
+            statusPill.getBoundingClientRect().height <= 28 &&
             statusPill.scrollWidth <= statusPill.clientWidth + 1
           );
           const projSingleLine = Boolean(
@@ -8856,11 +8856,11 @@ async function getJson(url) {
           const longTitleTruncated = Boolean(
             longTitleEl &&
             getComputedStyle(longTitleEl).textOverflow === 'ellipsis' &&
-            parseFloat(getComputedStyle(longTitleEl).fontSize) <= 13 &&
+            parseFloat(getComputedStyle(longTitleEl).fontSize) <= 13.5 &&
             longTitleEl.getBoundingClientRect().height <= 22 &&
             longTitleEl.scrollWidth > longTitleEl.clientWidth
           );
-          const compactRowHeightOk = Boolean(row1 && row1.getBoundingClientRect().height <= 42);
+          const compactRowHeightOk = Boolean(row1 && row1.getBoundingClientRect().height <= 46);
           const noPageOverflow = document.documentElement.scrollWidth <= window.innerWidth + 1;
 
           return {
@@ -9107,6 +9107,162 @@ async function getJson(url) {
       dueResetOk: true
     }, 'Interactive Tasks List Priority & Due Date sorting failed: ' + JSON.stringify({ sortChecks, sortFinalRows }));
     console.log('  ✔ Interactive Priority (^ / v / ↑↓) & Due Date (^ / v / ↑↓) 3-state header sorting verified live in Edge');
+
+    // Table-only vertical scroll + pinned header/search/filter/thead + comfortable spacing verification in headless Edge
+    await sendCmd('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 720,
+      deviceScaleFactor: 1,
+      mobile: false
+    });
+    const listTableScrollDiag = await sendCmd('Runtime.evaluate', {
+      expression: `(async () => {
+        const origTasks = _allLoadedTasks.slice();
+        const origTaskMap = Object.assign({}, _taskMap);
+        const origView = _tasksViewMode;
+        const origDisplay = typeof _myTasksDisplayMode !== 'undefined' ? _myTasksDisplayMode : 'list';
+        const origScope = typeof _myTasksScopeFilter !== 'undefined' ? _myTasksScopeFilter : 'me';
+        const origStatus = typeof _myTasksStatusFilter !== 'undefined' ? _myTasksStatusFilter : 'open';
+        const origDept = sessionGet('department');
+        const sb = typeof getSupaClient === 'function' ? getSupaClient() : null;
+        const origSbGet = sb && typeof sb.get === 'function' ? sb.get : null;
+        try {
+          if (origSbGet) {
+            sb.get = async function(path, opts) {
+              if (typeof path === 'string' && path.indexOf('bb_tasks') !== -1) return null;
+              return origSbGet.call(this, path, opts);
+            };
+          }
+          if (typeof _fetchAllRemoteTasksSeq === 'number') _fetchAllRemoteTasksSeq++;
+          sessionSet('department', 'HQ', { localOnly: true });
+          resetTasksFiltersToDefault();
+          const manyTasks = [];
+          for (let i = 1; i <= 25; i++) {
+            manyTasks.push({
+              id: 'scr-' + i,
+              title: i === 2 ? 'Subtask inline layout verification row' : ('Comfortable Table Row Task #' + i),
+              parent_task_id: i === 2 ? 'scr-1' : null,
+              parent_task_title: i === 2 ? 'Comfortable Table Row Task #1' : null,
+              status: i % 3 === 0 ? 'inprogress' : 'todo',
+              project_name: 'Portal Development',
+              department: 'hq',
+              priority: i % 3 === 0 ? 'high' : (i % 2 === 0 ? 'medium' : 'low'),
+              assignee_name: 'Jeshua Koh',
+              due_date: '2026-12-' + String(Math.min(28, 10 + i)).padStart(2, '0'),
+              estimate: '1h'
+            });
+          }
+          _allLoadedTasks = manyTasks;
+          setTasksViewMode('mytasks', { skipRemoteFetch: true });
+          _myTasksScopeFilter = 'all';
+          _myTasksStatusFilter = 'all';
+          _myTasksDisplayMode = 'list';
+          renderMyTasksView();
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+          const scrollBox = document.querySelector('.my-tasks-table-container');
+          const headerEl = document.querySelector('.my-tasks-container .projects-overview-header');
+          const controlsEl = document.querySelector('.my-tasks-container .my-tasks-controls-row');
+          const taskTh = document.querySelector('.my-tasks-table th.col-task');
+          const prioTh = document.querySelector('.my-tasks-table th.col-priority');
+          const row1 = document.querySelector('.my-tasks-table-row[data-task-id="scr-1"]');
+          const subRow = document.querySelector('.my-tasks-table-row[data-task-id="scr-2"]');
+          const firstTd = row1 ? row1.querySelector('td.col-project') : null;
+          const statusPill = row1 ? row1.querySelector('.my-tasks-status-pill') : null;
+
+          const listViewportLocked = document.body.classList.contains('tasks-list-viewport-lock')
+            && !document.body.classList.contains('tasks-board-viewport-lock')
+            && document.documentElement.scrollHeight <= window.innerHeight + 1
+            && window.scrollY === 0;
+          const tableCanScrollVertically = Boolean(scrollBox && scrollBox.scrollHeight > scrollBox.clientHeight + 100);
+
+          const beforeHeaderTop = headerEl ? headerEl.getBoundingClientRect().top : -1;
+          const beforeControlsTop = controlsEl ? controlsEl.getBoundingClientRect().top : -1;
+          const beforeTaskThTop = taskTh ? taskTh.getBoundingClientRect().top : -1;
+          const beforePrioThTop = prioTh ? prioTh.getBoundingClientRect().top : -1;
+          const beforeRow1Top = row1 ? row1.getBoundingClientRect().top : -1;
+
+          if (scrollBox) scrollBox.scrollTop = 320;
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+          const tableScrolled = Boolean(scrollBox && scrollBox.scrollTop >= 250);
+          const pageStayedStill = window.scrollY === 0;
+          const headerPinned = Boolean(headerEl && Math.abs(headerEl.getBoundingClientRect().top - beforeHeaderTop) <= 1);
+          const controlsPinned = Boolean(controlsEl && Math.abs(controlsEl.getBoundingClientRect().top - beforeControlsTop) <= 1);
+          const theadPinned = Boolean(
+            taskTh && prioTh &&
+            Math.abs(taskTh.getBoundingClientRect().top - beforeTaskThTop) <= 1 &&
+            Math.abs(prioTh.getBoundingClientRect().top - beforePrioThTop) <= 1
+          );
+          const rowsMovedUnderThead = Boolean(row1 && row1.getBoundingClientRect().top < beforeRow1Top - 200);
+          const comfortablePaddingOk = Boolean(
+            firstTd &&
+            parseFloat(getComputedStyle(firstTd).paddingLeft) >= 10 &&
+            parseFloat(getComputedStyle(firstTd).paddingTop) >= 8
+          );
+          const statusDotPresent = Boolean(statusPill && getComputedStyle(statusPill, '::before').width === '6px');
+          const inlineSubtaskUniformHeight = Boolean(
+            row1 && subRow &&
+            Math.abs(subRow.getBoundingClientRect().height - row1.getBoundingClientRect().height) <= 2
+          );
+          const diag = {
+            scrollTop: scrollBox ? Math.round(scrollBox.scrollTop) : 0,
+            scrollHeight: scrollBox ? Math.round(scrollBox.scrollHeight) : 0,
+            clientHeight: scrollBox ? Math.round(scrollBox.clientHeight) : 0,
+            row1Height: row1 ? Math.round(row1.getBoundingClientRect().height) : 0,
+            subRowHeight: subRow ? Math.round(subRow.getBoundingClientRect().height) : 0
+          };
+
+          setMyTasksDisplayMode('calendar');
+          const lockReleasedOnCalendar = !document.body.classList.contains('tasks-list-viewport-lock');
+
+          return {
+            listViewportLocked,
+            tableCanScrollVertically,
+            tableScrolled,
+            pageStayedStill,
+            headerPinned,
+            controlsPinned,
+            theadPinned,
+            rowsMovedUnderThead,
+            comfortablePaddingOk,
+            statusDotPresent,
+            inlineSubtaskUniformHeight,
+            lockReleasedOnCalendar,
+            diag
+          };
+        } finally {
+          if (origSbGet && sb) sb.get = origSbGet;
+          resetTasksFiltersToDefault();
+          _allLoadedTasks = origTasks;
+          window._taskMap = _taskMap = origTaskMap;
+          _myTasksScopeFilter = origScope;
+          _myTasksStatusFilter = origStatus;
+          _myTasksDisplayMode = origDisplay;
+          if (origDept) sessionSet('department', origDept, { localOnly: true });
+          setTasksViewMode(origView || 'projects', { skipRemoteFetch: true });
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    assert.ok(!listTableScrollDiag.exceptionDetails, JSON.stringify(listTableScrollDiag.exceptionDetails));
+    const { diag: listScrollInfo, ...listScrollChecks } = listTableScrollDiag.result.value;
+    assert.deepStrictEqual(listScrollChecks, {
+      listViewportLocked: true,
+      tableCanScrollVertically: true,
+      tableScrolled: true,
+      pageStayedStill: true,
+      headerPinned: true,
+      controlsPinned: true,
+      theadPinned: true,
+      rowsMovedUnderThead: true,
+      comfortablePaddingOk: true,
+      statusDotPresent: true,
+      inlineSubtaskUniformHeight: true,
+      lockReleasedOnCalendar: true
+    }, 'Tasks List table-only vertical scroll & spacing verification failed: ' + JSON.stringify(listScrollInfo));
+    console.log('  ✔ Tasks List table-only vertical scroll (scrollTop ' + listScrollInfo.scrollTop + 'px / ' + listScrollInfo.scrollHeight + 'px inside ' + listScrollInfo.clientHeight + 'px viewport, uniform ' + listScrollInfo.row1Height + 'px rows) verified in Edge');
 
     await sendCmd('Emulation.clearDeviceMetricsOverride');
 
