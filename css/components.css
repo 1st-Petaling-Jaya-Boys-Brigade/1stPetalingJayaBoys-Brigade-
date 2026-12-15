@@ -4878,7 +4878,6 @@ body.tasks-board-viewport-lock .task-col-add-status-wrapper {
 }
 
 .my-tasks-table {
-  --my-tasks-title-max-w: 205px;
   width: 100%;
   table-layout: auto;
   border-collapse: collapse;
@@ -4886,45 +4885,45 @@ body.tasks-board-viewport-lock .task-col-add-status-wrapper {
   font-size: 12px;
 }
 
-@media (min-width: 1440px) {
-  .my-tasks-table {
-    --my-tasks-title-max-w: 240px;
-  }
-}
-
-.my-tasks-table .col-check {
-  width: 34px;
-  text-align: center;
-  padding-inline: 4px;
-}
-
-.my-tasks-table .col-task {
-  width: calc(var(--my-tasks-title-max-w) + 16px);
-  max-width: calc(var(--my-tasks-title-max-w) + 16px);
-}
-
+.my-tasks-table .col-check,
 .my-tasks-table .col-status,
 .my-tasks-table .col-project,
 .my-tasks-table .col-id,
 .my-tasks-table .col-priority,
 .my-tasks-table .col-assignee,
 .my-tasks-table .col-due,
-.my-tasks-table .col-estimate {
-  width: auto;
+.my-tasks-table .col-estimate,
+.my-tasks-table .col-actions {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.my-tasks-table .col-check {
+  text-align: center;
+  padding-inline: 4px;
+}
+
+.my-tasks-table th.col-task {
+  width: 100%;
+  min-width: 330px;
+}
+
+.my-tasks-table td.col-task {
+  width: 100%;
+  max-width: 0;
 }
 
 .my-tasks-table .col-actions {
-  width: 36px;
   text-align: center;
   padding-inline: 4px;
 }
 
 .my-tasks-table th {
-  padding: 7px 9px;
+  padding: 7px 7px;
   font-family: var(--font-headline);
   font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.35px;
   text-transform: none;
   color: var(--text-muted);
   border-bottom: 1px solid var(--border-card);
@@ -4936,7 +4935,7 @@ body.tasks-board-viewport-lock .task-col-add-status-wrapper {
 }
 
 .my-tasks-table td {
-  padding: 6px 9px;
+  padding: 6px 7px;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-primary);
   vertical-align: middle;
@@ -5057,12 +5056,14 @@ body.tasks-board-viewport-lock .task-col-add-status-wrapper {
 }
 
 .my-tasks-table .col-task .my-tasks-title-line {
-  max-width: var(--my-tasks-title-max-w);
+  width: 100%;
+  max-width: 100%;
   overflow: hidden;
 }
 
 .my-tasks-table .col-task .task-subtask-parent {
-  max-width: var(--my-tasks-title-max-w);
+  width: 100%;
+  max-width: 100%;
   overflow: hidden;
 }
 
@@ -11059,13 +11060,13 @@ body.light-theme .tb-mention-pill,
     overscroll-behavior-x: contain;
   }
 
-  .my-tasks-table {
-    --my-tasks-title-max-w: 180px;
+  .my-tasks-table th.col-task {
+    min-width: 240px;
   }
 
   .my-tasks-table th,
   .my-tasks-table td {
-    padding: 6px 7px;
+    padding: 6px 6px;
     white-space: nowrap;
   }
 
