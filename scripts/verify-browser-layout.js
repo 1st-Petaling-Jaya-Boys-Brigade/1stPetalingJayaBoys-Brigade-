@@ -1241,7 +1241,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215d'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215e'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1256,7 +1256,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261215d'
+          remotePortalVersion: '20261215e'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1287,7 +1287,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261215d',
+      portalVersion: '20261215e',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -8718,6 +8718,167 @@ async function getJson(url) {
         returnByValue: true
       });
     }
+
+
+    // ── Compact Single-Line Tasks List Table & Inline Summary Chips Next to Filter Verification ──
+    await sendCmd('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 860,
+      deviceScaleFactor: 1,
+      mobile: false
+    });
+    const compactListDiag = await sendCmd('Runtime.evaluate', {
+      expression: `(async () => {
+        const origTasks = _allLoadedTasks;
+        const origTaskMap = { ..._taskMap };
+        const origView = typeof _tasksViewMode !== 'undefined' ? _tasksViewMode : 'projects';
+        const origDisplay = typeof _myTasksDisplayMode !== 'undefined' ? _myTasksDisplayMode : 'list';
+        const origScope = typeof _myTasksScopeFilter !== 'undefined' ? _myTasksScopeFilter : 'me';
+        const origStatus = typeof _myTasksStatusFilter !== 'undefined' ? _myTasksStatusFilter : 'open';
+        const origDept = sessionGet('department');
+        try {
+          sessionSet('department', 'HQ', { localOnly: true });
+          const pastDate = '2025-11-10';
+          const soonDate = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+          _allLoadedTasks = [
+            {
+              id: 'cmp-t1',
+              title: 'Prepare comprehensive Recruitment Programme briefing pack and parade station assignments for all squads',
+              status: 'inprogress',
+              project_name: 'Recruitment Programme',
+              department: 'hq',
+              priority: 'high',
+              assignee_name: 'Jeshua Koh',
+              due_date: pastDate,
+              estimate: '2h'
+            },
+            {
+              id: 'cmp-t2',
+              title: 'Verify uniform order inventory',
+              status: 'completed',
+              project_name: 'Portal Development',
+              department: 'hq',
+              priority: 'medium',
+              assignee_name: 'Joshua Ethan Yogendran',
+              due_date: pastDate,
+              completed_at: '2025-11-15T10:00:00Z',
+              estimate: '30m'
+            },
+            {
+              id: 'cmp-t3',
+              title: 'Send Saturday parade reminder',
+              status: 'todo',
+              project_name: 'Extremely Long Custom Project Title For Truncation Test',
+              department: 'hq',
+              priority: 'low',
+              assignee_name: 'Jadon Lee Tian Ren',
+              due_date: soonDate,
+              estimate: '1h'
+            }
+          ];
+          switchTabNav('tasks');
+          setTasksViewMode('mytasks', { skipRemoteFetch: true });
+          _myTasksScopeFilter = 'all';
+          _myTasksStatusFilter = 'all';
+          _myTasksDisplayMode = 'list';
+          renderMyTasksView();
+          await new Promise(r => setTimeout(r, 40));
+
+          const controlsRow = document.querySelector('.my-tasks-controls-row');
+          const filterBtn = document.querySelector('.my-tasks-filter-btn');
+          const summaryStrip = document.querySelector('.my-tasks-summary-strip');
+          const viewBody = document.querySelector('.my-tasks-view-body');
+          const summaryInsideControls = Boolean(controlsRow && summaryStrip && controlsRow.contains(summaryStrip));
+          const filterRect = filterBtn ? filterBtn.getBoundingClientRect() : null;
+          const summaryRect = summaryStrip ? summaryStrip.getBoundingClientRect() : null;
+          const summaryChips = [...document.querySelectorAll('.my-tasks-summary-strip .my-tasks-stat-chip')];
+          const allChipsSingleLine = summaryChips.length >= 4 && summaryChips.every(c => c.getBoundingClientRect().height <= 30);
+          const summaryNextToFilter = Boolean(
+            filterRect && summaryRect &&
+            summaryRect.left >= filterRect.right - 2 &&
+            Math.abs((summaryRect.top + summaryRect.bottom) / 2 - (filterRect.top + filterRect.bottom) / 2) <= 10
+          );
+          const tableDirectlyBelowControls = Boolean(
+            controlsRow && viewBody &&
+            (viewBody.getBoundingClientRect().top - controlsRow.getBoundingClientRect().bottom) <= 16
+          );
+
+          const row1 = document.querySelector('.my-tasks-table-row[data-task-id="cmp-t1"]');
+          const row3 = document.querySelector('.my-tasks-table-row[data-task-id="cmp-t3"]');
+          const statusPill = row1 ? row1.querySelector('.my-tasks-status-pill') : null;
+          const projNameEl = row1 ? row1.querySelector('.my-tasks-project-name') : null;
+          const longTitleEl = row1 ? row1.querySelector('.project-row-name') : null;
+          const longProjEl = row3 ? row3.querySelector('.my-tasks-project-name') : null;
+          const tableEl = document.querySelector('.my-tasks-table');
+
+          const statusSingleLine = Boolean(statusPill && statusPill.textContent.trim() === 'In Progress' && statusPill.getBoundingClientRect().height <= 26);
+          const projSingleLine = Boolean(projNameEl && projNameEl.textContent.trim() === 'Recruitment Programme' && projNameEl.getBoundingClientRect().height <= 22 && projNameEl.scrollWidth <= projNameEl.clientWidth + 2);
+          const longTitleTruncated = Boolean(
+            longTitleEl &&
+            getComputedStyle(longTitleEl).textOverflow === 'ellipsis' &&
+            parseFloat(getComputedStyle(longTitleEl).fontSize) <= 13 &&
+            longTitleEl.getBoundingClientRect().height <= 22 &&
+            longTitleEl.scrollWidth > longTitleEl.clientWidth
+          );
+          const longProjTruncated = Boolean(
+            longProjEl &&
+            getComputedStyle(longProjEl).textOverflow === 'ellipsis' &&
+            longProjEl.getBoundingClientRect().height <= 22 &&
+            longProjEl.scrollWidth > longProjEl.clientWidth
+          );
+          const compactRowHeightOk = Boolean(row1 && row1.getBoundingClientRect().height <= 42);
+          const fixedLayoutOk = Boolean(tableEl && getComputedStyle(tableEl).tableLayout === 'fixed');
+          const noPageOverflow = document.documentElement.scrollWidth <= window.innerWidth + 1;
+
+          return {
+            summaryInsideControls,
+            summaryNextToFilter,
+            allChipsSingleLine,
+            tableDirectlyBelowControls,
+            statusSingleLine,
+            projSingleLine,
+            longTitleTruncated,
+            longProjTruncated,
+            compactRowHeightOk,
+            fixedLayoutOk,
+            noPageOverflow,
+            diag: {
+              rowHeight: row1 ? Math.round(row1.getBoundingClientRect().height) : 0,
+              statusHeight: statusPill ? Math.round(statusPill.getBoundingClientRect().height) : 0,
+              projHeight: projNameEl ? Math.round(projNameEl.getBoundingClientRect().height) : 0,
+              projScrollDelta: projNameEl ? Math.round(projNameEl.scrollWidth - projNameEl.clientWidth) : 0,
+              titleFont: longTitleEl ? getComputedStyle(longTitleEl).fontSize : ''
+            }
+          };
+        } finally {
+          _allLoadedTasks = origTasks;
+          window._taskMap = _taskMap = origTaskMap;
+          _myTasksScopeFilter = origScope;
+          _myTasksStatusFilter = origStatus;
+          _myTasksDisplayMode = origDisplay;
+          if (origDept) sessionSet('department', origDept, { localOnly: true });
+          setTasksViewMode(origView || 'projects');
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    assert.ok(!compactListDiag.exceptionDetails, JSON.stringify(compactListDiag.exceptionDetails));
+    const { diag: compactDiagInfo, ...compactListChecks } = compactListDiag.result.value;
+    assert.deepStrictEqual(compactListChecks, {
+      summaryInsideControls: true,
+      summaryNextToFilter: true,
+      allChipsSingleLine: true,
+      tableDirectlyBelowControls: true,
+      statusSingleLine: true,
+      projSingleLine: true,
+      longTitleTruncated: true,
+      longProjTruncated: true,
+      compactRowHeightOk: true,
+      fixedLayoutOk: true,
+      noPageOverflow: true
+    }, 'Compact single-line Tasks List table & inline summary chips verification failed: ' + JSON.stringify(compactDiagInfo));
+    console.log('  ✔ Compact single-line Tasks List table (row ' + compactDiagInfo.rowHeight + 'px, title ' + compactDiagInfo.titleFont + ') & inline summary chips next to Filter verified in Edge');
 
     await sendCmd('Emulation.clearDeviceMetricsOverride');
 

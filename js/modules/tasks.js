@@ -5014,20 +5014,20 @@ function buildMyTasksListHtml(filtered) {
       + '</div>'
       + '</div>';
   } else {
-    html += '<div class="my-tasks-table-container">'
+    html += '<div class="my-tasks-table-container" tabindex="0" role="region" aria-label="Tasks list">'
       + '<table class="my-tasks-table">'
       + '<thead>'
       +   '<tr>'
-      +     '<th style="width:40px;text-align:center;"></th>'
-      +     '<th style="min-width:180px;">Task</th>'
-      +     '<th style="width:110px;">Status</th>'
-      +     '<th style="width:130px;">Project</th>'
-      +     '<th style="width:90px;">ID</th>'
-      +     '<th style="width:110px;">Priority</th>'
-      +     '<th style="min-width:140px;">Assignee</th>'
-      +     '<th style="width:130px;">Due Date</th>'
-      +     '<th style="width:90px;">Estimate</th>'
-      +     '<th style="width:44px;text-align:center;"></th>'
+      +     '<th class="col-check" aria-label="Completion status"></th>'
+      +     '<th class="col-task">Task</th>'
+      +     '<th class="col-status">Status</th>'
+      +     '<th class="col-project">Project</th>'
+      +     '<th class="col-id">ID</th>'
+      +     '<th class="col-priority">Priority</th>'
+      +     '<th class="col-assignee">Assignee</th>'
+      +     '<th class="col-due">Due Date</th>'
+      +     '<th class="col-estimate">Estimate</th>'
+      +     '<th class="col-actions" aria-label="Actions"></th>'
       +   '</tr>'
       + '</thead>'
       + '<tbody>';
@@ -5062,20 +5062,20 @@ function buildMyTasksListHtml(filtered) {
       var statusPillClass = statusKind ? ('status-' + statusKind) : ('status-' + normStatus);
 
       var prioVal = (t.priority || 'medium').toLowerCase();
-      var prioIcon = getPriorityIconSvg(prioVal, 13);
+      var prioIcon = getPriorityIconSvg(prioVal, 12);
       var prioLabel = prioVal.charAt(0).toUpperCase() + prioVal.slice(1);
 
-      var avatarHtml = getAssigneeAvatarHtml(assigneeName, t.assignee_ic, 20);
+      var avatarHtml = getAssigneeAvatarHtml(assigneeName, t.assignee_ic, 18);
 
       var dueDisplay = getTaskDueDisplay(t, project);
-      var dueCellHtml = '<span style="color:var(--text-muted);">—</span>';
+      var dueCellHtml = '<span class="my-tasks-estimate-text is-empty">—</span>';
       if (dueDisplay) {
         var calSt = getTaskCalendarColorState(t, project);
         var duePillCls = calSt.dueBadgeClass || dueDisplay.badgeClass || 'due-normal';
         var dueTitle = dueDisplay.timing ? (dueDisplay.label + ' • ' + dueDisplay.timing) : dueDisplay.label;
         dueCellHtml = '<span class="task-due-pill ' + duePillCls + '" title="' + esc(dueTitle) + '">'
-          + '<svg class="ui-icon-xs" width="12" height="12" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>'
-          + '<span>' + esc(dueDisplay.label) + (dueDisplay.timing ? (' · ' + esc(dueDisplay.timing)) : '') + '</span>'
+          + '<svg class="ui-icon-xs" width="11" height="11" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>'
+          + '<span class="my-tasks-due-text">' + esc(dueDisplay.label) + (dueDisplay.timing ? (' · ' + esc(dueDisplay.timing)) : '') + '</span>'
           + '</span>';
       }
 
@@ -5083,49 +5083,49 @@ function buildMyTasksListHtml(filtered) {
 
       var isSubtaskRow = Boolean(t.parent_task_id);
       var parentTitleRow = isSubtaskRow ? getTaskParentTitle(t) : '';
-      var subtaskMarkerHtml = '<span class="my-tasks-subtask-marker" title="Subtask" aria-hidden="true"><svg class="ui-icon-xs" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg></span>';
+      var subtaskMarkerHtml = '<span class="my-tasks-subtask-marker" title="Subtask" aria-hidden="true"><svg class="ui-icon-xs" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg></span>';
       html += '<tr class="my-tasks-table-row my-tasks-row' + (isSubtaskRow ? ' is-subtask' : '') + '" data-task-id="' + esc(t.id) + '" onclick="openTaskDetail(this.getAttribute(\'data-task-id\'))">'
-        + '<td style="width:40px;text-align:center;" onclick="event.stopPropagation()">'
+        + '<td class="col-check" onclick="event.stopPropagation()">'
         +   (isSubtaskRow ? subtaskMarkerHtml : '<input type="checkbox" class="task-checkbox my-tasks-checkbox" ' + (isDone ? 'checked ' : '') + 'onclick="toggleTaskCheckbox(\'' + esc(t.id) + '\', event)" aria-label="Toggle task status" />')
         + '</td>'
-        + '<td style="min-width:180px;">'
+        + '<td class="col-task">'
         +   '<div class="my-tasks-title-line">'
-        +     '<span class="project-row-name ' + (isDone ? 'completed-task-title' : '') + '" style="' + (isDone ? 'text-decoration:line-through;color:var(--text-muted);' : 'font-weight:600;color:var(--text-primary);') + '">' + esc(t.title) + '</span>'
+        +     '<span class="project-row-name ' + (isDone ? 'completed-task-title' : '') + '" title="' + esc(t.title) + '">' + esc(t.title) + '</span>'
         +     (isSubtaskRow ? '<span class="task-subtask-pill">Subtask</span>' : '')
         +   '</div>'
         +   (parentTitleRow ? '<div class="task-subtask-parent" title="Parent task: ' + esc(parentTitleRow) + '"><span class="task-subtask-parent-arrow" aria-hidden="true">↳</span><span>' + esc(parentTitleRow) + '</span></div>' : '')
         + '</td>'
-        + '<td style="width:110px;">'
-        +   '<span class="my-tasks-status-pill ' + statusPillClass + '">' + esc(statusLabel) + '</span>'
+        + '<td class="col-status">'
+        +   '<span class="my-tasks-status-pill ' + statusPillClass + '" title="' + esc(statusLabel) + '">' + esc(statusLabel) + '</span>'
         + '</td>'
-        + '<td style="width:130px;">'
-        +   '<div class="my-tasks-project-cell">'
-        +     '<svg class="ui-icon-xs" style="width:14px;height:14px;opacity:0.75;flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>'
-        +     '<span style="font-size:12px;font-weight:500;">' + esc(projName) + '</span>'
+        + '<td class="col-project">'
+        +   '<div class="my-tasks-project-cell" title="' + esc(projName) + '">'
+        +     '<svg class="ui-icon-xs" style="width:13px;height:13px;opacity:0.75;flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>'
+        +     '<span class="my-tasks-project-name">' + esc(projName) + '</span>'
         +   '</div>'
         + '</td>'
-        + '<td style="width:90px;">'
-        +   '<span class="task-id-badge" style="font-size:11px;color:var(--text-muted);font-weight:700;">' + esc(taskId) + '</span>'
+        + '<td class="col-id">'
+        +   '<span class="task-id-badge" title="' + esc(taskId) + '">' + esc(taskId) + '</span>'
         + '</td>'
-        + '<td style="width:110px;">'
-        +   '<div class="my-tasks-priority-indicator priority-' + prioVal + '" style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;">'
+        + '<td class="col-priority">'
+        +   '<div class="my-tasks-priority-indicator priority-' + prioVal + '" title="' + esc(prioLabel) + '">'
         +     prioIcon
         +     '<span>' + prioLabel + '</span>'
         +   '</div>'
         + '</td>'
-        + '<td style="min-width:140px;">'
-        +   '<div style="display:flex;align-items:center;gap:7px;">'
+        + '<td class="col-assignee">'
+        +   '<div class="my-tasks-assignee-cell" title="' + esc(assigneeName) + '">'
         +     avatarHtml
-        +     '<span style="font-size:12px;font-weight:500;color:var(--text-primary);white-space:nowrap;">' + esc(assigneeName) + '</span>'
+        +     '<span class="my-tasks-assignee-name">' + esc(assigneeName) + '</span>'
         +   '</div>'
         + '</td>'
-        + '<td style="width:130px;">'
+        + '<td class="col-due">'
         +   dueCellHtml
         + '</td>'
-        + '<td style="width:90px;">'
-        +   '<span style="font-size:12px;color:' + (estStr !== '—' ? 'var(--text-primary)' : 'var(--text-muted)') + ';font-weight:500;">' + esc(estStr) + '</span>'
+        + '<td class="col-estimate">'
+        +   '<span class="my-tasks-estimate-text' + (estStr === '—' ? ' is-empty' : '') + '" title="' + esc(estStr) + '">' + esc(estStr) + '</span>'
         + '</td>'
-        + '<td style="width:44px;text-align:center;" onclick="event.stopPropagation()">'
+        + '<td class="col-actions" onclick="event.stopPropagation()">'
         +   (t.parent_task_id ? '' : '<button type="button" class="project-delete-btn" onclick="deleteTask(\'' + esc(t.id) + '\')" title="Delete Task" aria-label="Delete Task">'
         +     '<svg class="ui-icon-xs" width="12" height="12" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>'
         +   '</button>')
@@ -5307,7 +5307,7 @@ function renderMyTasksView(bodyOnly) {
     + '</div>'
     + '<div class="my-tasks-controls-row">'
     +   '<div class="projects-search-bar my-tasks-search-bar">'
-    +     '<div class="task-search-box" style="width:100%;max-width:300px;">'
+    +     '<div class="task-search-box">'
     +       '<svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>'
     +       '<input type="search" class="task-search-input my-tasks-search-input" style="width:100%;" placeholder="Search tasks, projects, assignees..." value="' + esc(_taskSearchQuery) + '" oninput="handleMyTasksSearchInput(this.value)" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" name="task_search_query" />'
     +     '</div>'
@@ -5361,6 +5361,7 @@ function renderMyTasksView(bodyOnly) {
     +       '</div>'
     +     '</div>'
     +   '</div>'
+    +   '<div class="my-tasks-summary-strip">' + buildMyTasksSummaryHtml(stats) + '</div>'
     +   '<div class="my-tasks-view-toggle" role="group" aria-label="Tasks overview view mode">'
     +     '<button type="button" class="my-tasks-view-btn' + (_myTasksDisplayMode === 'board' ? ' active' : '') + '" data-mytasks-vmode="board" aria-pressed="' + String(_myTasksDisplayMode === 'board') + '" onclick="setMyTasksDisplayMode(\'board\')" title="Board View">'
     +       '<svg class="ui-icon-xs" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><line x1="8.5" y1="8" x2="8.5" y2="16" stroke-width="2.4"/><line x1="12" y1="8" x2="12" y2="12" stroke-width="2.4"/><line x1="15.5" y1="8" x2="15.5" y2="16" stroke-width="2.4"/></svg>'
@@ -5376,7 +5377,6 @@ function renderMyTasksView(bodyOnly) {
     +     '</button>'
     +   '</div>'
     + '</div>'
-    + '<div class="my-tasks-summary-strip">' + buildMyTasksSummaryHtml(stats) + '</div>'
     + '<div class="my-tasks-view-body" data-mytasks-active-view="' + _myTasksDisplayMode + '">' + bodyHtml + '</div>';
 
   container.innerHTML = html;
