@@ -1111,10 +1111,10 @@ function initTasksBoardTouchpadScroll() {
 }
 
 /**
- * Synchronizes viewport-locked Kanban board scrolling on document.body.
- * Locks whole-page vertical scroll ONLY when an active Board View is shown on #page-tasks,
- * enabling independent per-column vertical scroll and a bottom-pinned horizontal scrollbar.
- * @returns {boolean} Whether viewport lock is currently active
+ * Synchronizes viewport-locked scrolling on document.body for Tasks views.
+ * - Board View (`tasks-board-viewport-lock`): locks whole-page vertical scroll for independent per-column scroll and bottom horizontal bar.
+ * - List View (`tasks-list-viewport-lock`): locks whole-page vertical scroll so page header, search bar, Filter, summary chips, and sticky table headers stay pinned while only the task table scrolls vertically.
+ * @returns {boolean} Whether Kanban board viewport lock is currently active
  */
 function syncTasksBoardViewportLock() {
   if (typeof document === 'undefined' || !document.body || !document.body.classList) return false;
@@ -1125,18 +1125,22 @@ function syncTasksBoardViewportLock() {
   var hasActiveProject = Boolean(_activeProject && _activeProject.toLowerCase() !== 'all tasks' && _activeProject.toLowerCase() !== 'all');
   var isProjectBoard = _tasksViewMode === 'board' && _projectDisplayMode === 'board' && hasActiveProject;
   var isMyTasksBoard = _tasksViewMode === 'mytasks' && _myTasksDisplayMode === 'board';
+  var isProjectList = _tasksViewMode === 'board' && _projectDisplayMode === 'list' && hasActiveProject;
+  var isMyTasksList = _tasksViewMode === 'mytasks' && _myTasksDisplayMode === 'list';
   var adminOverlay = document.getElementById('admin-overlay');
   var isAdminOpen = Boolean(adminOverlay && adminOverlay.style && adminOverlay.style.display && adminOverlay.style.display !== 'none');
-  var shouldLock = isPageActive && isBoardVisible && !isAdminOpen && (isProjectBoard || isMyTasksBoard);
-  var wasLocked = document.body.classList.contains('tasks-board-viewport-lock');
-  document.body.classList.toggle('tasks-board-viewport-lock', shouldLock);
-  if (shouldLock) {
+  var shouldLockBoard = isPageActive && isBoardVisible && !isAdminOpen && (isProjectBoard || isMyTasksBoard);
+  var shouldLockList = isPageActive && isBoardVisible && !isAdminOpen && (isProjectList || isMyTasksList);
+  var wasLocked = document.body.classList.contains('tasks-board-viewport-lock') || document.body.classList.contains('tasks-list-viewport-lock');
+  document.body.classList.toggle('tasks-board-viewport-lock', shouldLockBoard);
+  document.body.classList.toggle('tasks-list-viewport-lock', shouldLockList);
+  if (shouldLockBoard) {
     initTasksBoardTouchpadScroll();
   }
-  if (shouldLock && !wasLocked && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+  if ((shouldLockBoard || shouldLockList) && !wasLocked && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
     window.scrollTo(0, 0);
   }
-  return shouldLock;
+  return shouldLockBoard;
 }
 
 /**
@@ -5438,7 +5442,7 @@ function buildMyTasksListHtml(filtered) {
       var prioIcon = getPriorityIconSvg(prioVal, 12);
       var prioLabel = prioVal.charAt(0).toUpperCase() + prioVal.slice(1);
 
-      var avatarHtml = getAssigneeAvatarHtml(assigneeName, t.assignee_ic, 18);
+      var avatarHtml = getAssigneeAvatarHtml(assigneeName, t.assignee_ic, 20);
 
       var dueDisplay = getTaskDueDisplay(t, project);
       var dueCellHtml = '<span class="my-tasks-estimate-text is-empty">—</span>';
@@ -5465,20 +5469,22 @@ function buildMyTasksListHtml(filtered) {
         +   '<div class="my-tasks-title-line">'
         +     '<span class="project-row-name ' + (isDone ? 'completed-task-title' : '') + '" title="' + esc(t.title) + '">' + esc(t.title) + '</span>'
         +     (isSubtaskRow ? '<span class="task-subtask-pill">Subtask</span>' : '')
+        +     (parentTitleRow ? '<span class="task-subtask-parent" title="Parent task: ' + esc(parentTitleRow) + '"><span class="task-subtask-parent-arrow" aria-hidden="true">↳</span><span class="task-subtask-parent-text">' + esc(parentTitleRow) + '</span></span>' : '')
         +   '</div>'
-        +   (parentTitleRow ? '<div class="task-subtask-parent" title="Parent task: ' + esc(parentTitleRow) + '"><span class="task-subtask-parent-arrow" aria-hidden="true">↳</span><span>' + esc(parentTitleRow) + '</span></div>' : '')
         + '</td>'
         + '<td class="col-status">'
         +   '<span class="my-tasks-status-pill ' + statusPillClass + '" title="' + esc(statusLabel) + '">' + esc(statusLabel) + '</span>'
         + '</td>'
         + '<td class="col-project">'
         +   '<div class="my-tasks-project-cell" title="' + esc(projName) + '">'
-        +     '<svg class="ui-icon-xs" style="width:13px;height:13px;opacity:0.75;flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>'
         +     '<span class="my-tasks-project-name">' + esc(projName) + '</span>'
         +   '</div>'
         + '</td>'
         + '<td class="col-id">'
-        +   '<span class="task-id-badge" title="' + esc(taskId) + '">' + esc(taskId) + '</span>'
+        +   '<span class="my-tasks-id-cell" title="' + esc(taskId) + '">'
+        +     '<svg class="ui-icon-xs my-tasks-id-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>'
+        +     '<span class="task-id-badge">' + esc(taskId) + '</span>'
+        +   '</span>'
         + '</td>'
         + '<td class="col-priority">'
         +   '<div class="my-tasks-priority-indicator priority-' + prioVal + '" title="' + esc(prioLabel) + '">'
@@ -5664,6 +5670,7 @@ function renderMyTasksView(bodyOnly) {
       if (_myTasksDisplayMode === 'board') setupKanbanDragAndDrop();
       if (_myTasksDisplayMode === 'calendar') wireTaskCalendarToolbarKeys(existingBody);
       if (_myTasksDisplayMode === 'list') wireTaskTableSorting(existingBody, 'mytasks');
+      syncTasksBoardViewportLock();
       return;
     }
   }
