@@ -1241,7 +1241,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215f'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215g'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1256,7 +1256,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261215f'
+          remotePortalVersion: '20261215g'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1287,7 +1287,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261215f',
+      portalVersion: '20261215g',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -8821,7 +8821,15 @@ async function getJson(url) {
             estHeaderEl.textContent.trim() === 'Estimate' &&
             estHeaderEl.scrollWidth <= estHeaderEl.clientWidth + 1
           );
-          const taskColCompact = Boolean(taskHeaderEl && taskHeaderEl.getBoundingClientRect().width <= 245);
+          const taskColWideEnough = Boolean(taskHeaderEl && taskHeaderEl.getBoundingClientRect().width >= 325);
+          const idHeaderEl = document.querySelector('.my-tasks-table th.col-id');
+          const prioHeaderEl = document.querySelector('.my-tasks-table th.col-priority');
+          const compactSideColsNeat = Boolean(
+            idHeaderEl && prioHeaderEl && estHeaderEl &&
+            idHeaderEl.getBoundingClientRect().width <= 80 &&
+            prioHeaderEl.getBoundingClientRect().width <= 92 &&
+            estHeaderEl.getBoundingClientRect().width <= 80
+          );
           const statusSingleLine = Boolean(
             statusPill &&
             statusPill.textContent.trim() === 'In Progress' &&
@@ -8853,7 +8861,8 @@ async function getJson(url) {
             tableDirectlyBelowControls,
             allHeadersFullNoEllipsis,
             estimateHeaderFull,
-            taskColCompact,
+            taskColWideEnough,
+            compactSideColsNeat,
             statusSingleLine,
             projSingleLine,
             longTitleTruncated,
@@ -8862,6 +8871,8 @@ async function getJson(url) {
             diag: {
               rowHeight: row1 ? Math.round(row1.getBoundingClientRect().height) : 0,
               taskColWidth: taskHeaderEl ? Math.round(taskHeaderEl.getBoundingClientRect().width) : 0,
+              idWidth: idHeaderEl ? Math.round(idHeaderEl.getBoundingClientRect().width) : 0,
+              prioWidth: prioHeaderEl ? Math.round(prioHeaderEl.getBoundingClientRect().width) : 0,
               estHeaderWidth: estHeaderEl ? Math.round(estHeaderEl.getBoundingClientRect().width) : 0,
               estScrollDelta: estHeaderEl ? Math.round(estHeaderEl.scrollWidth - estHeaderEl.clientWidth) : 0,
               statusHeight: statusPill ? Math.round(statusPill.getBoundingClientRect().height) : 0,
@@ -8891,14 +8902,15 @@ async function getJson(url) {
       tableDirectlyBelowControls: true,
       allHeadersFullNoEllipsis: true,
       estimateHeaderFull: true,
-      taskColCompact: true,
+      taskColWideEnough: true,
+      compactSideColsNeat: true,
       statusSingleLine: true,
       projSingleLine: true,
       longTitleTruncated: true,
       compactRowHeightOk: true,
       noPageOverflow: true
     }, 'Compact single-line Tasks List table & full field headers verification failed: ' + JSON.stringify(compactDiagInfo));
-    console.log('  ✔ Compact single-line Tasks List table (row ' + compactDiagInfo.rowHeight + 'px, task col ' + compactDiagInfo.taskColWidth + 'px, full Estimate header ' + compactDiagInfo.estHeaderWidth + 'px) & inline summary chips verified in Edge');
+    console.log('  ✔ Compact single-line Tasks List table (row ' + compactDiagInfo.rowHeight + 'px, task col ' + compactDiagInfo.taskColWidth + 'px, ID ' + compactDiagInfo.idWidth + 'px, Priority ' + compactDiagInfo.prioWidth + 'px, full Estimate ' + compactDiagInfo.estHeaderWidth + 'px) & inline summary chips verified in Edge');
 
     await sendCmd('Emulation.clearDeviceMetricsOverride');
 
