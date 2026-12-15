@@ -1241,7 +1241,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215a'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215b'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1256,7 +1256,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261215a'
+          remotePortalVersion: '20261215b'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1287,7 +1287,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261215a',
+      portalVersion: '20261215b',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -7609,6 +7609,8 @@ async function getJson(url) {
           switchCalendarView('upcoming');
 
           // Unified mobile fitting check across ALL portal tabs (same compact 6px side gutter, 12px top, 0px overflow as Calendar)
+          const origDeptMob = sessionGet('department');
+          if (!hasDepartmentRole()) sessionSet('department', 'hq', { localOnly: true });
           const unifiedTabs = ['home', 'parade', 'order', 'tasks', 'badges', 'attendance', 'forum', 'resources', 'gallery', 'arcade', 'member'];
           const tabProblems = [];
           for (const t of unifiedTabs) {
@@ -7630,6 +7632,7 @@ async function getJson(url) {
               tabProblems.push(t + ':overflow');
             }
           }
+          if (origDeptMob !== null && origDeptMob !== undefined) sessionSet('department', origDeptMob, { localOnly: true });
           switchTabNav('home', true);
           await frame();
           const heroRect = document.querySelector('#page-home .hero-banner')?.getBoundingClientRect();
@@ -8382,6 +8385,156 @@ async function getJson(url) {
     assert.strictEqual(cbPush.pushTab, 'tasks', 'Push must route to tasks tab');
     assert.strictEqual(cbPush.pushTitle, 'Task Assigned: Browser Create Brief Push Check');
     console.log('  ✔ Create Task Brief assignee preservation & mobile push notification dispatch verified in Edge');
+
+    // ── Subtasks Visibility in Projects & Tasks -> Tasks Section CDP Verification ──
+    const subtasksInMyTasksDiag = await sendCmd('Runtime.evaluate', {
+      expression: `(async () => {
+        const origGet = supa.get;
+        const origTasks = _allLoadedTasks.slice();
+        const origTaskMap = Object.assign({}, _taskMap);
+        const origAvail = window.PortalWebPush?.taskBriefsAvailable;
+        const origEmail = sessionGet('email');
+        const origIc = sessionGet('ic');
+        const origName = sessionGet('name');
+        const origDept = sessionGet('department');
+        const origRank = sessionGet('rank');
+        const origView = _tasksViewMode;
+        const origActiveProj = _activeProject;
+        const origDisplayMode = _myTasksDisplayMode;
+        try {
+          sessionSet('ic', 'j2leeboys@gmail.com', { localOnly: true });
+          sessionSet('email', 'j2leeboys@gmail.com', { localOnly: true });
+          sessionSet('name', 'Jadon Lee Tian Ren', { localOnly: true });
+          sessionSet('department', 'secretariat', { localOnly: true });
+          sessionSet('rank', 'Corporal', { localOnly: true });
+          if (window.PortalWebPush) window.PortalWebPush.taskBriefsAvailable = async () => false;
+          _taskBriefServiceEnabled = false;
+          _taskBriefServiceDisabled = false;
+          _linkedSubtaskFetchedAt = 0;
+          const parentBootcamp = {
+            id: 95050,
+            title: 'Bootcamp',
+            project_name: 'Recruitment Programme',
+            department: 'hq',
+            status: 'inprogress',
+            priority: 'high',
+            assignee_ic: 'jeshuakoh2008@gmail.com',
+            assignee_name: 'Jeshua Koh',
+            created_at: '2026-12-09T08:00:00.000Z'
+          };
+          const subItems = [{
+            id: 'sub_edge_forms',
+            text: 'Bootcamp - Registration & Consent Forms',
+            completed: false,
+            created_at: '2026-12-09T08:26:03.856Z',
+            brief: {
+              priority: 'high',
+              due_date: '2027-01-23',
+              estimate: '1h',
+              assignee_ic: 'j2leeboys@gmail.com',
+              assignee_name: 'Jadon Lee Tian Ren'
+            }
+          }];
+          supa.get = async (url) => {
+            const u = String(url || '');
+            if (u.startsWith('bb_members?')) return [{ ic: 'j2leeboys@gmail.com', email: 'j2leeboys@gmail.com', name: 'Jadon Lee Tian Ren', department: 'secretariat', rank: 'Corporal', section: 'Senior' }];
+            if (u.startsWith('bb_tasks?')) return [parentBootcamp];
+            if (u.includes('bb_task_subtasks_')) return [{ key: 'bb_task_subtasks_95050', value: JSON.stringify(subItems) }];
+            return [];
+          };
+
+          switchTabNav('tasks');
+          await fetchAllRemoteTasks(false, { cache: false });
+          await fetchAllRemoteTaskDetails(true);
+          setTasksViewMode('mytasks');
+          resetMyTasksFilters();
+          setMyTasksDisplayMode('list');
+          await new Promise(r => setTimeout(r, 40));
+          const subId = 'legacy-95050-sub_edge_forms';
+          const listRow = document.querySelector('.my-tasks-table-row.is-subtask[data-task-id="' + subId + '"]');
+          const listHasBadge = Boolean(listRow && listRow.querySelector('.task-subtask-pill')?.textContent === 'Subtask');
+          const listHasParent = Boolean(listRow && listRow.querySelector('.task-subtask-parent')?.textContent.includes('Bootcamp'));
+          const listHasMarker = Boolean(listRow && listRow.querySelector('.my-tasks-subtask-marker'));
+
+          setMyTasksDisplayMode('board');
+          await new Promise(r => setTimeout(r, 30));
+          const boardCard = document.querySelector('.my-tasks-board-columns .task-card-subtask[data-task-id="' + subId + '"]');
+          const boardOk = Boolean(boardCard && !boardCard.draggable && boardCard.querySelector('.task-subtask-pill') && boardCard.querySelector('.task-subtask-parent')?.textContent.includes('Bootcamp'));
+
+          setMyTasksDisplayMode('calendar');
+          openTaskCalendarMonth(2027, 0);
+          await new Promise(r => setTimeout(r, 30));
+          const calPill = document.querySelector('.my-tasks-calendar-card .task-cal-pill.is-subtask[data-task-id="' + subId + '"]');
+          const calOk = Boolean(calPill && calPill.querySelector('.task-cal-subtask-tag')?.textContent === 'Subtask');
+
+          // Clicking the subtask in Tasks must open its full subtask brief with parent breadcrumb
+          calPill?.click();
+          await new Promise(r => setTimeout(r, 40));
+          const modal = document.getElementById('task-detail-modal');
+          const openedSubtask = Boolean(modal && modal.style.display !== 'none' && document.getElementById('tdm-title')?.textContent === 'Bootcamp - Registration & Consent Forms');
+          const parentCrumb = document.querySelector('.task-brief-parent-link');
+          const parentCrumbVisible = Boolean(parentCrumb && !parentCrumb.hidden && parentCrumb.hash.includes('task=95050'));
+          closeTaskDetail();
+
+          // Project board must show "Include subtasks" toggle for legacy subtasks & toggle them cleanly
+          openProjectBoard('Recruitment Programme', { skipRemoteFetch: true });
+          await new Promise(r => setTimeout(r, 30));
+          const incBtn = document.querySelector('.project-subtasks-filter');
+          const incBtnVisible = Boolean(incBtn && !incBtn.hidden);
+          toggleProjectSubtasks();
+          const projSubCard = document.querySelector('#tasks-columns .task-card-subtask[data-task-id="' + subId + '"]');
+          const projSubVisible = Boolean(projSubCard && !projSubCard.draggable);
+          toggleProjectSubtasks();
+
+          return {
+            listHasRow: Boolean(listRow),
+            listHasBadge,
+            listHasParent,
+            listHasMarker,
+            boardOk,
+            calOk,
+            openedSubtask,
+            parentCrumbVisible,
+            incBtnVisible,
+            projSubVisible
+          };
+        } finally {
+          closeTaskDetail();
+          supa.get = origGet;
+          if (window.PortalWebPush && origAvail) window.PortalWebPush.taskBriefsAvailable = origAvail;
+          _allLoadedTasks = origTasks;
+          window._taskMap = _taskMap = origTaskMap;
+          _legacySubtasks.clear();
+          _taskBriefServiceEnabled = false;
+          _taskBriefServiceDisabled = false;
+          _linkedSubtaskFetchedAt = 0;
+          if (origEmail) sessionSet('email', origEmail, { localOnly: true });
+          if (origIc) sessionSet('ic', origIc, { localOnly: true });
+          if (origName) sessionSet('name', origName, { localOnly: true });
+          if (origDept) sessionSet('department', origDept, { localOnly: true });
+          if (origRank) sessionSet('rank', origRank, { localOnly: true });
+          _activeProject = origActiveProj;
+          _myTasksDisplayMode = origDisplayMode;
+          setTasksViewMode(origView || 'projects');
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    assert.ok(!subtasksInMyTasksDiag.exceptionDetails, JSON.stringify(subtasksInMyTasksDiag.exceptionDetails));
+    assert.deepStrictEqual(subtasksInMyTasksDiag.result.value, {
+      listHasRow: true,
+      listHasBadge: true,
+      listHasParent: true,
+      listHasMarker: true,
+      boardOk: true,
+      calOk: true,
+      openedSubtask: true,
+      parentCrumbVisible: true,
+      incBtnVisible: true,
+      projSubVisible: true
+    }, 'Assigned legacy subtasks must appear in Tasks List/Board/Calendar with Subtask badge, parent title, brief open & Project Include Subtasks toggle');
+    console.log('  ✔ Assigned subtasks visibility in Projects & Tasks -> Tasks (List/Board/Calendar) & Project Include Subtasks verified in Edge');
 
     await sendCmd('Emulation.clearDeviceMetricsOverride');
 

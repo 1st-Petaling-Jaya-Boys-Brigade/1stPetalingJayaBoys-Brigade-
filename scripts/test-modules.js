@@ -4726,8 +4726,8 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
   );
   assert.strictEqual(
     swMod.CACHE_VERSION,
-    '20261215a',
-    'sw.js CACHE_VERSION must be 20261215a'
+    '20261215b',
+    'sw.js CACHE_VERSION must be 20261215b'
   );
 
   // 4g. Network-First navigation caching for HTML document app shell (fixes stale reload issue)
@@ -4755,7 +4755,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
   // 4i. Explicit browser reload requests (request.cache === 'reload' / 'no-cache') fetch fresh from network
   const reloadScriptReq = {
     method: 'GET',
-    url: 'https://localhost:3000/js/modules/arcade.js?v=20261215a',
+    url: 'https://localhost:3000/js/modules/arcade.js?v=20261215b',
     cache: 'reload'
   };
   let reloadFetchCalled = false;
@@ -7716,7 +7716,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
 
     // 6. index.html Navigation & Exact 385 Unique DOM IDs Invariant
     assert.ok(idxHtml.includes('data-nav="forum"'), 'index.html must include sidebar navigation button for Support Forum');
-    assert.ok(idxHtml.includes('js/modules/forum.js?v=20261215a'), 'index.html must load forum.js with cache bust version');
+    assert.ok(idxHtml.includes('js/modules/forum.js?v=20261215b'), 'index.html must load forum.js with cache bust version');
 
     const idMatches = idxHtml.match(/\bid=["']([^"']+)["']/g) || [];
     const extractedIds = idMatches.map(m => m.replace(/^id=["']/, '').slice(0, -1));
@@ -9209,12 +9209,12 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
 
     // 3. Service Worker Precaching of Sound Asset
     const swMod = require('../sw.js');
-    assert.strictEqual(swMod.CACHE_VERSION, '20261215a', 'Service Worker cache version must be 20261215a');
+    assert.strictEqual(swMod.CACHE_VERSION, '20261215b', 'Service Worker cache version must be 20261215b');
     assert.ok(
       swMod.PRECACHE_ASSETS.some(a => a.includes('Notification%20Sound_PopSound')),
       'PRECACHE_ASSETS in sw.js must precache notification sound effect'
     );
-    console.log('  ✔ Service Worker cache version 20261215a and sound effect precaching verified');
+    console.log('  ✔ Service Worker cache version 20261215b and sound effect precaching verified');
 
     // 4. Strict 385 Unique DOM IDs Invariant
     const idxHtmlCheck = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
@@ -10505,25 +10505,25 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     console.log('  ✔ clearPortalCache purges CacheStorage, cleans local state, and reports status');
 
     // 2. Service Worker Cache Version & Precache Alignment
-    assert.strictEqual(swMod.CACHE_VERSION, '20261215a', 'sw.js CACHE_VERSION must be 20261215a');
-    assert.strictEqual(swMod.STATIC_CACHE_NAME, 'bb-portal-static-20261215a', 'Static cache name must match version');
-    assert.strictEqual(swMod.DATA_CACHE_NAME, 'bb-portal-data-20261215a', 'Data cache name must match version');
+    assert.strictEqual(swMod.CACHE_VERSION, '20261215b', 'sw.js CACHE_VERSION must be 20261215b');
+    assert.strictEqual(swMod.STATIC_CACHE_NAME, 'bb-portal-static-20261215b', 'Static cache name must match version');
+    assert.strictEqual(swMod.DATA_CACHE_NAME, 'bb-portal-data-20261215b', 'Data cache name must match version');
 
     const swRaw = fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8');
     assert.ok(swRaw.includes("addEventListener('message'"), 'sw.js must implement message event listener');
     assert.ok(swRaw.includes('CLEAR_CACHES'), 'sw.js message listener must handle CLEAR_CACHES');
     assert.ok(swRaw.includes('SKIP_WAITING'), 'sw.js message listener must handle SKIP_WAITING');
-    console.log('  ✔ Service Worker 20261215a cache version and postMessage CLEAR_CACHES support verified');
+    console.log('  ✔ Service Worker 20261215b cache version and postMessage CLEAR_CACHES support verified');
 
     // 3. index.html Cache Query Strings Uniformity
     const indexRaw = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
     assert.ok(!indexRaw.includes('v=20261106a'), 'index.html must not contain obsolete v=20261106a parameters');
     assert.ok(!indexRaw.includes('v=20261106b'), 'index.html must not contain obsolete v=20261106b parameters');
-    assert.ok(indexRaw.includes('js/config.js?v=20261215a'), 'config.js must use v=20261215a');
-    assert.ok(indexRaw.includes('js/modules/forum.js?v=20261215a'), 'forum.js must use v=20261215a');
-    assert.ok(indexRaw.includes('css/variables.css?v=20261215a'), 'variables.css must use v=20261215a');
-    assert.ok(indexRaw.includes('css/base.css?v=20261215a'), 'base.css must use v=20261215a');
-    console.log('  ✔ index.html scripts and stylesheets strictly synchronized to ?v=20261215a');
+    assert.ok(indexRaw.includes('js/config.js?v=20261215b'), 'config.js must use v=20261215b');
+    assert.ok(indexRaw.includes('js/modules/forum.js?v=20261215b'), 'forum.js must use v=20261215b');
+    assert.ok(indexRaw.includes('css/variables.css?v=20261215b'), 'variables.css must use v=20261215b');
+    assert.ok(indexRaw.includes('css/base.css?v=20261215b'), 'base.css must use v=20261215b');
+    console.log('  ✔ index.html scripts and stylesheets strictly synchronized to ?v=20261215b');
   }
 
   // ── 44. Arcade Multi-Device Sync, Default Light Mode, Mobile Mentions & Bug Forum Screenshots ──
@@ -19132,11 +19132,11 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(compCss102.includes('#page-parade.page,\n  #page-parade.page.active {\n    padding-top: 12px !important;'), 'Calendar tab must align top padding (12px) with all other mobile tabs');
 
     // 3. Cache version bumped consistently and strict 385 DOM IDs preserved
-    assert.ok(swSrc102.includes("const CACHE_VERSION = '20261215a';"), 'sw.js must bump CACHE_VERSION to 20261215a');
-    assert.ok(indexHtml102.includes('css/base.css?v=20261215a') && indexHtml102.includes('css/components.css?v=20261215a'), 'index.html must reference cache-busted 20261215a CSS assets');
+    assert.ok(swSrc102.includes("const CACHE_VERSION = '20261215b';"), 'sw.js must bump CACHE_VERSION to 20261215b');
+    assert.ok(indexHtml102.includes('css/base.css?v=20261215b') && indexHtml102.includes('css/components.css?v=20261215b'), 'index.html must reference cache-busted 20261215b CSS assets');
     const ids102 = (indexHtml102.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids102).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
-    console.log('  ✔ Unified mobile tab fitting rules across all portal tabs, cache version 20261215a, and 385 DOM IDs verified');
+    console.log('  ✔ Unified mobile tab fitting rules across all portal tabs, cache version 20261215b, and 385 DOM IDs verified');
   }
 
   // --- Suite 103: Mobile Uniform Store 2-Column Grid & Full Product Detail Dialog ---
@@ -19221,11 +19221,11 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     const mobileHeaderBlock104 = navCss104.slice(navCss104.indexOf('@media (max-width: 1023px)'));
     assert.ok(mobileHeaderBlock104.includes('background: var(--bg-card) !important;'), 'Mobile .nav header must use solid opaque var(--bg-card) background');
     assert.ok(mobileHeaderBlock104.includes('backdrop-filter: none !important;'), 'Mobile .nav header must disable translucent backdrop-filter');
-    assert.ok(swSrc104.includes("const CACHE_VERSION = '20261215a';"), 'sw.js must bump CACHE_VERSION to 20261215a');
-    assert.ok(indexHtml104.includes('css/nav.css?v=20261215a'), 'index.html must reference cache-busted 20261215a nav.css');
+    assert.ok(swSrc104.includes("const CACHE_VERSION = '20261215b';"), 'sw.js must bump CACHE_VERSION to 20261215b');
+    assert.ok(indexHtml104.includes('css/nav.css?v=20261215b'), 'index.html must reference cache-busted 20261215b nav.css');
     const ids104 = (indexHtml104.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids104).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
-    console.log('  ✔ Mobile opaque top header bar rules, cache version 20261215a, and 385 DOM IDs verified');
+    console.log('  ✔ Mobile opaque top header bar rules, cache version 20261215b, and 385 DOM IDs verified');
   }
 
   // --- Suite 105: Login with Google (Server-Verified OAuth, Family Account Picker & "Couldn't find your Google Account" Dialog) ---
@@ -19388,7 +19388,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(compCss106.includes('body.tasks-board-viewport-lock .tasks-board-columns .task-col-body > * {\n  flex-shrink: 0;\n}'), 'Cards inside each scrolling column body must set flex-shrink: 0 so they never compress vertically');
     assert.ok(compCss106.includes('@supports not (scrollbar-color: auto) {') && compCss106.includes('scrollbar-color: var(--board-scrollbar-thumb) var(--board-scrollbar-track);'), 'Bottom horizontal board scrollbar must use standard scrollbar-color with @supports fallback');
     assert.ok(indexHtml106.includes('syncTasksBoardViewportLock()'), 'index.html switchTab must sync tasks board viewport lock on tab transitions');
-    assert.ok(swSrc106.includes("const CACHE_VERSION = '20261215a';"), 'sw.js must bump CACHE_VERSION to 20261215a');
+    assert.ok(swSrc106.includes("const CACHE_VERSION = '20261215b';"), 'sw.js must bump CACHE_VERSION to 20261215b');
     const ids106 = (indexHtml106.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids106).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
 
@@ -19509,7 +19509,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(!idx107.includes('PDPA 2010') && !idx107.includes('COPPA guidelines'), 'Privacy modal must not contain COPPA or PDPA copy');
     assert.ok(!forum107.includes('Under COPPA') && !forum107.includes('PDPA 2010'), 'Stedfast Helper FAQ must not reference removed COPPA/PDPA registration flow');
     assert.ok(!att107.includes('(PDPA / COPPA)'), 'Attendance integration summary must not reference PDPA / COPPA');
-    assert.ok(sw107.includes("const CACHE_VERSION = '20261215a';"), 'sw.js must bump CACHE_VERSION to 20261215a');
+    assert.ok(sw107.includes("const CACHE_VERSION = '20261215b';"), 'sw.js must bump CACHE_VERSION to 20261215b');
     const ids107 = (idx107.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids107).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Registration COPPA/PDPA box removed, onboarding T&C preserved, and 385 DOM IDs verified');
@@ -19565,7 +19565,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.strictEqual(restored108.consent, undefined, 'Legacy stored consent filter must be stripped on restore');
     await adminModule.clearAllAdminMemberFilters();
 
-    assert.ok(sw108.includes("const CACHE_VERSION = '20261215a';"), 'sw.js must bump CACHE_VERSION to 20261215a');
+    assert.ok(sw108.includes("const CACHE_VERSION = '20261215b';"), 'sw.js must bump CACHE_VERSION to 20261215b');
     const ids108 = (idx108.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids108).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Admin Members Management COPPA/PDPA controls, table column & filters removed with 385 DOM IDs preserved');
@@ -19670,7 +19670,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     if (origGoogle109 === undefined) delete global.window.google; else global.window.google = origGoogle109;
     if (origGoogleCfg109 === undefined) delete global.window.__GOOGLE_AUTH_CONFIG__; else global.window.__GOOGLE_AUTH_CONFIG__ = origGoogleCfg109;
 
-    assert.ok(sw109.includes("const CACHE_VERSION = '20261215a';"), 'sw.js must bump CACHE_VERSION to 20261215a');
+    assert.ok(sw109.includes("const CACHE_VERSION = '20261215b';"), 'sw.js must bump CACHE_VERSION to 20261215b');
     const ids109 = (idx109.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids109).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Google Sign-In Android APK deep-link bridge, PWA redirect_uri normalization, Referrer-Policy & 385 DOM IDs verified');
@@ -19710,7 +19710,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
       versionCode: 1106,
       minNativeVersionCode: 1106,
       versionName: '1.0.106',
-      portalVersion: '20261215a',
+      portalVersion: '20261215b',
       commitSha: '1234567890ab',
       sha256: 'a'.repeat(64),
       sizeBytes: 12345678,
@@ -19726,9 +19726,9 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.throws(() => buildApkVersionManifest({ versionCode: 1106, sha256: 'short', sizeBytes: 100, bundleSha256: 'c'.repeat(64), bundleSizeBytes: 100 }), /SHA-256/);
 
     // 4. Synchronized portal version & CSS dialog safeguards
-    assert.strictEqual(cfg110.PORTAL_APP_VERSION, '20261215a', 'js/config.js PORTAL_APP_VERSION must match sw.js CACHE_VERSION');
+    assert.strictEqual(cfg110.PORTAL_APP_VERSION, '20261215b', 'js/config.js PORTAL_APP_VERSION must match sw.js CACHE_VERSION');
     assert.ok(cfg110.PORTAL_APK_MANIFEST_URL.endsWith('/releases/download/v1.0.0/app-version.json'));
-    assert.ok(sw110.includes("const CACHE_VERSION = '20261215a';"), 'sw.js must match 20261215a');
+    assert.ok(sw110.includes("const CACHE_VERSION = '20261215b';"), 'sw.js must match 20261215b');
     assert.ok(idx110.includes('window.checkForPortalUpdates({ force: true })'), 'index.html SW updatefound listener must trigger immediate mandatory update check');
     assert.ok(compCss110.includes('dialog.portal-update-dialog[open] {\n  display: block;'), 'Mandatory update dialog display rule must be scoped to [open]');
     assert.ok(compCss110.includes('dialog.portal-update-dialog:modal {\n  overscroll-behavior: contain;') && compCss110.includes('dialog.portal-update-dialog::backdrop {'), 'Mandatory update dialog must prevent page scroll behind modal');
@@ -19739,7 +19739,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     const origPortalUpdate110 = global.window.PortalUpdate;
     const origCap110 = global.window.Capacitor;
     const origPortalVer110 = global.window.PORTAL_APP_VERSION;
-    global.window.PORTAL_APP_VERSION = '20261215a';
+    global.window.PORTAL_APP_VERSION = '20261215b';
 
     const installMod110 = require('../js/core/install.js');
     global.window.getInstalledPortalVersionInfo = installMod110.getInstalledPortalVersionInfo;
@@ -19889,7 +19889,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
       global.window.location = origLoc111;
     }
 
-    assert.ok(sw111.includes("const CACHE_VERSION = '20261215a';"), 'sw.js must bump CACHE_VERSION to 20261215a');
+    assert.ok(sw111.includes("const CACHE_VERSION = '20261215b';"), 'sw.js must bump CACHE_VERSION to 20261215b');
     const ids111 = (idx111.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids111).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Default Starting Tab removed from Settings & Onboarding, Home default verified, and 385 DOM IDs intact');
@@ -19929,8 +19929,8 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(navCss112.includes('.mobile-inbox-open .bottom-nav'), 'css/nav.css must keep .bottom-nav above fullscreen mobile Inbox');
     assert.ok(forumJs112.includes('closeNotificationDropdown'), 'toggleHelperAgent must coordinate mutual exclusion with desktop notification sidebar');
 
-    assert.ok(sw112.includes("const CACHE_VERSION = '20261215a';"), 'sw.js must bump CACHE_VERSION to 20261215a');
-    assert.ok(cfg112.includes("'20261215a'"), 'js/config.js must bump PORTAL_APP_VERSION to 20261215a');
+    assert.ok(sw112.includes("const CACHE_VERSION = '20261215b';"), 'sw.js must bump CACHE_VERSION to 20261215b');
+    assert.ok(cfg112.includes("'20261215b'"), 'js/config.js must bump PORTAL_APP_VERSION to 20261215b');
     console.log('  ✔ Responsive Notification Inbox (mobile fullscreen + desktop docked sidebar + 385 DOM IDs) verified');
   }
 
@@ -19968,7 +19968,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     // 4. Cache bump & strict 385 DOM IDs invariant
     const ids113 = (idx113.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids113).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
-    assert.ok(sw113.includes("const CACHE_VERSION = '20261215a';"), 'sw.js must bump CACHE_VERSION to 20261215a');
+    assert.ok(sw113.includes("const CACHE_VERSION = '20261215b';"), 'sw.js must bump CACHE_VERSION to 20261215b');
     console.log('  ✔ Simplified Update Modal, clean Inbox search UI, fullscreen mobile Stedfast, and 385 DOM IDs verified');
   }
 
@@ -20109,7 +20109,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(scriptV3.includes('function ensureTrackerStatusDropdown(trackerSheet)'), 'Apps Script v3 must configure Order Tracker Status dropdown validation');
     assert.ok(scriptV3.includes('function applyOrderStatusStyle(cell, statusUpper)'), 'Apps Script v3 must apply status cell colors in Order Tracker');
     assert.ok(scriptV3.includes('if (!updatedTracker && data.order)'), 'Apps Script v3 update_status must backfill missing rows when order fallback is sent');
-    assert.ok(sw114.includes("const CACHE_VERSION = '20261215a';"), 'sw.js must bump CACHE_VERSION to 20261215a');
+    assert.ok(sw114.includes("const CACHE_VERSION = '20261215b';"), 'sw.js must bump CACHE_VERSION to 20261215b');
     const ids114 = (idx114.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids114).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Uniform Order 5-status workflow (PENDING..CANCELLED), unrestricted transitions, Apps Script v3 & 385 DOM IDs verified');
@@ -20264,10 +20264,170 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(tasksSrc115.includes('publishTaskAssignment(localTask).finally(dispatchPostCreateAlerts)'), 'Assignment push must run before due-date/mention follow-up alerts to prevent Android dedup tag collision');
     assert.ok(fcmSrc115.includes('var isNumericKey = /^\\d[\\d -]*\\d$/.test(lk);'), 'fcm.js must restrict numeric IC matching to numeric keys');
     assert.ok(webPushSrc115.includes('const retryable = !error.status || error.status >= 500;'), 'web-push.js notify must retry once on transient 5xx / network timeout');
-    assert.ok(sw115.includes("const CACHE_VERSION = '20261215a';"), 'sw.js CACHE_VERSION must be 20261215a');
+    assert.ok(sw115.includes("const CACHE_VERSION = '20261215b';"), 'sw.js CACHE_VERSION must be 20261215b');
     const ids115 = (idx115.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
     assert.strictEqual(new Set(ids115).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
     console.log('  ✔ Create Task Brief assignment push (self + cross-account), exact IC topic routing, 5xx retry & 385 DOM IDs verified');
+  }
+
+  // ── Suite 116: Subtasks Visibility in Projects & Tasks -> Tasks Section ──
+  {
+    console.log('\n--- Suite 116: Subtasks Visibility in Projects & Tasks -> Tasks Section ---');
+    const css116 = fs.readFileSync(path.join(__dirname, '../css/components.css'), 'utf8');
+    const idx116 = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+    const sw116 = fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8');
+    const tasksPath116 = path.join(__dirname, '../js/modules/tasks.js');
+    delete require.cache[require.resolve(tasksPath116)];
+    const tasksMod116 = require(tasksPath116);
+
+    const origSession116 = global.sessionGet;
+    const origSupa116 = global.supa;
+    const origWinSupa116 = global.window.supa;
+    const origPortalPush116 = global.window.PortalWebPush;
+    const origWinTaskMap116 = global.window._taskMap;
+    try {
+      const mockSession116 = {
+        ic: 'j2leeboys@gmail.com',
+        email: 'j2leeboys@gmail.com',
+        name: 'Jadon Lee Tian Ren',
+        rank: 'Corporal',
+        department: 'secretariat'
+      };
+      global.sessionGet = (k) => mockSession116[k] || '';
+      global.window.PortalWebPush = {
+        taskBriefsAvailable: async () => false,
+        taskRequest: async () => { throw new Error('Legacy compatibility mode should not call taskRequest'); }
+      };
+      const parentBootcamp = {
+        id: 5050,
+        title: 'Bootcamp',
+        project_name: 'Recruitment Programme',
+        department: 'hq',
+        status: 'inprogress',
+        priority: 'high',
+        assignee_ic: 'jeshuakoh2008@gmail.com',
+        assignee_name: 'Jeshua Koh',
+        created_at: '2026-12-09T08:00:00.000Z'
+      };
+      const checklist5050 = [
+        {
+          id: 'sub_games_5050',
+          text: 'Bootcamp - Games',
+          completed: false,
+          created_at: '2026-12-09T08:25:37.906Z',
+          brief: {
+            priority: 'high',
+            due_date: '2027-01-09',
+            estimate: '2h',
+            assignee_ic: 'joshuaethany@gmail.com',
+            assignee_name: 'Joshua Ethan Yogendran'
+          }
+        },
+        {
+          id: 'sub_forms_5050',
+          text: 'Bootcamp - Registration & Consent Forms',
+          completed: false,
+          created_at: '2026-12-09T08:26:03.856Z',
+          brief: {
+            priority: 'high',
+            due_date: '2027-01-23',
+            estimate: '1h',
+            assignee_ic: 'j2leeboys@gmail.com',
+            assignee_name: 'Jadon Lee Tian Ren'
+          }
+        },
+        {
+          id: 'sub_done_5050',
+          text: 'Bootcamp - Venue Confirmed',
+          completed: true,
+          created_at: '2026-12-09T08:27:00.000Z',
+          brief: {
+            status: 'completed',
+            assignee_ic: 'j2leeboys@gmail.com',
+            assignee_name: 'Jadon Lee Tian Ren'
+          }
+        }
+      ];
+      const mockSupa116 = {
+        get: async (url) => {
+          const u = String(url || '');
+          if (u.startsWith('bb_tasks?')) return [parentBootcamp];
+          if (u.includes('like.bb_task_subtasks_')) {
+            return [{ key: 'bb_task_subtasks_5050', value: JSON.stringify(checklist5050) }];
+          }
+          return [];
+        }
+      };
+      global.supa = mockSupa116;
+      global.window.supa = mockSupa116;
+
+      await tasksMod116.fetchAllRemoteTasks(false, { cache: false });
+      await tasksMod116.fetchAllRemoteTaskDetails(true);
+      await tasksMod116.loadLinkedSubtasks(false);
+
+      const available116 = tasksMod116.availableLinkedSubtasks();
+      assert.strictEqual(available116.length, 3, 'Legacy subtasks fetched from bb_config must hydrate into availableLinkedSubtasks()');
+
+      // Default Tasks filter: Assigned to me + Open -> Jadon must see his assigned open subtask even though parent is HQ
+      tasksMod116.resetTasksFiltersToDefault();
+      const mineOpen = tasksMod116.getFilteredMyTasks();
+      assert.strictEqual(mineOpen.filtered.length, 1, 'Assigned-to-me Open view must show Jadon his 1 open assigned subtask');
+      assert.strictEqual(mineOpen.filtered[0].title, 'Bootcamp - Registration & Consent Forms');
+      assert.strictEqual(mineOpen.filtered[0].parent_task_id, '5050');
+      assert.strictEqual(tasksMod116.getTaskParentTitle(mineOpen.filtered[0]), 'Bootcamp');
+
+      // Completed filter must include Jadon completed subtask
+      tasksMod116._myTasksStatusFilter = 'completed';
+      const mineDone = tasksMod116.getFilteredMyTasks();
+      assert.strictEqual(mineDone.filtered.length, 1, 'Completed filter must surface completed assigned subtasks');
+      assert.strictEqual(mineDone.filtered[0].title, 'Bootcamp - Venue Confirmed');
+
+      // All Tasks + Open filter must show parent task plus both open subtasks
+      tasksMod116._myTasksScopeFilter = 'all';
+      tasksMod116._myTasksStatusFilter = 'open';
+      const allOpen = tasksMod116.getFilteredMyTasks();
+      assert.strictEqual(allOpen.filtered.length, 3, 'All Tasks Open view must show parent task + all open subtasks');
+      assert.ok(allOpen.assigneesList.includes('Jadon Lee Tian Ren'), 'Assignee filter dropdown must include subtask assignees');
+      assert.ok(allOpen.assigneesList.includes('Joshua Ethan Yogendran'), 'Assignee filter dropdown must include all subtask assignees');
+
+      // Search by "subtask" or parent title must match subtasks
+      tasksMod116._taskSearchQuery = 'subtask';
+      const searchSub = tasksMod116.getFilteredMyTasks();
+      assert.strictEqual(searchSub.filtered.length, 2, 'Searching "subtask" must match open subtasks');
+      tasksMod116._taskSearchQuery = '';
+
+      // Rendered List, Board, and Calendar HTML must clearly label subtasks & parent task
+      const listHtml116 = tasksMod116.buildMyTasksListHtml(mineOpen.filtered);
+      assert.ok(listHtml116.includes('is-subtask'), 'List view must mark subtask rows with is-subtask');
+      assert.ok(listHtml116.includes('class="task-subtask-pill">Subtask</span>'), 'List view must render a Subtask badge');
+      assert.ok(listHtml116.includes('Bootcamp'), 'List view must display the parent task name');
+      assert.ok(listHtml116.includes('my-tasks-subtask-marker'), 'List view must display subtask branch marker icon');
+
+      const boardHtml116 = tasksMod116.buildMyTasksBoardHtml(mineOpen.filtered);
+      assert.ok(boardHtml116.includes('task-card-subtask'), 'Board view must mark subtask cards');
+      assert.ok(boardHtml116.includes('draggable="false"'), 'Subtask cards must remain non-draggable');
+      assert.ok(boardHtml116.includes('class="task-subtask-pill">Subtask</span>'), 'Board view must render a Subtask badge');
+      assert.ok(boardHtml116.includes('task-subtask-parent'), 'Board view must show parent task context');
+
+      tasksMod116._taskCalYear = 2027;
+      tasksMod116._taskCalMonth = 0;
+      const calHtml116 = tasksMod116.buildTaskCalendarHtml(mineOpen.filtered, { context: 'mytasks', showProjectTag: true });
+      assert.ok(calHtml116.includes('task-cal-subtask-tag'), 'Calendar view must tag subtasks clearly');
+      assert.ok(calHtml116.includes('Subtask: [Recruitment Programme] Bootcamp - Registration &amp; Consent Forms (From: Bootcamp)'), 'Calendar pill accessible label must include Subtask and parent name');
+    } finally {
+      global.sessionGet = origSession116;
+      global.supa = origSupa116;
+      global.window.supa = origWinSupa116;
+      global.window.PortalWebPush = origPortalPush116;
+      global.window._taskMap = origWinTaskMap116;
+    }
+
+    assert.ok(css116.includes('.task-subtask-pill') && css116.includes('[data-theme=\'dark\'] .task-subtask-pill'), 'components.css must style .task-subtask-pill in light & dark themes');
+    assert.ok(css116.includes('.task-subtask-parent'), 'components.css must style .task-subtask-parent');
+    assert.ok(sw116.includes("const CACHE_VERSION = '20261215b';"), 'sw.js CACHE_VERSION must be 20261215b');
+    const ids116 = (idx116.match(/\bid=["']([^"']+)["']/g) || []).map(m => m.replace(/^id=["']/, '').slice(0, -1));
+    assert.strictEqual(new Set(ids116).size, 385, 'Strict 385 unique DOM IDs invariant must remain intact');
+    console.log('  ✔ Legacy subtasks hydrate into Projects & Tasks -> Tasks (List/Board/Calendar) with Subtask badge, parent title & 385 DOM IDs verified');
   }
 
   console.log('\n🎉 ALL MODULE UNIT & INTEGRATION TESTS PASSED 100%!\n');
