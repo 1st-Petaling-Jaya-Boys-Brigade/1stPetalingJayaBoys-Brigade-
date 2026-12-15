@@ -12,7 +12,7 @@ if (typeof importScripts === 'function') {
   } catch (_) {}
 }
 
-const CACHE_VERSION = '20261215c';
+const CACHE_VERSION = '20261215d';
 const STATIC_CACHE_NAME = 'bb-portal-static-' + CACHE_VERSION;
 const DATA_CACHE_NAME = 'bb-portal-data-' + CACHE_VERSION;
 const NOTIFICATION_ICON = './assets/portal-icon-192.png';

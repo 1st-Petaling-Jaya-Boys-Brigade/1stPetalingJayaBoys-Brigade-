@@ -264,8 +264,13 @@
   --font-brand: var(--font-headline);
   --font-body: 'Inter', system-ui, sans-serif;
 
-  --transition-smooth: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease, transform 0.12s ease;
-  --transition-fast: background-color 0.08s ease, border-color 0.08s ease, color 0.08s ease, box-shadow 0.08s ease;
+  --transition-smooth:
+    background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease,
+    filter 0.14s ease, opacity 0.14s ease, scale 0.12s cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --transition-fast:
+    background-color 0.1s ease, border-color 0.1s ease, color 0.1s ease, box-shadow 0.1s ease,
+    filter 0.1s ease, opacity 0.1s ease, scale 0.09s cubic-bezier(0.2, 0.8, 0.2, 1);
   --transition-theme:
     background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease, box-shadow 0.25s ease;
   --min-touch-target: 44px;
