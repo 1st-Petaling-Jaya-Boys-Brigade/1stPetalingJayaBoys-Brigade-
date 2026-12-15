@@ -1241,7 +1241,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215e'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215f'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1256,7 +1256,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261215e'
+          remotePortalVersion: '20261215f'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1287,7 +1287,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261215e',
+      portalVersion: '20261215f',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -8804,15 +8804,38 @@ async function getJson(url) {
           );
 
           const row1 = document.querySelector('.my-tasks-table-row[data-task-id="cmp-t1"]');
-          const row3 = document.querySelector('.my-tasks-table-row[data-task-id="cmp-t3"]');
           const statusPill = row1 ? row1.querySelector('.my-tasks-status-pill') : null;
           const projNameEl = row1 ? row1.querySelector('.my-tasks-project-name') : null;
           const longTitleEl = row1 ? row1.querySelector('.project-row-name') : null;
-          const longProjEl = row3 ? row3.querySelector('.my-tasks-project-name') : null;
-          const tableEl = document.querySelector('.my-tasks-table');
+          const taskHeaderEl = document.querySelector('.my-tasks-table th.col-task');
+          const estHeaderEl = document.querySelector('.my-tasks-table th.col-estimate');
+          const allHeaders = [...document.querySelectorAll('.my-tasks-table thead th')];
 
-          const statusSingleLine = Boolean(statusPill && statusPill.textContent.trim() === 'In Progress' && statusPill.getBoundingClientRect().height <= 26);
-          const projSingleLine = Boolean(projNameEl && projNameEl.textContent.trim() === 'Recruitment Programme' && projNameEl.getBoundingClientRect().height <= 22 && projNameEl.scrollWidth <= projNameEl.clientWidth + 2);
+          const allHeadersFullNoEllipsis = allHeaders.length === 10 && allHeaders.every(th =>
+            getComputedStyle(th).textOverflow !== 'ellipsis' &&
+            th.scrollWidth <= th.clientWidth + 1 &&
+            th.getBoundingClientRect().height <= 36
+          );
+          const estimateHeaderFull = Boolean(
+            estHeaderEl &&
+            estHeaderEl.textContent.trim() === 'Estimate' &&
+            estHeaderEl.scrollWidth <= estHeaderEl.clientWidth + 1
+          );
+          const taskColCompact = Boolean(taskHeaderEl && taskHeaderEl.getBoundingClientRect().width <= 245);
+          const statusSingleLine = Boolean(
+            statusPill &&
+            statusPill.textContent.trim() === 'In Progress' &&
+            getComputedStyle(statusPill).textOverflow !== 'ellipsis' &&
+            statusPill.getBoundingClientRect().height <= 26 &&
+            statusPill.scrollWidth <= statusPill.clientWidth + 1
+          );
+          const projSingleLine = Boolean(
+            projNameEl &&
+            projNameEl.textContent.trim() === 'Recruitment Programme' &&
+            getComputedStyle(projNameEl).textOverflow !== 'ellipsis' &&
+            projNameEl.getBoundingClientRect().height <= 22 &&
+            projNameEl.scrollWidth <= projNameEl.clientWidth + 1
+          );
           const longTitleTruncated = Boolean(
             longTitleEl &&
             getComputedStyle(longTitleEl).textOverflow === 'ellipsis' &&
@@ -8820,14 +8843,7 @@ async function getJson(url) {
             longTitleEl.getBoundingClientRect().height <= 22 &&
             longTitleEl.scrollWidth > longTitleEl.clientWidth
           );
-          const longProjTruncated = Boolean(
-            longProjEl &&
-            getComputedStyle(longProjEl).textOverflow === 'ellipsis' &&
-            longProjEl.getBoundingClientRect().height <= 22 &&
-            longProjEl.scrollWidth > longProjEl.clientWidth
-          );
           const compactRowHeightOk = Boolean(row1 && row1.getBoundingClientRect().height <= 42);
-          const fixedLayoutOk = Boolean(tableEl && getComputedStyle(tableEl).tableLayout === 'fixed');
           const noPageOverflow = document.documentElement.scrollWidth <= window.innerWidth + 1;
 
           return {
@@ -8835,18 +8851,21 @@ async function getJson(url) {
             summaryNextToFilter,
             allChipsSingleLine,
             tableDirectlyBelowControls,
+            allHeadersFullNoEllipsis,
+            estimateHeaderFull,
+            taskColCompact,
             statusSingleLine,
             projSingleLine,
             longTitleTruncated,
-            longProjTruncated,
             compactRowHeightOk,
-            fixedLayoutOk,
             noPageOverflow,
             diag: {
               rowHeight: row1 ? Math.round(row1.getBoundingClientRect().height) : 0,
+              taskColWidth: taskHeaderEl ? Math.round(taskHeaderEl.getBoundingClientRect().width) : 0,
+              estHeaderWidth: estHeaderEl ? Math.round(estHeaderEl.getBoundingClientRect().width) : 0,
+              estScrollDelta: estHeaderEl ? Math.round(estHeaderEl.scrollWidth - estHeaderEl.clientWidth) : 0,
               statusHeight: statusPill ? Math.round(statusPill.getBoundingClientRect().height) : 0,
               projHeight: projNameEl ? Math.round(projNameEl.getBoundingClientRect().height) : 0,
-              projScrollDelta: projNameEl ? Math.round(projNameEl.scrollWidth - projNameEl.clientWidth) : 0,
               titleFont: longTitleEl ? getComputedStyle(longTitleEl).fontSize : ''
             }
           };
@@ -8870,15 +8889,16 @@ async function getJson(url) {
       summaryNextToFilter: true,
       allChipsSingleLine: true,
       tableDirectlyBelowControls: true,
+      allHeadersFullNoEllipsis: true,
+      estimateHeaderFull: true,
+      taskColCompact: true,
       statusSingleLine: true,
       projSingleLine: true,
       longTitleTruncated: true,
-      longProjTruncated: true,
       compactRowHeightOk: true,
-      fixedLayoutOk: true,
       noPageOverflow: true
-    }, 'Compact single-line Tasks List table & inline summary chips verification failed: ' + JSON.stringify(compactDiagInfo));
-    console.log('  ✔ Compact single-line Tasks List table (row ' + compactDiagInfo.rowHeight + 'px, title ' + compactDiagInfo.titleFont + ') & inline summary chips next to Filter verified in Edge');
+    }, 'Compact single-line Tasks List table & full field headers verification failed: ' + JSON.stringify(compactDiagInfo));
+    console.log('  ✔ Compact single-line Tasks List table (row ' + compactDiagInfo.rowHeight + 'px, task col ' + compactDiagInfo.taskColWidth + 'px, full Estimate header ' + compactDiagInfo.estHeaderWidth + 'px) & inline summary chips verified in Edge');
 
     await sendCmd('Emulation.clearDeviceMetricsOverride');
 
