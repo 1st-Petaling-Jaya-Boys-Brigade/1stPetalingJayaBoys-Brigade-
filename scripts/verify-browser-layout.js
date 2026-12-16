@@ -1241,7 +1241,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215i'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215j'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1256,7 +1256,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261215i'
+          remotePortalVersion: '20261215j'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1287,7 +1287,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261215i',
+      portalVersion: '20261215j',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -8945,14 +8945,15 @@ async function getJson(url) {
           sessionSet('department', 'HQ', { localOnly: true });
           resetTasksFiltersToDefault();
           _allLoadedTasks = [
-            { id: 'sort-m2', title: 'Medium Late Task', status: 'todo', project_name: 'Portal Development', department: 'hq', priority: 'medium', assignee_name: 'Jeshua Koh', due_date: '2026-12-28', estimate: '1h' },
-            { id: 'sort-l0', title: 'Low Undated Task', status: 'todo', project_name: 'Portal Development', department: 'hq', priority: 'low', assignee_name: 'Jeshua Koh', due_date: null, estimate: '30m' },
-            { id: 'sort-h1', title: 'High Soon Task', status: 'inprogress', project_name: 'Portal Development', department: 'hq', priority: 'high', assignee_name: 'Jeshua Koh', due_date: '2026-12-18', estimate: '2h' },
-            { id: 'sort-m1', title: 'Medium Mid Task', status: 'todo', project_name: 'Portal Development', department: 'hq', priority: 'medium', assignee_name: 'Jeshua Koh', due_date: '2026-12-20', estimate: '45m' }
+            { id: 'sort-m2', title: 'Medium Late Task', status: 'todo', project_name: 'SortHeaderIsolatedProj', department: 'hq', priority: 'medium', assignee_name: 'Jeshua Koh', due_date: '2026-12-28', estimate: '1h' },
+            { id: 'sort-l0', title: 'Low Undated Task', status: 'todo', project_name: 'SortHeaderIsolatedProj', department: 'hq', priority: 'low', assignee_name: 'Jeshua Koh', due_date: null, estimate: '30m' },
+            { id: 'sort-h1', title: 'High Soon Task', status: 'inprogress', project_name: 'SortHeaderIsolatedProj', department: 'hq', priority: 'high', assignee_name: 'Jeshua Koh', due_date: '2026-12-18', estimate: '2h' },
+            { id: 'sort-m1', title: 'Medium Mid Task', status: 'todo', project_name: 'SortHeaderIsolatedProj', department: 'hq', priority: 'medium', assignee_name: 'Jeshua Koh', due_date: '2026-12-20', estimate: '45m' }
           ];
           setTasksViewMode('mytasks', { skipRemoteFetch: true });
           _myTasksScopeFilter = 'all';
           _myTasksStatusFilter = 'all';
+          _myTasksProjectFilter = 'SortHeaderIsolatedProj';
           _myTasksDisplayMode = 'list';
           renderMyTasksView();
           await new Promise(r => setTimeout(r, 20));
@@ -9205,12 +9206,37 @@ async function getJson(url) {
             row1 && subRow &&
             Math.abs(subRow.getBoundingClientRect().height - row1.getBoundingClientRect().height) <= 2
           );
+
+          // Align a scrolled row's avatar status dot directly behind the sticky Assignee header and verify hit-testing hits the header, not the dot
+          const assigneeTh = document.querySelector('.my-tasks-table th.col-assignee');
+          const probeDot = row1 ? row1.querySelector('.avatar-status-dot') : null;
+          let dotHiddenBehindStickyHeader = false;
+          let hitTag = '';
+          if (scrollBox && assigneeTh && probeDot) {
+            scrollBox.scrollTop = 0;
+            await new Promise(r => requestAnimationFrame(r));
+            const thRect = assigneeTh.getBoundingClientRect();
+            const dotRect0 = probeDot.getBoundingClientRect();
+            const targetScroll = Math.max(0, Math.round((dotRect0.top + dotRect0.height / 2) - (thRect.top + thRect.height / 2)));
+            scrollBox.scrollTop = targetScroll;
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const dotRect1 = probeDot.getBoundingClientRect();
+            const hitX = dotRect1.left + dotRect1.width / 2;
+            const hitY = dotRect1.top + dotRect1.height / 2;
+            const topEl = document.elementFromPoint(hitX, hitY);
+            hitTag = topEl ? (topEl.tagName + '.' + String(topEl.className || '')) : 'null';
+            dotHiddenBehindStickyHeader = Boolean(topEl && assigneeTh.contains(topEl) && !topEl.classList.contains('avatar-status-dot'));
+            scrollBox.scrollTop = 320;
+            await new Promise(r => requestAnimationFrame(r));
+          }
+
           const diag = {
             scrollTop: scrollBox ? Math.round(scrollBox.scrollTop) : 0,
             scrollHeight: scrollBox ? Math.round(scrollBox.scrollHeight) : 0,
             clientHeight: scrollBox ? Math.round(scrollBox.clientHeight) : 0,
             row1Height: row1 ? Math.round(row1.getBoundingClientRect().height) : 0,
-            subRowHeight: subRow ? Math.round(subRow.getBoundingClientRect().height) : 0
+            subRowHeight: subRow ? Math.round(subRow.getBoundingClientRect().height) : 0,
+            hitTag
           };
 
           setMyTasksDisplayMode('calendar');
@@ -9228,6 +9254,7 @@ async function getJson(url) {
             comfortablePaddingOk,
             statusDotPresent,
             inlineSubtaskUniformHeight,
+            dotHiddenBehindStickyHeader,
             lockReleasedOnCalendar,
             diag
           };
@@ -9260,9 +9287,10 @@ async function getJson(url) {
       comfortablePaddingOk: true,
       statusDotPresent: true,
       inlineSubtaskUniformHeight: true,
+      dotHiddenBehindStickyHeader: true,
       lockReleasedOnCalendar: true
     }, 'Tasks List table-only vertical scroll & spacing verification failed: ' + JSON.stringify(listScrollInfo));
-    console.log('  ✔ Tasks List table-only vertical scroll (scrollTop ' + listScrollInfo.scrollTop + 'px / ' + listScrollInfo.scrollHeight + 'px inside ' + listScrollInfo.clientHeight + 'px viewport, uniform ' + listScrollInfo.row1Height + 'px rows) verified in Edge');
+    console.log('  ✔ Tasks List table-only vertical scroll (scrollTop ' + listScrollInfo.scrollTop + 'px / ' + listScrollInfo.scrollHeight + 'px inside ' + listScrollInfo.clientHeight + 'px viewport, uniform ' + listScrollInfo.row1Height + 'px rows, sticky header above avatar presence dot: ' + listScrollInfo.hitTag + ') verified in Edge');
 
     await sendCmd('Emulation.clearDeviceMetricsOverride');
 
