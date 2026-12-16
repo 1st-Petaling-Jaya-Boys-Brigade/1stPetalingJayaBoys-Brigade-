@@ -5057,6 +5057,11 @@ body.tasks-list-viewport-lock .tasks-board-list-view:not([style*="display: none"
   padding-inline: 6px 12px;
 }
 
+.my-tasks-table thead {
+  position: relative;
+  z-index: 5;
+}
+
 .my-tasks-table th {
   padding: 9px 12px;
   font-family: var(--font-body);
@@ -5070,7 +5075,7 @@ body.tasks-list-viewport-lock .tasks-board-list-view:not([style*="display: none"
   white-space: nowrap;
   position: sticky;
   top: 0;
-  z-index: 3;
+  z-index: 5;
 }
 
 .my-tasks-table th:has(> .task-sort-btn) {
@@ -5206,6 +5211,7 @@ body.tasks-list-viewport-lock .tasks-board-list-view:not([style*="display: none"
   white-space: nowrap;
   font-size: 12.5px;
   line-height: 1.35;
+  isolation: isolate;
 }
 
 .my-tasks-row {
@@ -15003,6 +15009,7 @@ body.light-theme .tb-mention-pill,
   position: relative !important;
   aspect-ratio: 1 / 1 !important;
   flex-shrink: 0 !important;
+  isolation: isolate;
 }
 
 .task-card-avatar img,
