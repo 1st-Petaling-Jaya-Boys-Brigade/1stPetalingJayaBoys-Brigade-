@@ -3,6 +3,7 @@ const http = require('http');
 const path = require('path');
 const fs = require('fs');
 const assert = require('assert');
+const privateRecordFixture = require('./private-record-browser-fixture.cjs');
 
 async function getJson(url) {
   return new Promise((resolve, reject) => {
@@ -140,6 +141,19 @@ async function getJson(url) {
       })`,
       true
     );
+
+    await sendCmd('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    const privateRecords = await sendCmd('Runtime.evaluate', {
+      expression: '(' + privateRecordFixture.toString() + ')()', awaitPromise: true, returnByValue: true
+    });
+    assert.ok(!privateRecords.exceptionDetails, JSON.stringify(privateRecords.exceptionDetails));
+    assert.deepStrictEqual(privateRecords.result.value, {
+      ownerSawForm: true, ownerSawOrder: true, ownerSawAnswer: true, ownerSawAttachment: true,
+      otherSawNothing: true, adminReceivedRecords: true, scopesIsolated: true
+    });
+    console.log('  ✔ Mobile private record refresh verifies member and admin access independently');
+    await sendCmd('Emulation.clearDeviceMetricsOverride');
+    if (process.argv.includes('--private-records-only')) return;
 
     // ── Authenticated Portal Gatekeeper CDP Verification ──
     await evalWithRetry('window.PortalWebPush.parentTaskWritesAvailable = async () => false');
@@ -1241,7 +1255,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261215j'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261220k'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1256,7 +1270,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261215j'
+          remotePortalVersion: '20261220k'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1287,7 +1301,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261215j',
+      portalVersion: '20261220k',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,

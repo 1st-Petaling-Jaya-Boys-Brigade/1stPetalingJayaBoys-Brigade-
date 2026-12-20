@@ -5779,11 +5779,20 @@ async function renderDashboard() {
   }
 }
 
+var _memberOrdersRequest = 0;
+var _memberOrdersSnapshot = null;
+
 async function loadMemberOrders(statusUpdate) {
   var id = (typeof sessionGet === 'function') ? (sessionGet('ic') || sessionGet('email')) : null;
   var container = document.getElementById('member-orders-list');
   var formsContainer = (typeof document !== 'undefined') ? document.querySelector('.member-form-responses-list') : null;
   if (!id || !container) return;
+  var request = ++_memberOrdersRequest;
+  var accessToken = window.PortalWebPush?.getVerifiedMemberToken?.();
+  var isCurrentRequest = function() {
+    return request === _memberOrdersRequest && (sessionGet('ic') || sessionGet('email')) === id &&
+      window.PortalWebPush?.getVerifiedMemberToken?.() === accessToken;
+  };
 
   container.innerHTML = (typeof renderSkeletonCard === 'function') ? renderSkeletonCard(3, 'order') : '<div class="skeleton-shimmer" style="height:140px;border-radius:12px;"></div>';
   if (formsContainer) {
@@ -5793,7 +5802,7 @@ async function loadMemberOrders(statusUpdate) {
   try {
     var client = getSupa();
     var orders = await client.get('bb_orders?ic=eq.' + encodeURIComponent(id) + '&order=created_at.desc', { cache: false });
-    if ((sessionGet('ic') || sessionGet('email')) !== id) return;
+    if (!isCurrentRequest()) return;
     if (!orders) orders = [];
 
     var SC = { pending: '#e8b830', paid: '#34d399', processing: '#42a5f5', ready: '#66bb6a', completed: '#888', collected: '#888', cancelled: '#ef5350' };
@@ -5822,11 +5831,16 @@ async function loadMemberOrders(statusUpdate) {
       }
     });
 
-    if (statusUpdate?.order_number && statusUpdate.status) {
-      var updated = uniformOrders.find(function(order) {
-        return order.order_number === statusUpdate.order_number && order.status === statusUpdate.status;
+    var previous = _memberOrdersSnapshot;
+    _memberOrdersSnapshot = { id: id, token: accessToken, statuses: new Map(uniformOrders.map(function(order) {
+      return [order.order_number, order.status];
+    })) };
+    if (statusUpdate === true && previous?.id === id && previous.token === accessToken) {
+      uniformOrders.forEach(function(order) {
+        if (previous.statuses.has(order.order_number) && previous.statuses.get(order.order_number) !== order.status) {
+          window.notifyPortalOrderStatus?.(order, null, SL[order.status]);
+        }
       });
-      if (updated) window.notifyPortalOrderStatus?.(updated, statusUpdate.updated_at, SL[updated.status]);
     } else if (typeof document !== 'undefined') {
       var memberPage = document.getElementById('page-member');
       if (memberPage && memberPage.classList && memberPage.classList.contains('active') && uniformOrders.length) {
@@ -5935,13 +5949,20 @@ async function loadMemberOrders(statusUpdate) {
             card.addEventListener('click', function() {
               var ref = card.getAttribute('data-resp-id');
               var found = formResponses.find(function(x) { return x.order_number === ref; });
-              if (found) viewMemberFormResponse(found);
+              if (found && isCurrentRequest()) viewMemberFormResponse(found);
             });
           }
         });
       }
     }
   } catch (e) {
+    if (!isCurrentRequest()) return;
+    var denied = e?.status === 401 || e?.status === 403;
+    if (denied) {
+      container.textContent = 'Sign in again to view your orders.';
+      if (formsContainer) formsContainer.textContent = 'Sign in again to view your form responses.';
+      return;
+    }
     container.innerHTML = '<div style="color:#f66;font-size:13px;text-align:center;padding:16px;">Failed to load orders.</div>';
     if (formsContainer) {
       formsContainer.innerHTML = '<div style="color:#f66;font-size:13px;text-align:center;padding:16px;">Failed to load form responses.</div>';
@@ -6039,6 +6060,16 @@ function closeMemberResponseModal() {
 }
 
 function logoutMember() {
+  _memberOrdersRequest++;
+  _memberOrdersSnapshot = null;
+  if (typeof document !== 'undefined') {
+    closeMemberResponseModal();
+    document.getElementById('signature-enlarged-modal')?.remove?.();
+    var orderHistory = document.getElementById('member-orders-list');
+    var responseHistory = document.querySelector('.member-form-responses-list');
+    if (orderHistory) orderHistory.textContent = '';
+    if (responseHistory) responseHistory.textContent = '';
+  }
   // Let shared devices choose a different Google account without blocking local logout.
   if (typeof window !== 'undefined') {
     window.Capacitor?.Plugins?.PortalGoogle?.signOut?.().catch(function() {});

@@ -51,6 +51,10 @@
       Date.parse(signedIn.expiresAt) > Date.now() ? signedIn.token : '';
   }
 
+  function getVerifiedMemberToken() {
+    return member() && savedSignIn()?.memberIc === member() ? activeToken() : '';
+  }
+
   async function request(action, values = {}, timeout = 8000) {
     if (!endpoint) throw new Error('Push service is unavailable.');
     const response = await fetch(endpoint, {
@@ -427,6 +431,6 @@
     return readPortalSettings().then(settings => settings.taskParentWritesEnabled === true).catch(() => null);
   }
 
-  window.PortalWebPush = { isIOS, supportsBackgroundPush, isEnabled, readyForSetup, authorize, saveSession, enable, disable, signOut, test, notify, uploadPaymentProof, viewPaymentProof, deleteUniformOrder, uploadFormSignature, viewFormSignature, taskRequest, taskBriefsAvailable, parentTaskWritesAvailable, updateMemberProfile, badgeTracker };
+  window.PortalWebPush = { isIOS, supportsBackgroundPush, isEnabled, readyForSetup, authorize, saveSession, getVerifiedMemberToken, enable, disable, signOut, test, notify, uploadPaymentProof, viewPaymentProof, deleteUniformOrder, uploadFormSignature, viewFormSignature, taskRequest, taskBriefsAvailable, parentTaskWritesAvailable, updateMemberProfile, badgeTracker };
   prepare();
 })();

@@ -1593,6 +1593,8 @@
   function revokeAdminSession(reason) {
     var token = _adminSessionToken;
     global.clearBadgeManagement?.();
+    global.clearPrivateUniformOrders?.();
+    global.clearPrivateFormResponses?.();
     if (typeof window !== 'undefined') window.clearGfPrivateDrafts?.();
     _adminSessionToken = null;
     _adminSessionData = null;

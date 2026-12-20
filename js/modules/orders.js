@@ -2523,7 +2523,7 @@ async function submitOrder() {
       }
       if (typeof loadMemberOrders === 'function') loadMemberOrders();
       if (typeof window !== 'undefined' && window.PortalRealtime && typeof window.PortalRealtime.broadcast === 'function') {
-        window.PortalRealtime.broadcast('orders', 'insert', orderRecord);
+        window.PortalRealtime.broadcast('orders', 'insert');
       }
       return orderRecord.order_number;
     }, { loadingText: 'Submitting...', srLabel: 'Submitting uniform order...' });
@@ -2675,6 +2675,7 @@ async function fetchUniformProofSigned(orderNumber, forceFresh) {
     if (cached) return { url: cached.url, contentType: cached.contentType };
   }
   var result = await window.PortalWebPush.viewPaymentProof(orderNumber, token);
+  if (window.getAdminSessionToken?.() !== token) return null;
   if (result && typeof result.url === 'string') {
     _uniformProofPreviewCache.set(orderNumber, {
       url: result.url,
@@ -3079,6 +3080,7 @@ async function adminSavePaymentInfo() {
  */
 var _cachedAdminOrders = null;
 var _cachedAdminOrdersTime = 0;
+var _cachedAdminOrdersToken = null;
 var ADMIN_ORDERS_CACHE_TTL = 30000;
 var _adminOrdersViewMode = 'table';
 var _adminOrdersMonthFilter = '';
@@ -5050,12 +5052,18 @@ async function renderAdminOrders(forceRefresh) {
 
   try {
     if (!client || !client.get) throw new Error('Database client unavailable');
+    var token = window.getAdminSessionToken?.();
+    if (token !== _cachedAdminOrdersToken) {
+      _cachedAdminOrders = null;
+      _cachedAdminOrdersList = [];
+      _cachedAdminOrdersToken = token;
+    }
     var now = Date.now();
     var orders;
     if (!forceRefresh && _cachedAdminOrders && (now - _cachedAdminOrdersTime < ADMIN_ORDERS_CACHE_TTL)) {
       orders = _cachedAdminOrders;
     } else {
-      var reqOpts = { cache: !forceRefresh };
+      var reqOpts = { cache: false, orderAccess: 'admin' };
       try {
         orders = await fetchPagedAdminOrders(client, 'order_number,member_name,ic,rank,squad,created_at,status,items,notes,total_amount,has_payment_proof', reqOpts);
       } catch (getErr) {
@@ -5075,6 +5083,7 @@ async function renderAdminOrders(forceRefresh) {
           throw getErr;
         }
       }
+      if (window.getAdminSessionToken?.() !== token) return;
       if (Array.isArray(orders)) {
         _cachedAdminOrders = orders;
         _cachedAdminOrdersTime = now;
@@ -5461,10 +5470,12 @@ async function renderAdminOrders(forceRefresh) {
               receiptPending = result.receiptPending === true;
               _uniformProofPreviewCache.delete(orderNum);
             } else {
-              await client.delete('bb_orders?order_number=eq.' + encodeURIComponent(orderNum));
+              await client.delete('bb_orders?order_number=eq.' + encodeURIComponent(orderNum), null,
+                { orderAccess: 'admin' });
             }
             syncOrderStatusToGoogleSheet(orderNum, 'CANCELLED');
             _cachedAdminOrders = null;
+            window.PortalRealtime?.broadcast('orders', 'delete');
             renderAdminOrders(true);
             if (typeof showToast === 'function') {
               showToast(receiptPending ? 'Order deleted. Receipt removal is queued.' : 'Order deleted.', 'info');
@@ -5565,7 +5576,8 @@ async function changeUniformOrderStatus(orderNum, status, memberId) {
   if (memberId) path += '&ic=eq.' + encodeURIComponent(memberId);
 
   try {
-    var rows = await client.get(path + '&select=order_number,status,items,ic,email', { cache: false });
+    var orderAccess = memberId ? 'member' : 'admin';
+    var rows = await client.get(path + '&select=order_number,status,items,ic,email', { cache: false, orderAccess });
     var order = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
     var rawCurrent = order && order.status;
     var current = typeof rawCurrent === 'string' ? rawCurrent.trim().toLowerCase() : '';
@@ -5577,8 +5589,8 @@ async function changeUniformOrderStatus(orderNum, status, memberId) {
     if (!memberId && typeof window.hasAdminModuleAccess === 'function' && !window.hasAdminModuleAccess('uniform')) return false;
     var updatePath = path + '&status=eq.' + encodeURIComponent(rawCurrent);
     var changed = typeof client.req === 'function'
-      ? await client.req('PATCH', updatePath, { status: nextStatus }, { Prefer: 'return=representation' }, { maxRetries: 0 })
-      : await client.patch(updatePath, { status: nextStatus });
+      ? await client.req('PATCH', updatePath, { status: nextStatus }, { Prefer: 'return=representation' }, { maxRetries: 0, orderAccess })
+      : await client.patch(updatePath, { status: nextStatus }, null, { orderAccess });
     if (!Array.isArray(changed) || changed.length !== 1) {
       if (typeof showToast === 'function') showToast('The order changed. Refresh and try again.', 'warning');
       return false;
@@ -5593,9 +5605,9 @@ async function changeUniformOrderStatus(orderNum, status, memberId) {
     if (typeof showToast === 'function') showToast('Order status updated to ' + nextStatus.toUpperCase() + '.', 'success');
 
     if (typeof window !== 'undefined' && window.PortalRealtime && typeof window.PortalRealtime.broadcast === 'function') {
-      window.PortalRealtime.broadcast('orders', 'update', { order_number: orderNum, status: nextStatus });
+      window.PortalRealtime.broadcast('orders', 'update');
     } else if (typeof global !== 'undefined' && global.PortalRealtime && typeof global.PortalRealtime.broadcast === 'function') {
-      global.PortalRealtime.broadcast('orders', 'update', { order_number: orderNum, status: nextStatus });
+      global.PortalRealtime.broadcast('orders', 'update');
     }
 
     // Real-time WhatsApp-style FCM push notification for order updates
@@ -5603,15 +5615,14 @@ async function changeUniformOrderStatus(orderNum, status, memberId) {
       ? sendPortalPushNotification
       : (typeof window !== 'undefined' && typeof window.sendPortalPushNotification === 'function' ? window.sendPortalPushNotification : null);
     if (orderDispatcher && order) {
-      var targetUsers = [order.ic, order.email, order.name].filter(Boolean);
+      var targetUsers = [order.ic].filter(Boolean);
       if (targetUsers.length > 0) {
         orderDispatcher({
           type: 'order_status',
           title: 'Uniform Order Update',
-          body: 'Order #' + orderNum + ' status updated to ' + nextStatus.toUpperCase() + '.',
+          body: 'Open the portal to view your order status.',
           targetUsers: targetUsers,
-          tab: 'member',
-          targetId: orderNum
+          tab: 'member'
         }).catch(function(err) {
           console.warn('Order FCM push error:', err);
         });
@@ -6342,6 +6353,15 @@ if (typeof window !== 'undefined') {
   window.adminSavePaymentInfo = adminSavePaymentInfo;
   window.renderAdminOrders = renderAdminOrders;
   window.loadAdminOrders = function() { return renderAdminOrders(true); };
+  window.clearPrivateUniformOrders = function() {
+    _cachedAdminOrdersToken = null;
+    _cachedAdminOrders = null;
+    _cachedAdminOrdersList = [];
+    _uniformProofPreviewCache.clear();
+    var list = document.getElementById('admin-orders-list');
+    if (list) list.textContent = '';
+    document.querySelector('dialog.uniform-proof-dialog')?.remove?.();
+  };
   window.updateOrderStatus = updateOrderStatus;
   window.cancelUniformOrder = cancelUniformOrder;
   window.UNIFORM_ORDER_STATUSES = UNIFORM_ORDER_STATUSES;
