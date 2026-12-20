@@ -21157,6 +21157,12 @@ body.light-theme .tb-mention-pill,
     margin: 2px 0 0;
   }
 
+  /* Even scale: 1 would anchor the tap target to the name during a press.
+     Leave scaling to the card, including when reduced motion is enabled. */
+  .uniform-product-grid:not(.list-view) .product-card-open-btn {
+    scale: none !important;
+  }
+
   /* Stretched native button makes the entire compact card tappable with zero nested interactive controls */
   .uniform-product-grid:not(.list-view) .product-card-open-btn::after {
     content: '';
