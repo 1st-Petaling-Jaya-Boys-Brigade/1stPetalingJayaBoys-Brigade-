@@ -276,10 +276,11 @@ const supa = {
    */
   async req(method, path, body, extraHeaders, options) {
     options = options || {};
+    const privateOrderRequest = /^bb_orders(?:\?|$)/.test(path);
     const maxRetries = options.maxRetries ?? (method === 'GET' ? 3 : 0);
     const baseDelay = options.baseDelay ?? 150;
     const maxDelay = options.maxDelay ?? 3000;
-    const cacheable = method === 'GET' && options.cache !== false && !options.signal;
+    const cacheable = method === 'GET' && !privateOrderRequest && options.cache !== false && !options.signal;
     const ttl = typeof options.ttl === 'number' ? options.ttl : 5000;
 
     const url =
@@ -316,6 +317,16 @@ const supa = {
     if (extraHeaders && typeof extraHeaders === 'object') {
       Object.assign(headers, extraHeaders);
     }
+    if (privateOrderRequest && typeof window !== 'undefined') {
+      const admin = options.orderAccess === 'admin';
+      const token = admin ? window.getAdminSessionToken?.() : window.PortalWebPush?.getVerifiedMemberToken?.();
+      if (!token) {
+        const error = new Error('Sign in again to access private orders and form responses.');
+        error.status = 401;
+        throw error;
+      }
+      headers[admin ? 'x-portal-admin-token' : 'x-portal-member-token'] = token;
+    }
 
     const cKey = getCacheKey(method, url, headers);
     if (method === 'GET' && isCircuitBreakerOpen()) {
@@ -343,6 +354,7 @@ const supa = {
           return await throttledFetch(url, {
             method,
             headers,
+            ...(privateOrderRequest ? { cache: 'no-store' } : {}),
             signal: options.signal,
             body: serializedBody
           }, options.timeoutMs, readDatabaseResponse);
@@ -1455,7 +1467,7 @@ var PortalRealtime = (function() {
         msgId: msgId || (_realtimeTabId + ':' + entity + ':' + Date.now() + ':' + (++_refCounter)),
         entity: entity,
         action: action || 'update',
-        data: data || null
+        data: changePayload(entity, data)
       });
     } catch (_) {}
   }
@@ -1510,7 +1522,8 @@ var PortalRealtime = (function() {
           return;
         }
         if (msg.type === 'PORTAL_REALTIME_CHANGE') {
-          triggerEntityUpdate(msg.entity, msg.action, msg.data, true);
+          var change = changePayload(msg.entity, msg.data);
+          triggerEntityUpdate(msg.entity, msg.action, change, true);
           if (msg.relayToWs && _ws && _ws.readyState === WebSocket.OPEN) {
             try {
               _ws.send(JSON.stringify({
@@ -1525,7 +1538,7 @@ var PortalRealtime = (function() {
                     msgId: msg.msgId || (_realtimeTabId + ':' + msg.entity + ':' + Date.now() + ':' + (++_refCounter)),
                     entity: msg.entity,
                     action: msg.action || 'update',
-                    data: msg.data || null
+                    data: change
                   }
                 },
                 ref: String(_refCounter++)
@@ -1540,10 +1553,15 @@ var PortalRealtime = (function() {
   var _lastBroadcastTimes = {};
   var _BROADCAST_THROTTLE_MS = 1500;
 
+  function changePayload(entity, data) {
+    return entity === 'orders' || entity === 'forms' ? null : data || null;
+  }
+
   function broadcastLocalChange(entity, action, data) {
+    data = changePayload(entity, data);
     var now = Date.now();
     // Flood protection: drop rapid bursts for non-transactional entities
-    if (entity !== 'roles' && entity !== 'projects' && entity !== 'project_statuses' && entity !== 'tasks' && entity !== 'task_assigned' && entity !== 'comments' && _lastBroadcastTimes[entity] && (now - _lastBroadcastTimes[entity] < _BROADCAST_THROTTLE_MS)) {
+    if (entity !== 'orders' && entity !== 'forms' && entity !== 'roles' && entity !== 'projects' && entity !== 'project_statuses' && entity !== 'tasks' && entity !== 'task_assigned' && entity !== 'comments' && _lastBroadcastTimes[entity] && (now - _lastBroadcastTimes[entity] < _BROADCAST_THROTTLE_MS)) {
       return;
     }
     _lastBroadcastTimes[entity] = now;
@@ -1726,7 +1744,8 @@ var PortalRealtime = (function() {
               }
             }
             if (bPayload && bPayload.entity) {
-              triggerEntityUpdate(bPayload.entity, bPayload.action || 'update', bPayload.data || null, true);
+              var incomingChange = changePayload(bPayload.entity, bPayload.data);
+              triggerEntityUpdate(bPayload.entity, bPayload.action || 'update', incomingChange, true);
               if (_broadcastChannel) {
                 try {
                   _broadcastChannel.postMessage({
@@ -1735,7 +1754,7 @@ var PortalRealtime = (function() {
                     msgId: bPayload.msgId || (_realtimeTabId + ':' + bPayload.entity + ':' + Date.now()),
                     entity: bPayload.entity,
                     action: bPayload.action || 'update',
-                    data: bPayload.data || null
+                    data: incomingChange
                   });
                 } catch (_) {}
               }
@@ -1753,6 +1772,10 @@ var PortalRealtime = (function() {
 
             if (table === 'bb_config') {
               var key = record.key || oldRecord.key || '';
+              if (key.startsWith('bb_form_responses')) {
+                triggerEntityUpdate('forms', 'response', null, true);
+                return;
+              }
               var parsedCfgValue = null;
               if (key && record && record.value !== undefined && record.value !== null && record.value !== '') {
                 try {
@@ -1791,13 +1814,8 @@ var PortalRealtime = (function() {
                 triggerEntityUpdate('cosmetics', 'update', record, true);
               } else if (key === 'bb_custom_avatar_outlines') {
                 triggerEntityUpdate('avatar_outlines', 'update', record, true);
-              } else if (key === 'bb_custom_forms' || key.startsWith('bb_form_responses')) {
-                triggerEntityUpdate(
-                  'forms',
-                  key.startsWith('bb_form_responses') ? 'response' : 'update',
-                  record,
-                  true
-                );
+              } else if (key === 'bb_custom_forms') {
+                triggerEntityUpdate('forms', 'update', null, true);
               } else if (key === 'bb_resources') {
                 triggerEntityUpdate('resources', 'update', record, true);
               } else if (key.startsWith('bb_arcade_')) {
@@ -1823,7 +1841,7 @@ var PortalRealtime = (function() {
             } else if (table === 'bb_members') {
               triggerEntityUpdate('members', evType || 'update', record, true);
             } else if (table === 'bb_orders') {
-              triggerEntityUpdate('orders', evType || 'update', record, true);
+              triggerEntityUpdate('orders', 'update', null, true);
             }
           }
         } catch (_) {}
@@ -1904,7 +1922,7 @@ var PortalRealtime = (function() {
         });
       }
 
-      var curUserKey = (typeof sessionGet === 'function') ? (sessionGet('email') || sessionGet('ic')) : null;
+      var curUserKey = (typeof sessionGet === 'function') ? (sessionGet('ic') || sessionGet('email')) : null;
       if (curUserKey) {
         var cleanU = String(curUserKey).trim();
         var orderRows = null;
@@ -1913,12 +1931,13 @@ var PortalRealtime = (function() {
         } catch (_) {
           orderRows = null;
         }
-        if (Array.isArray(orderRows) && orderRows.length) {
+        if (Array.isArray(orderRows)) {
           var ordKey = orderRows.map(function(o) { return o.id + ':' + (o.status || ''); }).join('|');
-          if (_lastEntityTimestamps['bb_orders_latest'] && _lastEntityTimestamps['bb_orders_latest'] !== ordKey) {
+          var orderKey = 'bb_orders_latest:' + cleanU;
+          if (_lastEntityTimestamps[orderKey] !== undefined && _lastEntityTimestamps[orderKey] !== ordKey) {
             triggerEntityUpdate('orders', 'update', null, true);
           }
-          _lastEntityTimestamps['bb_orders_latest'] = ordKey;
+          _lastEntityTimestamps[orderKey] = ordKey;
         }
       }
 
@@ -2073,28 +2092,6 @@ var PortalRealtime = (function() {
     if (now - last < (cooldownMs || 1500)) return true;
     _lastRemoteRefetchTs[entityKey] = now;
     return false;
-  }
-
-  function isPayloadForCurrentUser(data) {
-    if (!data || typeof data !== 'object') return true;
-    var pIc = data.ic ? String(data.ic).trim().toLowerCase() : '';
-    var pEmail = data.email ? String(data.email).trim().toLowerCase() : '';
-    if (!pIc && !pEmail) return true;
-    var sessGetFn = (typeof sessionGet === 'function')
-      ? sessionGet
-      : (typeof window !== 'undefined' && typeof window.sessionGet === 'function')
-        ? window.sessionGet
-        : (typeof global !== 'undefined' && typeof global.sessionGet === 'function')
-          ? global.sessionGet
-          : null;
-    if (!sessGetFn) return true;
-    var curIc = String(sessGetFn('ic') || '').trim().toLowerCase();
-    var curEmail = String(sessGetFn('email') || '').trim().toLowerCase();
-    if (!curIc && !curEmail) return false;
-    return Boolean(
-      (pIc && (pIc === curIc || pIc === curEmail)) ||
-      (pEmail && (pEmail === curEmail || pEmail === curIc))
-    );
   }
 
   function isAdminPanelVisible() {
@@ -2306,8 +2303,8 @@ var PortalRealtime = (function() {
       var loadOrdersFn = (typeof window !== 'undefined' && typeof window.loadMemberOrders === 'function')
         ? window.loadMemberOrders
         : null;
-      if (loadOrdersFn && isPayloadForCurrentUser(data)) {
-        try { loadOrdersFn(action === 'update' ? data : null); } catch (_) {}
+      if (loadOrdersFn) {
+        try { loadOrdersFn(true); } catch (_) {}
       }
       if (isAdminPanelVisible() && typeof window !== 'undefined' && typeof window.renderAdminOrders === 'function') {
         try { window.renderAdminOrders(true); } catch (_) {}
@@ -2317,12 +2314,11 @@ var PortalRealtime = (function() {
 
     if (entity === 'forms') {
       if (typeof window !== 'undefined') {
-        var isFormResponseEvent = action === 'response' || Boolean(data && data.key && String(data.key).startsWith('bb_form_responses'));
+        var isFormResponseEvent = action === 'response';
         var isAdminOpenForms = isAdminPanelVisible();
         if (!isFormResponseEvent && typeof window.loadCustomForms === 'function') {
-          var hasInlineForms = Boolean(data && data.key === 'bb_custom_forms' && data.value !== undefined);
-          if (hasInlineForms || !shouldCoalesceRemoteRefetch('forms', 1500)) {
-            window.loadCustomForms(!hasInlineForms).then(function() {
+          if (!shouldCoalesceRemoteRefetch('forms', 1500)) {
+            window.loadCustomForms(true).then(function() {
               var pForms = document.getElementById('page-forms');
               if (pForms && pForms.style.display !== 'none' && typeof window.renderFormsHub === 'function') {
                 window.renderFormsHub();
@@ -2333,11 +2329,11 @@ var PortalRealtime = (function() {
             }).catch(function() {});
           }
         }
-        if ((isAdminOpenForms || !isFormResponseEvent) && typeof window.renderGfResponsesTab === 'function') {
-          try { window.renderGfResponsesTab(); } catch (_) {}
+        if (isAdminOpenForms && typeof window.refreshPrivateFormResponses === 'function') {
+          try { window.refreshPrivateFormResponses(); } catch (_) {}
         }
-        if (isPayloadForCurrentUser(data) && typeof window.loadMemberOrders === 'function') {
-          try { window.loadMemberOrders(); } catch (_) {}
+        if (isFormResponseEvent && typeof window.loadMemberOrders === 'function') {
+          try { window.loadMemberOrders(true); } catch (_) {}
         }
       }
       return;

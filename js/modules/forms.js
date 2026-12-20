@@ -124,9 +124,9 @@ async function saveCustomForms(nextForms) {
     _customFormsRevision++;
     if (typeof client.recordConfigSnapshot === 'function') client.recordConfigSnapshot('bb_custom_forms', payload);
     if (typeof window !== 'undefined' && window.PortalRealtime && typeof window.PortalRealtime.broadcast === 'function') {
-      try { window.PortalRealtime.broadcast('forms', 'update', { count: payload.length }); } catch (_) {}
+      try { window.PortalRealtime.broadcast('forms', 'update'); } catch (_) {}
     } else if (typeof global !== 'undefined' && global.PortalRealtime && typeof global.PortalRealtime.broadcast === 'function') {
-      try { global.PortalRealtime.broadcast('forms', 'update', { count: payload.length }); } catch (_) {}
+      try { global.PortalRealtime.broadcast('forms', 'update'); } catch (_) {}
     }
     payload.filter(function(form) { return published.has(String(form.id)) && form.published_at === publishedAt; })
       .forEach(notifyFormPublished);
@@ -515,8 +515,10 @@ function isSignedFormSignatureUrl(value) {
 
 async function loadFormSignatureUrl(order, reference, adminToken, ownResponse) {
   if (!ownResponse && !adminToken) throw new Error('Forms administration session required');
+  var memberToken = ownResponse ? window.PortalWebPush?.getVerifiedMemberToken?.() : null;
   var result = await window.PortalWebPush?.viewFormSignature(order, reference, adminToken);
   if (!isSignedFormSignatureUrl(result?.url)) throw new Error('Signature unavailable');
+  if (ownResponse && memberToken !== window.PortalWebPush?.getVerifiedMemberToken?.()) throw new Error('Member session changed');
   if (!ownResponse && window.getAdminSessionToken?.() !== adminToken) throw new Error('Forms administration session changed');
   return result.url;
 }
@@ -1701,13 +1703,7 @@ async function submitBuiltinForm(form) {
     } else if (typeof window !== 'undefined' && typeof window.loadMemberOrders === 'function') {
       try { window.loadMemberOrders(); } catch (_) {}
     }
-    if (typeof window !== 'undefined' && window.PortalRealtime && typeof window.PortalRealtime.broadcast === 'function') {
-      try { window.PortalRealtime.broadcast('orders', 'insert', payload); } catch (_) {}
-      try { window.PortalRealtime.broadcast('forms', 'response', payload); } catch (_) {}
-    } else if (typeof global !== 'undefined' && global.PortalRealtime && typeof global.PortalRealtime.broadcast === 'function') {
-      try { global.PortalRealtime.broadcast('orders', 'insert', payload); } catch (_) {}
-      try { global.PortalRealtime.broadcast('forms', 'response', payload); } catch (_) {}
-    }
+    broadcastFormResponseChange();
 
     setTimeout(function () {
       backToFormsHub();
@@ -2139,22 +2135,6 @@ async function reclaimManagedFormImages(previous) {
   }
 }
 
-async function deleteFormStorageTargets(client, targets) {
-  if (!client || typeof client.deleteFile !== 'function' || !Array.isArray(targets) || !targets.length) return 0;
-  var deletedCount = 0;
-  var chunkSize = 10;
-  for (var i = 0; i < targets.length; i += chunkSize) {
-    var chunk = targets.slice(i, i + chunkSize);
-    var results = await Promise.allSettled(chunk.map(function (t) {
-      return client.deleteFile(t.bucket, t.path);
-    }));
-    results.forEach(function (res) {
-      if (res.status === 'fulfilled' && res.value !== false) deletedCount++;
-    });
-  }
-  return deletedCount;
-}
-
 function matchesCustomFormResponse(row, formId, formName) {
   try {
     var items = readFormResponseItems(row);
@@ -2163,6 +2143,11 @@ function matchesCustomFormResponse(row, formId, formName) {
   } catch (_) {
     return false;
   }
+}
+
+function broadcastFormResponseChange() {
+  var realtime = typeof window !== 'undefined' ? window.PortalRealtime : global.PortalRealtime;
+  try { realtime?.broadcast('forms', 'response'); } catch (_) {}
 }
 
 async function fetchFormResponsesPaged(client, selectCols, formId) {
@@ -2178,7 +2163,8 @@ async function fetchFormResponsesPaged(client, selectCols, formId) {
         'bb_orders?select=' + selectCols +
         '&order_number=like.FORM-*' + notesClause +
         '&order=created_at.desc&limit=' + FORM_RESPONSES_FETCH_PAGE_SIZE +
-        '&offset=' + offset
+        '&offset=' + offset,
+        { orderAccess: 'admin', cache: false }
       );
       if (!Array.isArray(page) || !page.length) break;
       var sig = page.map(function (r) { return r && (r.order_number || r.id || ''); }).join(',');
@@ -2262,7 +2248,8 @@ async function deleteForm(id) {
   }
   client.recordConfigSnapshot?.('bb_custom_forms', _customForms);
   if (typeof window !== 'undefined') {
-    try { window.PortalRealtime?.broadcast?.('forms', 'update', { count: _customForms.length }); } catch (_) {}
+    try { window.PortalRealtime?.broadcast?.('forms', 'update'); } catch (_) {}
+    broadcastFormResponseChange();
     if (typeof window.loadMemberOrders === 'function') window.loadMemberOrders();
   }
   await reclaimManagedFormImages(f);
@@ -3398,6 +3385,7 @@ async function loadGfResponses() {
   var client = getSupa();
   if (!client || !client.get || !_gfCurrentForm) return [];
   try {
+    var adminToken = window.getAdminSessionToken?.();
     var formId = String(_gfCurrentForm.id);
     var formName = String(_gfCurrentForm.name || '');
     var orders = await fetchFormResponsesPaged(
@@ -3405,6 +3393,7 @@ async function loadGfResponses() {
       'order_number,created_at,member_name,ic,rank,squad,items,notes',
       formId
     );
+    if (window.getAdminSessionToken?.() !== adminToken) return [];
     return orders.filter(function (o) {
       return matchesCustomFormResponse(o, formId, formName);
     });
@@ -3532,12 +3521,13 @@ async function renderGfResponsesTab() {
 
   var activeForm = _gfCurrentForm;
   var activeTab = _gfActiveTab;
+  var adminToken = window.getAdminSessionToken?.();
   if (_gfResponsesFormId !== String(_gfCurrentForm.id || '')) {
     _gfResponsesFormId = String(_gfCurrentForm.id || '');
     _gfResponsesPage = 1;
   }
   var responses = await loadGfResponses();
-  if (_gfCurrentForm !== activeForm || _gfActiveTab !== activeTab) return;
+  if (_gfCurrentForm !== activeForm || _gfActiveTab !== activeTab || window.getAdminSessionToken?.() !== adminToken) return;
   _gfResponsesList = responses;
 
   var isAccepting = _gfCurrentForm.status === 'active' && _gfCurrentForm.active !== false;
@@ -3764,9 +3754,9 @@ async function renderGfResponsesTab() {
         var client = getSupa();
         if (client && client.delete) {
           try {
-            var respTargets = extractFormStorageTargets(currentResp.items);
-            await client.delete('bb_orders?order_number=eq.' + encodeURIComponent(currentResp.order_number));
-            await deleteFormStorageTargets(client, respTargets);
+            await client.delete('bb_orders?order_number=eq.' + encodeURIComponent(currentResp.order_number),
+              null, { orderAccess: 'admin' });
+            broadcastFormResponseChange();
             if (typeof showToast === 'function') showToast('Response deleted.', 'info');
             renderGfResponsesTab();
           } catch(err) {
@@ -4012,6 +4002,7 @@ async function renderFormResponses() {
 
   list.innerHTML = (typeof renderSkeletonTable === 'function') ? renderSkeletonTable(5, 4) : '<div class="skeleton-shimmer" style="height:160px;border-radius:8px;"></div>';
   var client = getSupa();
+  var adminToken = window.getAdminSessionToken?.();
 
   try {
     if (!client || !client.get) throw new Error('Database client unavailable');
@@ -4021,6 +4012,7 @@ async function renderFormResponses() {
       formFilter || null
     );
 
+    if (window.getAdminSessionToken?.() !== adminToken) return;
     var filtered = orders.filter(function (o) {
       return readFormResponseItems(o).form_name !== undefined;
     });
@@ -4143,15 +4135,12 @@ async function renderFormResponses() {
         if (!ok) return;
 
         var orderNum = btn.getAttribute('data-del-resp');
-        var respRow = pagedFiltered.find(function (r) { return r && r.order_number === orderNum; });
-        var respTargets = respRow ? extractFormStorageTargets(respRow.items) : [];
-
         client
           .delete(
-            'bb_orders?order_number=eq.' + encodeURIComponent(orderNum)
+            'bb_orders?order_number=eq.' + encodeURIComponent(orderNum), null, { orderAccess: 'admin' }
           )
-          .then(async function () {
-            await deleteFormStorageTargets(client, respTargets);
+          .then(function () {
+            broadcastFormResponseChange();
             renderFormResponses();
             if (typeof showToast === 'function') showToast('Response deleted.', 'info');
           })
@@ -4211,6 +4200,19 @@ if (typeof window !== 'undefined') {
   window.renderUniformProductsPreview = renderUniformProductsPreview;
   window.switchFormSubtab = switchFormSubtab;
   window.renderFormResponses = renderFormResponses;
+  window.refreshPrivateFormResponses = function() {
+    if (_gfActiveTab === 'responses') renderGfResponsesTab();
+    var list = document.getElementById('admin-form-responses-list');
+    if (list && list.getClientRects().length) renderFormResponses();
+  };
+  window.clearPrivateFormResponses = function() {
+    _gfResponsesList = [];
+    var list = document.getElementById('admin-form-responses-list');
+    var editor = document.getElementById('gf-tab-container');
+    if (list) list.textContent = '';
+    if (_gfActiveTab === 'responses' && editor) editor.textContent = '';
+    document.getElementById('signature-enlarged-modal')?.remove?.();
+  };
 
   // Upgraded Google Forms Builder exports
   window.convertOldFieldsToGfItems = convertOldFieldsToGfItems;

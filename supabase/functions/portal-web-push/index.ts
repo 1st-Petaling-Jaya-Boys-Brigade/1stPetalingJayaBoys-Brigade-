@@ -42,7 +42,7 @@ type Member = { ic: string; email: string; name: string; rank: string; departmen
   section?: string; att_section?: string; squad?: string };
 type Device = { endpoint: string; member_ic: string; device_hash: string; p256dh: string; auth_key: string };
 type ReminderAssignment = { assignee_ic?: string; assignee_email?: string; assignee_name?: string; reminder_kind?: string; due_day?: string };
-type SignIn = { email: string; expires_at: string };
+type SignIn = { email: string; member_ic: string | null; expires_at: string };
 type FcmServiceAccount = { project_id: string; client_email: string; private_key: string };
 type PushMeta = { title?: string; body?: string; tab?: string; eventId?: string };
 type SavedTaskComment = { id?: string; author_email?: string; text?: string; created_at?: string; edited_at?: string };
@@ -952,12 +952,15 @@ Deno.serve(async request => {
       await db('bb_portal_push_sessions?' + filter('token_hash', tokenHash), 'DELETE');
       return json({ ok: true });
     }
-    const [session] = await db<SignIn[]>('bb_portal_push_sessions?select=email,expires_at&' + filter('token_hash', tokenHash));
+    const [session] = await db<SignIn[]>('bb_portal_push_sessions?select=email,member_ic,expires_at&' + filter('token_hash', tokenHash));
     if (!session || Date.parse(session.expires_at) <= Date.now()) return json({ error: signInError }, 401);
     const blocked = await blockedEmails();
     if (blocked.has(session.email)) return json({ error: signInError }, 401);
     const [actor] = await db<Member[]>('bb_members?select=' + MEMBER_FIELDS + '&' + filter('ic', String(data.member || '').slice(0, 254)));
     if (!actor || !active(actor) || accountEmail(actor) !== session.email) return json({ error: 'Member could not be verified' }, 403);
+
+    if (['form_signature_view', 'form_signature_upload', 'payment_proof_upload'].includes(action) &&
+        actor.ic !== session.member_ic) return json({ error: 'Sign in again to verify this member account' }, 403);
 
     if (action === 'form_signature_view') {
       const result = await findFormSignature(data.order, data.reference, actor.ic);
