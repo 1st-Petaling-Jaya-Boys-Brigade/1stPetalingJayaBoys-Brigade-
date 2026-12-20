@@ -4633,6 +4633,63 @@ async function getJson(url) {
         sessionSet('department', '', { localOnly: true });
       })()`
     });
+    // A direct button.click() bypasses hit testing when the card enters its pressed state.
+    await sendCmd('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    const cardTaps = await sendCmd('Runtime.evaluate', {
+      expression: `(async () => {
+        const loadCatalog = window.loadPrices;
+        const loadForms = window.loadCustomForms;
+        const availability = window.isUniformOrdersAcceptingResponses;
+        try {
+          // Keep background catalog and forms refreshes from replacing the card mid-tap.
+          window.loadPrices = async () => ({});
+          window.loadCustomForms = async () => [];
+          window.UNIFORM_ITEMS = window.DEFAULT_UNIFORM_ITEMS.map(item => ({ ...item, price: 45 }));
+          window.isUniformOrdersAcceptingResponses = () => ({ open: true });
+          switchTabNav('order', true);
+          await Promise.allSettled(document.getElementById('page-order').getAnimations().map(a => a.finished));
+          openFormForMember('__uniform__');
+        } finally {
+          window.loadPrices = loadCatalog;
+          window.loadCustomForms = loadForms;
+          window.isUniformOrdersAcceptingResponses = availability;
+        }
+        const card = document.getElementById('ui-shirt');
+        card.scrollIntoView({ block: 'center', behavior: 'instant' });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const center = selector => {
+          const box = card.querySelector(selector).getBoundingClientRect();
+          return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        };
+        const box = card.getBoundingClientRect();
+        return {
+          image: center('.product-card-media'),
+          price: center('.product-card-price'),
+          padding: { x: box.right - 7, y: box.bottom - 14 },
+          name: center('.product-card-open-btn')
+        };
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    assert.ok(!cardTaps.exceptionDetails, cardTaps.exceptionDetails?.exception?.description);
+    for (const [area, point] of Object.entries(cardTaps.result.value)) {
+      await sendCmd('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await sendCmd('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const detail = await sendCmd('Runtime.evaluate', {
+        expression: `(async () => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const title = document.querySelector('dialog[open] #upd-title')?.textContent;
+          closeUniformProductDetail();
+          return title;
+        })()`,
+        awaitPromise: true
+      });
+      assert.strictEqual(detail.result.value, 'BB Uniform Shirt', 'Tapping the shirt card ' + area + ' must open its details');
+      // Each tap uses the same button, which ignores repeat clicks for 500 ms.
+      await new Promise(resolve => setTimeout(resolve, 510));
+    }
+    console.log('  ✔ Mobile uniform card image, price, padding and name open the correct details by touch');
     await sendCmd('Emulation.setTouchEmulationEnabled', { enabled: false });
 
     // Restore desktop viewport (1280x900)
