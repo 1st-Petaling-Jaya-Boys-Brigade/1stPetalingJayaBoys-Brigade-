@@ -280,7 +280,7 @@
       if (typeof meta.body === 'string' && meta.body) payload.body = meta.body.slice(0, 160);
       if (typeof meta.tab === 'string' && meta.tab) payload.tab = meta.tab.slice(0, 32);
       if (typeof meta.eventId === 'string') payload.eventId = meta.eventId.slice(0, 100);
-      if (category === 'task_comment' && Array.isArray(meta.recipientKeys)) {
+      if (['task_comment', 'mention', 'announcement', 'forum_reply'].includes(category) && Array.isArray(meta.recipientKeys)) {
         payload.recipientKeys = meta.recipientKeys.slice(0, 100).filter(value => typeof value === 'string' && value.length <= 254);
       }
       if (category === 'task_comment' && typeof meta.commentVersion === 'string') {

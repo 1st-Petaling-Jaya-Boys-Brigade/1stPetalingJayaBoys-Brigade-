@@ -38,7 +38,8 @@ const MESSAGES: Record<string, [string, string, string]> = {
   test: ['1st PJ BB test notification', 'Background notifications are working on this device.', 'home'],
 };
 
-type Member = { ic: string; email: string; name: string; rank: string; department: string; password?: string };
+type Member = { ic: string; email: string; name: string; rank: string; department: string; password?: string;
+  section?: string; att_section?: string; squad?: string };
 type Device = { endpoint: string; member_ic: string; device_hash: string; p256dh: string; auth_key: string };
 type ReminderAssignment = { assignee_ic?: string; assignee_email?: string; assignee_name?: string; reminder_kind?: string; due_day?: string };
 type SignIn = { email: string; expires_at: string };
@@ -445,7 +446,7 @@ function targetTopics(member: Member) {
 async function listPushMembers() {
   const members: Member[] = [];
   for (let offset = 0; ; offset += 200) {
-    const page = await db<Member[]>('bb_members?select=' + MEMBER_FIELDS + '&order=ic.asc&limit=200&offset=' + offset);
+    const page = await db<Member[]>('bb_members?select=' + MEMBER_FIELDS + ',section,att_section,squad&order=ic.asc&limit=200&offset=' + offset);
     members.push(...page);
     if (page.length < 200) return members;
   }
@@ -465,10 +466,46 @@ function taskCommentDepartmentTopic(member: Member) {
   return departmentTopic(member);
 }
 
-function taskCommentAudience(members: Member[], actor: Member, blocked: Set<string>, topics: string[], recipientKeys?: unknown[]) {
+type MentionRoles = { super_admins?: string[]; admins?: Record<string, unknown> };
+
+// Resolve groups from current membership. Never forward raw group topics to devices for targeted messages.
+function mentionGroups(member: Member, roles: MentionRoles) {
+  const groups = new Set(['announcements']);
+  const rank = normalize(member.rank);
+  const section = normalize(member.att_section || member.section);
+  const dept = normalize(member.department);
+  if (officer(member) || ['staff sergeant', 'officer'].includes(rank) || /^officers?$/.test(section) || /^officers?$/.test(dept)) {
+    groups.add('dept_officers');
+  }
+  if (['lance corporal', 'corporal', 'sergeant', 'staff sergeant'].includes(rank)) groups.add('dept_nco');
+  if (rank) groups.add('group_rank_' + rank.replace(/\s+/g, '_'));
+  for (const word of dept.split(/\W+/)) {
+    if (['hq', 'media', 'secretariat', 'logistics'].includes(word)) groups.add('dept_' + word);
+  }
+  if (/^senior\b/.test(section)) groups.add('group_seniors');
+  if (/^(pre[- ]?)?junior\b/.test(section)) groups.add('group_juniors');
+  const squad = normalize(member.squad).replace(/squad|platoon|[^a-z0-9]/g, '');
+  const code = squad.replace(/^alpha/, 'a').replace(/^papa/, 'p').replace(/^zulu/, 'z');
+  if (/^[apz][12]$/.test(code)) groups.add('group_' + code);
+  for (const group of ['alpha', 'papa', 'zulu', 'hotel']) {
+    if (squad.startsWith(group) || (/^[apzh][12]$/.test(code) && code[0] === group[0])) groups.add('group_' + group);
+  }
+  const email = accountEmail(member);
+  if (email === 'jeshuakoh2008@gmail.com') groups.add('group_creator');
+  if (groups.has('group_creator') || roles.super_admins?.includes(email)) groups.add('group_super_admins');
+  if (groups.has('group_super_admins') || Array.isArray(roles.admins?.[email])) groups.add('group_admins');
+  return groups;
+}
+
+async function mentionAudience(members: Member[], actor: Member, blocked: Set<string>, topics: string[], recipientKeys?: unknown[]) {
   const matched = new Set<string>();
   const owners = new Map<string, string | null>();
   const groups = topics.filter(topic => !topic.startsWith('user_'));
+  let roles: MentionRoles = {};
+  if (groups.some(group => group === 'group_admins' || group === 'group_super_admins')) {
+    const [row] = await db<{ value: string | MentionRoles }[]>('bb_config?select=value&key=eq.bb_admin_roles');
+    roles = typeof row?.value === 'string' ? JSON.parse(row.value) : row?.value || {};
+  }
   for (const member of members) {
     const subscriptions = targetTopics(member);
     const name = normalize(member.name);
@@ -482,9 +519,8 @@ function taskCommentAudience(members: Member[], actor: Member, blocked: Set<stri
       if (!owners.has(topic)) owners.set(topic, member.ic);
       else if (owners.get(topic) !== member.ic) owners.set(topic, null);
     }
-    if (groups.some(group => subscriptions.has(group) || group === taskCommentDepartmentTopic(member))) {
-      matched.add(member.ic);
-    }
+    const membership = mentionGroups(member, roles);
+    if (groups.some(group => membership.has(group))) matched.add(member.ic);
   }
   if (Array.isArray(recipientKeys)) {
     const keys = recipientKeys.slice(0, 100).filter(value => typeof value === 'string' && value.length <= 254)
@@ -795,7 +831,7 @@ Deno.serve(async request => {
     }
     const rawTopics = Array.isArray(data?.topics) ? data.topics : [];
     const topics = Array.from(new Set<string>(rawTopics.slice(0, 100).filter((topic: unknown) =>
-      typeof topic === 'string' && /^(announcements|(?:user|dept)_[\w~-]{1,108})$/.test(topic))));
+      typeof topic === 'string' && /^(announcements|(?:user|dept|group)_[\w~-]{1,108})$/.test(topic))));
 
     if (action === 'remind' || action === 'scheduled_remind') {
       const scheduled = action === 'scheduled_remind';
@@ -1023,6 +1059,20 @@ Deno.serve(async request => {
       (!isTaskReminderCategory && (staff || (category !== 'forum_reply' && topic === actorDepartment))));
     const targetId = String(data.target || '').replace(/[^\w-]/g, '').slice(0, 80);
     const target = targetId || String(Date.now());
+    // Older clients sent a company push before their targeted push. Check the full saved
+    // notice because neither the push preview nor the realtime snippet contains the full audience.
+    if (category === 'announcement' && permitted.includes('announcements')) {
+      if (!targetId) return json({ error: 'Announcement ID required' }, 400);
+      const [notice] = await db<{ title: string; body: string }[]>('bb_announcements?select=title,body&' + filter('id', targetId));
+      if (!notice) return json({ error: 'Announcement not found' }, 404);
+      const text = [notice.title, notice.body].join('\n').replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;|&#160;/gi, ' ').replace(/&#0*64;|&#x0*40;/gi, '@');
+      if (/(^|[^\p{L}\p{N}\p{M}_.@+-])@[\p{L}\p{N}_]/u.test(text) &&
+          !/(^|[^\p{L}\p{N}\p{M}_.@+-])@(?:all|everyone|everybody)(?![\p{L}\p{N}\p{M}_@+-]|\.[\p{L}\p{N}\p{M}])/iu.test(text)) {
+        return json({ sent: 0, fcmSent: 0 });
+      }
+      permitted = ['announcements'];
+    }
     let meta: PushMeta = {
       title: typeof data.title === 'string' ? data.title : undefined,
       body: typeof data.body === 'string' ? data.body : undefined,
@@ -1030,7 +1080,7 @@ Deno.serve(async request => {
       eventId: category === 'task_comment' && typeof data.eventId === 'string' && /^notif-mention-[\w-]{1,80}$/.test(data.eventId)
         ? data.eventId : undefined,
     };
-    let commentMemberIds: string[] | undefined;
+    let recipientIds: string[] | undefined;
     if (category === 'task_comment') {
       const comment = await savedTaskComment(targetId, meta.eventId || '', actor);
       if (!comment) return json({ error: 'Task comment could not be verified' }, 404);
@@ -1044,12 +1094,14 @@ Deno.serve(async request => {
         body: hasVersion ? taskCommentPreview(comment.text, 140) : undefined,
         tab: 'tasks',
       };
-      const audience = taskCommentAudience(await listPushMembers(), actor, blocked, permitted, data.recipientKeys);
+    }
+    if (category === 'task_comment' || (['mention', 'forum_reply', 'announcement'].includes(category) && !permitted.includes('announcements'))) {
+      const audience = await mentionAudience(await listPushMembers(), actor, blocked, permitted, data.recipientKeys);
       permitted = audience.fcmTopics;
-      commentMemberIds = audience.memberIds;
+      recipientIds = audience.memberIds;
     }
     const [webResult, fcmResult] = await Promise.all([
-      hasWebPush ? (commentMemberIds ? devicesForMemberIds(commentMemberIds) : recipients(permitted))
+      hasWebPush ? (recipientIds ? devicesForMemberIds(recipientIds) : recipients(permitted))
         .then(devices => fanout(devices, category, target, targetId, meta, false))
         .catch(() => ({ sent: 0, failed: 1 })) : Promise.resolve({ sent: 0, failed: 0 }),
       hasFcm ? fanoutFcm(permitted, category, target, targetId, meta, false) : Promise.resolve({ sent: 0, failed: 0 }),

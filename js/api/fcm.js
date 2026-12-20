@@ -7,7 +7,7 @@
  * Zero external dependencies. Zero npm runtime libraries.
  */
 
-/* global sessionGet, isNCO, _cachedDepartmentMembers, getMentionDirectoryMembers, createMentionMatcher, normalizeMentionName */
+/* global sessionGet, isNCO, _cachedDepartmentMembers, getMentionDirectoryMembers, createMentionMatcher, normalizeMentionName, isPortalCreator, isAdmin, isSuperAdmin */
 
 (function (global) {
   'use strict';
@@ -109,38 +109,112 @@
    * @param {Array<Object>} [memberDirectory]
    * @returns {{ targetUsers: Array<string>, topics: Array<string> }}
    */
-  function resolveMentionTargets(text, memberDirectory, useMemberKeys) {
-    if (typeof text !== 'string' || !text.includes('@')) return { targetUsers: [], topics: [] };
+  function resolveMentionTargets(text, memberDirectory, useMemberKeys, scope = 'task', viewer) {
+    if (typeof text !== 'string' || !hasPortalMentionAddress(text)) return { targetUsers: [], topics: [] };
     var targetUsers = new Set();
     var topics = new Set();
-    var cached = (typeof _cachedDepartmentMembers !== 'undefined') ? _cachedDepartmentMembers : [];
+    var cached = typeof _cachedDepartmentMembers !== 'undefined' ? _cachedDepartmentMembers : [];
     var directory = getMentionDirectoryMembers(Array.isArray(memberDirectory) ? memberDirectory : cached);
     var membersByMention = new Map();
-    directory.forEach(function(member) {
-      [member.name, member.email, member.ic].map(normalizeMentionName).filter(Boolean).forEach(function(name) {
-        var identifier = String(useMemberKeys ? member.ic || member.email || member.name : member.name).trim();
-        if (!membersByMention.has(name)) membersByMention.set(name, identifier);
-        else if (useMemberKeys && membersByMention.get(name) !== identifier) membersByMention.set(name, null);
-      });
-    });
     var groupTopics = {
       all: 'announcements', everyone: 'announcements', everybody: 'announcements',
-      secretariat: 'dept_secretariat', logistics: 'dept_logistics', media: 'dept_media', hq: 'dept_hq',
-      officer: 'dept_officers', officers: 'dept_officers', nco: 'dept_nco', ncos: 'dept_nco'
+      admin: 'group_admins', admins: 'group_admins', administrator: 'group_admins', administrators: 'group_admins',
+      'super admin': 'group_super_admins', 'super admins': 'group_super_admins',
+      superadmin: 'group_super_admins', superadmins: 'group_super_admins', creator: 'group_creator'
     };
-    var matcher = createMentionMatcher(Object.keys(groupTopics).concat(Array.from(membersByMention.keys())));
+    if (scope !== 'forum') {
+      Object.assign(groupTopics, {
+        secretariat: 'dept_secretariat', logistics: 'dept_logistics', media: 'dept_media', hq: 'dept_hq',
+        officer: 'dept_officers', officers: 'dept_officers', nco: 'dept_nco', ncos: 'dept_nco',
+        senior: 'group_seniors', seniors: 'group_seniors', junior: 'group_juniors', juniors: 'group_juniors'
+      });
+      for (var group of ['p1', 'p2', 'a1', 'a2', 'z1', 'z2', 'papa', 'alpha', 'zulu', 'hotel']) {
+        groupTopics[group] = 'group_' + group;
+      }
+      if (scope === 'task') {
+        for (var rank of ['recruit', 'private', 'lance corporal', 'corporal', 'sergeant', 'staff sergeant',
+          'warrant officer', 'lieutenant', 'captain', 'chaplain', 'instructor']) {
+          groupTopics[rank] = 'group_rank_' + rank.replace(/ /g, '_');
+        }
+      }
+    }
+    // A session and a cached profile may represent the same person with different fields.
+    // Never merge distinct accounts just because they share a name or an email address.
+    if (viewer) {
+      var sameEmail = directory.filter(function(member) {
+        return viewer.email && normalizeMentionName(member.email) === viewer.email;
+      });
+      var ids = new Set(sameEmail.map(function(member) { return normalizeMentionName(member.ic); }).filter(Boolean));
+      if (!viewer.ic && ids.size === 1) viewer.ic = sameEmail.find(function(member) { return member.ic; }).ic;
+      directory.push(viewer);
+    }
+    directory.forEach(function(member) {
+      var identifier = String(useMemberKeys ? member.ic || member.email || member.name : member.name || '').trim();
+      [member.name, member.email, member.ic].map(normalizeMentionName).filter(Boolean).forEach(function(name) {
+        if (!membersByMention.has(name)) membersByMention.set(name, identifier);
+        else if (useMemberKeys && normalizeMentionName(membersByMention.get(name)) !== normalizeMentionName(identifier)) {
+          membersByMention.set(name, null);
+        }
+      });
+    });
     var plainText = decodeHtmlEntities(text.replace(/<[^>]+>/g, ' '));
+    var normalized = normalizeMentionName(plainText);
+    var names = Array.from(membersByMention.keys()).filter(function(name) { return normalized.includes('@' + name); });
+    var matcher = createMentionMatcher(Object.keys(groupTopics).concat(names));
     for (var match of plainText.matchAll(matcher)) {
       var mention = normalizeMentionName(match[2]);
       if (Object.hasOwn(groupTopics, mention)) topics.add(groupTopics[mention]);
-      var identifier = membersByMention.get(mention);
-      if (identifier) targetUsers.add(identifier);
+      else if (membersByMention.get(mention)) targetUsers.add(membersByMention.get(mention));
     }
+    return { targetUsers: Array.from(targetUsers), topics: Array.from(topics) };
+  }
 
-    return {
-      targetUsers: Array.from(targetUsers),
-      topics: Array.from(topics)
-    };
+  // A missing directory or an unknown name must never turn a targeted notice into a broadcast.
+  function hasPortalMentionAddress(text) {
+    return /(^|[^\p{L}\p{N}\p{M}_.@+-])@[\p{L}\p{N}_]/u.test(decodeHtmlEntities(text.replace(/<[^>]+>/g, ' ')));
+  }
+
+  function isPortalMentionRecipient(text, scope, profile) {
+    if (!text || !hasPortalMentionAddress(text)) return false;
+    var session = typeof sessionGet === 'function' ? sessionGet : function() { return ''; };
+    var email = normalizeMentionName(profile.email);
+    var name = normalizeMentionName(profile.name);
+    var current = email ? email === normalizeMentionName(session('email')) : name === normalizeMentionName(session('name'));
+    var viewer = { email: email, name: name, ic: current ? session('ic') : '' };
+    var targets = resolveMentionTargets(text, undefined, true, scope, viewer);
+    var identity = normalizeMentionName(viewer.ic || email || name);
+    if (identity && targets.targetUsers.some(function(key) { return identity === normalizeMentionName(key); })) return true;
+    var topics = new Set(targets.topics);
+    if (topics.has('announcements')) return true;
+    if (topics.has('group_creator') && (name || email) && isPortalCreator(name, email)) return true;
+    if (topics.has('group_admins') || topics.has('group_super_admins')) {
+      var assignedRole = global.RBAC?.getUserRole?.(email);
+      var role = normalizeMentionName(profile.role || assignedRole || (current ? session('role') : '')).replace(/[ _]/g, '');
+      if (role === 'superadmin' || (typeof isSuperAdmin === 'function' && isSuperAdmin(email))) return true;
+      if (topics.has('group_admins') && (role === 'admin' || (typeof isAdmin === 'function' && isAdmin(email)))) return true;
+    }
+    if (scope === 'forum') return false;
+    var field = function(key) { return normalizeMentionName(profile[key] || (current && session(key)) || ''); };
+    var dept = field('department');
+    var rank = field('rank');
+    var section = field('section');
+    var officer = /^(officers?|captain|hon[oa]rary captain|lieutenant|chaplain|warrant officer|instructor|staff sergeant)$/.test(rank)
+      || /^officers?$/.test(section) || /^officers?$/.test(dept);
+    if (officer && topics.has('dept_officers')) return true;
+    if (/^(lance corporal|corporal|sergeant|staff sergeant)$/.test(rank) && topics.has('dept_nco')) return true;
+    if (rank && topics.has('group_rank_' + rank.replace(/ /g, '_'))) return true;
+    if (dept.split(/\W+/).some(function(word) {
+      return ['hq', 'media', 'secretariat', 'logistics'].includes(word) && topics.has('dept_' + word);
+    })) return true;
+    if (/^senior\b/.test(section) && topics.has('group_seniors')) return true;
+    if (/^(pre[- ]?)?junior\b/.test(section) && topics.has('group_juniors')) return true;
+    var squad = field('squad').replace(/squad|platoon|[^a-z0-9]/g, '');
+    var code = squad.replace(/^alpha/, 'a').replace(/^papa/, 'p').replace(/^zulu/, 'z');
+    if (/^[apz][12]$/.test(code) && topics.has('group_' + code)) return true;
+    var platoon = field('platoon') || squad;
+    return ['alpha', 'papa', 'zulu', 'hotel'].some(function(group) {
+      return topics.has('group_' + group) && (platoon.startsWith(group) || /^[apzh][12]$/.test(code) && code[0] === group[0]);
+    });
   }
 
   /**
@@ -342,13 +416,13 @@
    * Automatically fans out push notifications across topics and targeted member devices.
    *
    * Supported types:
-   * - 'announcement': Broadcasts to topic "announcements" + personal mentions
+   * - 'announcement': Sends to explicit recipients or broadcasts an untargeted notice
    * - 'task_assigned': Sends to assigned member's personal topics or department topic
    * - 'mention': Sends to mentioned members' personal topics
-   * - 'task_comment': Sends to assignees and mentioned members
+   * - 'task_comment': Sends to mentioned members or, for ordinary comments, assignees
    * - 'resource': Sends to announcements, NCO, or Officer topic based on visibility
    * - 'order_status': Sends to customer's personal topic
-   * - 'forum_reply': Sends to post author's and mentioned members' personal topics
+   * - 'forum_reply': Sends to mentioned members or the post author
    *
    * @param {Object} params
    * @param {string} params.type - Category of notification
@@ -385,8 +459,10 @@
     if (Array.isArray(params.targetTopics)) params.targetTopics.forEach(sendTopic);
 
     // 2. Announcements broadcast
-    var isBroadcast = (type === 'announcement' && !params.targetTopic);
+    var isBroadcast = topics.has('announcements') || (type === 'announcement' &&
+      !params.targetTopic && !params.targetTopics && !params.targetUsers && !params.targetDept);
     if (isBroadcast) {
+      topics.clear();
       sendTopic('announcements');
     }
 
@@ -436,7 +512,7 @@
           var memberId = (matched.email || matched.ic || matched.name || '').toLowerCase();
           if (seenMemberKeys.has(memberId)) return;
           seenMemberKeys.add(memberId);
-          var preferUniqueIdentity = type === 'task_comment' || type === 'task_assigned' ||
+          var preferUniqueIdentity = type === 'announcement' || type === 'forum_reply' || type === 'mention' || type === 'task_comment' || type === 'task_assigned' ||
             type === 'task_due_soon' || type === 'task_overdue';
           var canonicalName = preferUniqueIdentity
             ? (matched.email || matched.ic || matched.name)
@@ -457,10 +533,9 @@
     }
 
     var topicList = Array.from(topics);
-    var commentKeys = type === 'task_comment' && Array.isArray(params.targetUsers) ? params.targetUsers : [];
-    if (!topicList.length && !commentKeys.length) {
-      return false;
-    }
+    var targeted = ['task_comment', 'mention', 'announcement', 'forum_reply'].includes(type) && !isBroadcast;
+    var recipientKeys = targeted && Array.isArray(params.targetUsers) ? params.targetUsers : [];
+    if (!topicList.length && !recipientKeys.length) return false;
 
     var pushClient = (typeof window !== 'undefined' && window.PortalWebPush)
       ? window.PortalWebPush
@@ -476,8 +551,8 @@
         tab: tab,
         ...(params.eventId ? { eventId: params.eventId } : {}),
         ...(typeof params.onSignInRequired === 'function' ? { onSignInRequired: params.onSignInRequired } : {}),
+        ...(targeted ? { recipientKeys: recipientKeys } : {}),
         ...(type === 'task_comment' ? {
-          recipientKeys: commentKeys,
           commentVersion: params.commentVersion
         } : {})
       });
@@ -528,7 +603,7 @@
         if (dept && dept.toLowerCase() !== 'none') {
           bridge.subscribeTopic(getDepartmentTopic(dept));
         }
-        if (typeof isNCO === 'function' && isNCO()) {
+        if (typeof isNCO === 'function' && isNCO(rank)) {
           bridge.subscribeTopic('dept_nco');
         }
         if (rank && ['Captain', 'Honarary Captain', 'Honorary Captain', 'Lieutenant', 'Chaplain', 'Warrant Officer', 'Instructor', 'Staff Sergeant'].includes(rank)) {
@@ -564,6 +639,8 @@
         if (rawIc && rawIc !== ic) bridge.unsubscribeTopic(getUserTopic(rawIc));
       }
       if (dept) bridge.unsubscribeTopic(getDepartmentTopic(dept));
+      bridge.unsubscribeTopic('dept_nco');
+      bridge.unsubscribeTopic('dept_officers');
       if (name) {
         bridge.unsubscribeTopic(getUserTopic(name));
         bridge.unsubscribeTopic(getUserTopic(name.replace(/\s+/g, '')));
@@ -584,6 +661,8 @@
     window.getDepartmentTopic = getDepartmentTopic;
     window.cleanSnippet = cleanSnippet;
     window.resolveMentionTargets = resolveMentionTargets;
+    window.hasPortalMentionAddress = hasPortalMentionAddress;
+    window.isPortalMentionRecipient = isPortalMentionRecipient;
     window.pemToArrayBuffer = pemToArrayBuffer;
     window.base64UrlEncode = base64UrlEncode;
     window.getFcmCredentials = getFcmCredentials;
@@ -613,6 +692,8 @@
       getDepartmentTopic: getDepartmentTopic,
       cleanSnippet: cleanSnippet,
       resolveMentionTargets: resolveMentionTargets,
+      hasPortalMentionAddress: hasPortalMentionAddress,
+      isPortalMentionRecipient: isPortalMentionRecipient,
       pemToArrayBuffer: pemToArrayBuffer,
       base64UrlEncode: base64UrlEncode,
       getFcmCredentials: getFcmCredentials,
