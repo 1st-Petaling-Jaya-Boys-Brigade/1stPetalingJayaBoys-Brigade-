@@ -2573,6 +2573,34 @@ async function handleNativeGoogleAuthCallback(hashString, options) {
   return handleGoogleOidcCallback(hashString, options);
 }
 
+async function signInWithAndroidGoogle(clientId, rememberMe) {
+  var google = window.Capacitor?.Plugins?.PortalGoogle;
+  if (typeof google?.signIn !== 'function') {
+    if (typeof showToast === 'function') {
+      showToast('Update the Android app to use Google Sign-In, or sign in with your email and password.', 'warning', 5500);
+    }
+    return { ok: false, code: 'APP_UPDATE_REQUIRED' };
+  }
+
+  // Bind this one picker response to the same nonce checked by portal-google-auth.
+  var nonce;
+  var credential;
+  try {
+    if (typeof crypto === 'undefined' || !crypto.getRandomValues) throw new Error('Secure randomness unavailable');
+    nonce = generateCryptoRandomHex(32);
+    credential = await google.signIn({ clientId: clientId, nonce: nonce });
+    if (typeof credential?.idToken !== 'string' || !credential.idToken.trim()) throw new Error('Missing Google token');
+  } catch (error) {
+    if (error?.code === 'CANCELLED') return { ok: false, code: 'CANCELLED' };
+    if (typeof showToast === 'function') {
+      showToast('Google Sign-In is unavailable. Check Google Play services or sign in with your email and password.', 'warning', 5500);
+    }
+    return { ok: false, code: 'NATIVE_SIGN_IN_FAILED' };
+  }
+  var result = await verifyGoogleLoginToken({ idToken: credential.idToken, nonce: nonce, remember: rememberMe });
+  return handleGoogleAuthResult(result, rememberMe);
+}
+
 async function loginWithGoogle(options) {
   if (_isGoogleLoggingIn || _isLoggingInMember) return null;
   var opts = (options && typeof options === 'object') ? options : {};
@@ -2604,6 +2632,15 @@ async function loginWithGoogle(options) {
 
     var isNativeCapacitor = isNativeCapacitorApp();
 
+    if (isNativeCapacitor && window.Capacitor?.getPlatform?.() !== 'ios') {
+      try {
+        return await signInWithAndroidGoogle(config.clientId, rememberMe);
+      } finally {
+        releaseLock();
+      }
+    }
+
+    // Retain the legacy handoff only for a non-Android Capacitor build.
     // Native Capacitor APK runs on https://localhost, which cannot use Google JS popup origin checks.
     // Launch Google OIDC in the system browser using the registered production redirect URI and hand back via deep link.
     if (isNativeCapacitor) {
@@ -6002,6 +6039,10 @@ function closeMemberResponseModal() {
 }
 
 function logoutMember() {
+  // Let shared devices choose a different Google account without blocking local logout.
+  if (typeof window !== 'undefined') {
+    window.Capacitor?.Plugins?.PortalGoogle?.signOut?.().catch(function() {});
+  }
   if (_stagedRegistration) cancelRegistrationVerification();
   if (typeof window !== 'undefined' && typeof window.resetTasksFiltersToDefault === 'function') window.resetTasksFiltersToDefault();
   if (typeof sendPresenceHeartbeat === 'function') {

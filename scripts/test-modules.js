@@ -19639,7 +19639,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
       'Native Capacitor APK must always use registered GitHub Pages redirect_uri (never https://localhost)'
     );
 
-    // 4. Native Capacitor loginWithGoogle launches system browser with registered redirect_uri & app_ state (never calls GIS popup on https://localhost)
+    // 4. Older APKs require an update instead of launching the system browser or GIS on localhost.
     const origCap109 = global.window.Capacitor;
     const origPortalAuth109 = global.window.PortalAuth;
     const origGoogle109 = global.window.google;
@@ -19660,10 +19660,13 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     };
 
     const nativeLoginRes109 = await memberMod109.loginWithGoogle();
-    assert.strictEqual(nativeLoginRes109.ok, true, 'Native Capacitor Google sign-in must launch cleanly');
-    assert.strictEqual(nativeLoginRes109.nativeApp, true);
+    assert.strictEqual(nativeLoginRes109.code, 'APP_UPDATE_REQUIRED');
+    assert.strictEqual(launchedExternalUrl109, '', 'Android login must never launch the browser');
+    assert.ok(mainAct109.includes('registerPlugin(PortalGooglePlugin.class)'), 'Android must register the native Google picker');
     assert.strictEqual(gisInitCalled109, false, 'Native Capacitor APK must NEVER call GIS initTokenClient on https://localhost');
-    assert.ok(launchedExternalUrl109.startsWith('https://accounts.google.com/o/oauth2/v2/auth?'), 'Native APK must launch Google OIDC endpoint in external browser');
+    // Keep compatibility with pending redirects from earlier releases.
+    memberMod109.startGoogleOidcRedirect(global.window.__GOOGLE_AUTH_CONFIG__.clientId, true, { forNativeApp: true });
+    assert.ok(launchedExternalUrl109.startsWith('https://accounts.google.com/o/oauth2/v2/auth?'));
     const launchedParams109 = new URL(launchedExternalUrl109).searchParams;
     assert.strictEqual(
       launchedParams109.get('redirect_uri'),

@@ -5494,8 +5494,15 @@ async function getJson(url) {
           syncForumNotifications([{ id: 'fresh-forum', authorEmail: sessionGet('email'), title: 'Forum update',
             replies: [{ id: 'fresh-reply', authorEmail: 'other@example.test', content: 'A reply', created_at: now }] }]);
           notifyPortalOrderStatus({ order_number: 'fixture-order', status: 'ready' }, now, 'Ready');
-          _taskCommentsMap['fresh-mention-task'] = [{ id: 'fresh-mention', author_email: 'other@example.test', text: '@' + sessionGet('name'), created_at: now }];
-          syncTaskNotifications([{ id: 'fresh-mention-task', title: 'Mention task', created_at: now }]);
+          // A cached member can share the earlier fixture's name but have a different account ID.
+          const originalName = sessionGet('name');
+          try {
+            sessionSet('name', 'Inbox Mention Recipient Fixture', { localOnly: true });
+            _taskCommentsMap['fresh-mention-task'] = [{ id: 'fresh-mention', author_email: 'other@example.test', text: '@Inbox Mention Recipient Fixture', created_at: now }];
+            syncTaskNotifications([{ id: 'fresh-mention-task', title: 'Mention task', created_at: now }]);
+          } finally {
+            sessionSet('name', originalName, { localOnly: true });
+          }
           const otherTriggers = highlightSkipped && chimes === before + 6 && ['notif-announcement-fresh-ann', 'notif-form-fresh-form',
             'notif-resource-fresh-resource', 'notif-forum-reply-fresh-reply',
             'notif-order-status-fixture-order-ready', 'notif-mention-fresh-mention'].every(id => _allPortalNotifications.some(n => n.id === id));
