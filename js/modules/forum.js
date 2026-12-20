@@ -16,7 +16,7 @@
  *    - Supabase bb_config persistence with offline state fallback.
  */
 
-/* global _cachedDepartmentMembers, isSuperAdmin, isAdmin, isPortalCreator, sessionGet, setDismissedNotifId, renderNotifications, sendPortalPushNotification, cleanSnippet, resolveMentionTargets, getMentionDirectoryMembers, highlightPortalMentions, hasPortalMention */
+/* global _cachedDepartmentMembers, isPortalCreator, sessionGet, setDismissedNotifId, renderNotifications, sendPortalPushNotification, cleanSnippet, resolveMentionTargets, getMentionDirectoryMembers, highlightPortalMentions, isPortalMentionRecipient, hasPortalMentionAddress */
 
 // ── SVG Icon Registry (Zero Emojis) ──────────────────────────────────────────
 var FORUM_ICONS = {
@@ -3398,7 +3398,7 @@ function syncForumNotifications(posts, isSilent) {
       || (pName && myName && pName === myName);
 
     // Check if user is mentioned in the forum post body or title
-    var postText = (p.title || '') + ' ' + (p.content || '');
+    var postText = (p.title || '') + '\n' + (p.content || '');
     var isMentionedInPost = isUserMentionedInForum(postText, p.authorEmail, p.authorName, myName, myEmail);
     if (isMentionedInPost) {
       var pNotifId = 'notif-forum-post-mention-' + p.id;
@@ -3451,7 +3451,7 @@ function syncForumNotifications(posts, isSilent) {
       var isMentionedInReply = isUserMentionedInForum(r.content || '', r.authorEmail, r.authorName, myName, myEmail);
 
       // Notify if post author OR mentioned in the reply (including self-mentions)
-      if (!isPostAuthor && !isMentionedInReply) return;
+      if (!isMentionedInReply && (!isPostAuthor || hasPortalMentionAddress(r.content || ''))) return;
       if (isSelfReply && !isMentionedInReply) return;
 
       var existing = notifArray.find(function(n) { return n.id === notifId; });
@@ -6186,40 +6186,18 @@ async function submitNewForumPost(e, customPost) {
     var postDispatcher = (typeof sendPortalPushNotification === 'function')
       ? sendPortalPushNotification
       : (typeof window !== 'undefined' && typeof window.sendPortalPushNotification === 'function' ? window.sendPortalPushNotification : null);
-    if (postDispatcher) {
-      var postMentionText = title + ' ' + content;
-      var postMentions = (typeof resolveMentionTargets === 'function')
-        ? resolveMentionTargets(postMentionText)
-        : ((typeof window !== 'undefined' && typeof window.resolveMentionTargets === 'function')
-          ? window.resolveMentionTargets(postMentionText)
-          : { targetUsers: [], topics: [] });
-      var postTargetUsers = Array.isArray(postMentions.targetUsers) ? postMentions.targetUsers.filter(Boolean) : [];
-      var postAllMention = (typeof hasPortalMention === 'function') ? hasPortalMention(postMentionText, ['all', 'everyone', 'everybody']) : false;
-      var cleanPostBody = (typeof cleanSnippet === 'function') ? cleanSnippet(content, 140) : content.slice(0, 140);
-      if (postTargetUsers.length > 0 || postAllMention) {
+    if (saved && postDispatcher) {
+      var postMentions = resolveMentionTargets(title + '\n' + content, undefined, true, 'forum');
+      if (postMentions.targetUsers.length || postMentions.topics.length) {
         postDispatcher({
           type: 'forum_reply',
           title: author + ' mentioned you in Support Forum',
-          body: title + ': ' + cleanPostBody,
-          targetTopic: postAllMention ? 'announcements' : null,
-          targetUsers: postTargetUsers,
+          body: title + ': ' + (typeof cleanSnippet === 'function' ? cleanSnippet(content, 140) : content.slice(0, 140)),
+          targetTopics: postMentions.topics,
+          targetUsers: postMentions.targetUsers,
           tab: 'forum',
           targetId: newPost.id
         }).catch(function() {});
-      }
-      if (Array.isArray(postMentions.topics)) {
-        postMentions.topics.forEach(function(deptTopic) {
-          if (deptTopic && deptTopic !== 'announcements') {
-            postDispatcher({
-              type: 'forum_reply',
-              title: author + ' mentioned department in Support Forum',
-              body: title + ': ' + cleanPostBody,
-              targetTopic: deptTopic,
-              tab: 'forum',
-              targetId: newPost.id
-            }).catch(function() {});
-          }
-        });
       }
     }
 
@@ -6725,23 +6703,12 @@ async function submitForumReply(e, postId, customText) {
   var replyDispatcher = (typeof sendPortalPushNotification === 'function')
     ? sendPortalPushNotification
     : (typeof window !== 'undefined' && typeof window.sendPortalPushNotification === 'function' ? window.sendPortalPushNotification : null);
-  if (replyDispatcher) {
-    var targetUsers = [];
-    if (p.authorEmail && p.authorEmail.toLowerCase() !== email.toLowerCase()) {
-      targetUsers.push(p.authorEmail.trim());
+  if (saved && replyDispatcher) {
+    var mentionRes = resolveMentionTargets(text, undefined, true, 'forum');
+    if (!hasPortalMentionAddress(text) && p.authorEmail && p.authorEmail.toLowerCase() !== email.toLowerCase()) {
+      mentionRes.targetUsers.push(p.authorEmail.trim());
     }
-    var mentionRes = (typeof resolveMentionTargets === 'function')
-      ? resolveMentionTargets(text)
-      : ((typeof window !== 'undefined' && typeof window.resolveMentionTargets === 'function')
-        ? window.resolveMentionTargets(text)
-        : { targetUsers: [], topics: [] });
-    if (Array.isArray(mentionRes.targetUsers)) {
-      mentionRes.targetUsers.forEach(function(mUser) {
-        if (mUser && targetUsers.indexOf(mUser) === -1) targetUsers.push(mUser);
-      });
-    }
-    var isAllMention = hasPortalMention(text, ['all', 'everyone', 'everybody']);
-    if (targetUsers.length > 0 || isAllMention) {
+    if (mentionRes.targetUsers.length || mentionRes.topics.length) {
       var cleanReply = (typeof cleanSnippet === 'function')
         ? cleanSnippet(text, 140)
         : text.replace(/&nbsp;/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
@@ -6749,28 +6716,13 @@ async function submitForumReply(e, postId, customText) {
         type: 'forum_reply',
         title: author + ' replied on Support Forum',
         body: p.title + ': ' + cleanReply,
-        targetTopic: isAllMention ? 'announcements' : null,
-        targetUsers: targetUsers,
+        targetTopics: mentionRes.topics,
+        targetUsers: mentionRes.targetUsers,
         tab: 'forum',
         targetId: postId
       }).catch(function(err) {
         console.warn('Forum reply FCM push error:', err);
       });
-
-      if (Array.isArray(mentionRes.topics)) {
-        mentionRes.topics.forEach(function(deptTopic) {
-          if (deptTopic && deptTopic !== 'announcements') {
-            replyDispatcher({
-              type: 'forum_reply',
-              title: author + ' mentioned department in forum reply',
-              body: p.title + ': ' + cleanReply,
-              targetTopic: deptTopic,
-              tab: 'forum',
-              targetId: postId
-            }).catch(function() {});
-          }
-        });
-      }
     }
   }
 }
@@ -6877,44 +6829,8 @@ function formatForumMentions(text) {
  * @returns {boolean}
  */
 function isUserMentionedInForum(text, authorEmail, authorName, myName, myEmail, _myRole) {
-  if (!text || !text.includes('@')) return false;
-  var cleanText = String(text)
-    .replace(/&nbsp;/g, ' ')
-    .replace(/<[^>]+>/g, ' ');
-  var lower = cleanText.toLowerCase();
-
-  // 1. @all
-  if (hasPortalMention(lower, ['all', 'everyone', 'everybody'])) return true;
-
-  // 2. Individual mention by complete display name or email.
-  if (hasPortalMention(cleanText, [myName, myEmail])) return true;
-
-  // 3. Creator: @creator
-  var isCreator = (typeof isPortalCreator === 'function')
-    ? isPortalCreator(myName, myEmail)
-    : (/jeshua\s+koh/i.test(myName) || (myEmail && myEmail.toLowerCase().indexOf('jeshuakoh2008@gmail.com') !== -1));
-  if (isCreator && hasPortalMention(lower, ['creator'])) return true;
-
-  // 4. Super Admins: @super admins / @super admin
-  var isSuper = (typeof isSuperAdmin === 'function' && isSuperAdmin())
-    || (typeof window !== 'undefined' && typeof window.isSuperAdmin === 'function' && window.isSuperAdmin());
-  if (!isSuper && typeof sessionGet === 'function') {
-    var sRole = (sessionGet('role') || '').toLowerCase();
-    if (sRole === 'superadmin' || sRole === 'super admin') isSuper = true;
-  }
-  if (isSuper && hasPortalMention(lower, ['super admin', 'super admins', 'superadmin', 'superadmins'])) return true;
-
-  // 5. Admins: @admins / @admin
-  var isAdminUser = isSuper || (typeof isAdmin === 'function' && isAdmin())
-    || (typeof window !== 'undefined' && typeof window.isAdmin === 'function' && window.isAdmin());
-  if (!isAdminUser && typeof sessionGet === 'function') {
-    var aRole = (sessionGet('role') || '').toLowerCase();
-    if (aRole === 'admin' || aRole === 'superadmin') isAdminUser = true;
-  }
-  if (isAdminUser && hasPortalMention(lower, ['admin', 'admins', 'administrator', 'administrators'])) return true;
-
-  // STRICT NOTE: NO departments checked for forum per user instruction
-  return false;
+  // Forum mentions support members and roles only, never departments.
+  return isPortalMentionRecipient(text, 'forum', { name: myName, email: myEmail, role: _myRole });
 }
 
 /**

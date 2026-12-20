@@ -363,7 +363,9 @@ if (typeof self !== 'undefined' && 'addEventListener' in self) {
       if (lastSeenId !== String(latest.id)) {
         await cache.put(cacheKey, new Response(String(latest.id), { headers: { 'Content-Type': 'text/plain' } }));
         // If there was a previous seen ID and this is a new one, show notification
-        if (lastSeenId) {
+        // Polling has no signed-in profile. Targeted alerts come from authenticated delivery only.
+        var notice = [latest.title, latest.body].join('\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ');
+        if (lastSeenId && !/(^|[^\p{L}\p{N}\p{M}_.@+-])(?:@|&#0*64;|&#x0*40;)[\p{L}\p{N}_]/iu.test(notice)) {
           var cleanSnippet = (latest.body || '').replace(/<[^>]+>/g, '').trim().slice(0, 70);
           var annId = String(latest.id);
           await self.registration.showNotification(

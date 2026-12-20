@@ -5468,7 +5468,7 @@ function syncTaskNotifications(tasks, isSilent) {
 
     var dMeta = getTaskNotifDateMeta(t.updated_at || t.created_at);
 
-    var fullTaskText = (t.title || '') + ' ' + (t.description || '');
+    var fullTaskText = (t.title || '') + '\n' + getTaskBriefBody(t.description);
     var isSelfCreated = (myIc && t.creator_ic === myIc)
       || (myName && t.creator_name && t.creator_name.toLowerCase().trim() === myName.toLowerCase().trim())
       || (myEmail && t.creator_email && t.creator_email.toLowerCase().trim() === myEmail.toLowerCase().trim());
@@ -5527,7 +5527,7 @@ function syncTaskNotifications(tasks, isSilent) {
         var cMeta = getTaskNotifDateMeta(c.edited_at || c.created_at);
 
         var isMentioned = checkFn ? checkFn(c.text, c.author_email, c.author_name, myName, myEmail, myDept, myRank) : false;
-        if (isMentioned || isCommentAssignee) {
+        if (isMentioned || (isCommentAssignee && !hasPortalMentionAddress(c.text))) {
           var existing = _allPortalNotifications.find(function(n) { return n.id === notifId; });
           if (!existing) {
             var cSnippet = (c.text || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -5575,21 +5575,20 @@ function syncAnnouncementNotifications(annList, isSilent, isLive) {
     var notifId = 'notif-announcement-' + a.id;
     if (dismissed.indexOf(notifId) !== -1) return;
     var existing = _allPortalNotifications.find(function(n) { return n.id === notifId; });
+    var body = a.content || a.message || a.body || a.snippet || '';
+    var annText = (a.title || '') + '\n' + body;
+    var isMentioned = hasPortalMentionAddress(annText);
+    if (isMentioned && !isUserMentionedInAnnouncement(annText, sessionGet('name'), sessionGet('email'),
+        sessionGet('department'), sessionGet('rank'), sessionGet('squad'), sessionGet('platoon'), sessionGet('section'))) {
+      if (existing) {
+        _allPortalNotifications.splice(_allPortalNotifications.indexOf(existing), 1);
+        persistPortalInboxNotifications();
+      }
+      return;
+    }
     if (!existing || isLive) {
-      var snippet = (a.content || a.message || a.body || a.snippet || '').replace(/<[^>]+>/g, '').trim();
+      var snippet = body.replace(/<[^>]+>/g, '').trim();
       if (snippet.length > 70) snippet = snippet.slice(0, 67) + '...';
-
-      var annText = (a.title || '') + ' ' + (a.content || a.message || a.body || '');
-      var checkAnnMention = (typeof isUserMentionedInAnnouncement === 'function') ? isUserMentionedInAnnouncement : null;
-      var myName = (typeof sessionGet === 'function') ? (sessionGet('name') || '').trim() : '';
-      var myEmail = (typeof sessionGet === 'function') ? (sessionGet('email') || '').trim() : '';
-      var myDept = (typeof sessionGet === 'function') ? (sessionGet('department') || '').trim() : '';
-      var myRank = (typeof sessionGet === 'function') ? (sessionGet('rank') || '').trim() : '';
-      var mySquad = (typeof sessionGet === 'function') ? (sessionGet('squad') || '').trim() : '';
-      var myPlatoon = (typeof sessionGet === 'function') ? (sessionGet('platoon') || '').trim() : '';
-      var mySection = (typeof sessionGet === 'function') ? (sessionGet('section') || '').trim() : '';
-
-      var isMentioned = checkAnnMention ? checkAnnMention(annText, myName, myEmail, myDept, myRank, mySquad, myPlatoon, mySection) : false;
 
       var notifTitle = isMentioned
         ? ('You were mentioned in an announcement: ' + (a.title || 'Company Notice'))
@@ -5732,7 +5731,7 @@ function syncForumNotifications(postsList, isSilent) {
     var checkForumFn = (typeof isUserMentionedInForum === 'function') ? isUserMentionedInForum : ((typeof isUserMentionedInComment === 'function') ? isUserMentionedInComment : null);
 
     // 1. Check if user is mentioned in the forum post body or title
-    var postText = (p.title || '') + ' ' + (p.content || '');
+    var postText = (p.title || '') + '\n' + (p.content || '');
     var isMentionedInPost = checkForumFn ? checkForumFn(postText, p.authorEmail, p.authorName, myName, myEmail) : false;
     if (isMentionedInPost) {
       var pNotifId = 'notif-forum-post-mention-' + p.id;
@@ -5786,7 +5785,7 @@ function syncForumNotifications(postsList, isSilent) {
       var isMentionedInReply = checkForumFn ? checkForumFn(r.content || '', r.authorEmail, r.authorName, myName, myEmail) : false;
 
       // Notify if post author OR mentioned in the reply (including self-mentions)
-      if (!isPostAuthor && !isMentionedInReply) return;
+      if (!isMentionedInReply && (!isPostAuthor || hasPortalMentionAddress(r.content || ''))) return;
       if (isSelfReply && !isMentionedInReply) return;
 
       var existing = _allPortalNotifications.find(function(n) { return n.id === notifId; });

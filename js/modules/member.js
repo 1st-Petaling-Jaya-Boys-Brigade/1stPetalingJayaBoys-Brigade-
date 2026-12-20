@@ -6017,9 +6017,9 @@ function logoutMember() {
   var curDept = (typeof sessionGet === 'function' ? sessionGet('department') : '');
 
   if (typeof unsubscribeMobileDevice === 'function') {
-    unsubscribeMobileDevice(curEmail, curIc, curDept);
+    unsubscribeMobileDevice(curEmail, curIc, curDept, sessionGet('name'));
   } else if (typeof window !== 'undefined' && typeof window.unsubscribeMobileDevice === 'function') {
-    window.unsubscribeMobileDevice(curEmail, curIc, curDept);
+    window.unsubscribeMobileDevice(curEmail, curIc, curDept, sessionGet('name'));
   }
   if (typeof logAuditEvent === 'function') {
     logAuditEvent({

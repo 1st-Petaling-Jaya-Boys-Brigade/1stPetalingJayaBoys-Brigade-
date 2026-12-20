@@ -6,7 +6,7 @@
  * emoji reactions, and admin post/edit/delete operations.
  */
 
-/* global supa, sessionGet, escapeHtml, safeUrl, sanitizeHtml, sanitizeInput, showToast, showConfirmModal, createSmartLoader, renderSkeletonCard, syncAnnouncementNotifications, uploadSingleMediaFile, openAnnouncementZoomModal, _cachedDepartmentMembers, isSuperAdmin, isAdmin, isPortalCreator, sendPortalPushNotification, cleanSnippet, resolveMentionTargets, getMentionDirectoryMembers, highlightPortalMentions, hasPortalMention */
+/* global supa, sessionGet, escapeHtml, safeUrl, sanitizeHtml, sanitizeInput, showToast, showConfirmModal, createSmartLoader, renderSkeletonCard, syncAnnouncementNotifications, uploadSingleMediaFile, openAnnouncementZoomModal, _cachedDepartmentMembers, isSuperAdmin, isAdmin, isPortalCreator, sendPortalPushNotification, cleanSnippet, resolveMentionTargets, getMentionDirectoryMembers, highlightPortalMentions, hasPortalMentionAddress, isPortalMentionRecipient */
 
 // ── Default Fallback Announcements (Zero-Blank Offline Resilience) ────────
 var DEFAULT_ANNOUNCEMENTS = [
@@ -921,6 +921,22 @@ function refreshAnnouncementViews() {
   renderAdminAnnList();
 }
 
+async function dispatchAnnouncementNotification(id, title, body, snippet) {
+  if (typeof sendPortalPushNotification !== 'function') return false;
+  var text = title + '\n' + body;
+  var targets = resolveMentionTargets(text, undefined, true, 'announcement');
+  if (!hasPortalMentionAddress(text)) targets.topics.push('announcements');
+  return sendPortalPushNotification({
+    type: 'announcement',
+    title: title,
+    body: snippet || 'New company announcement posted. Tap to view full details.',
+    tab: 'home',
+    targetId: id,
+    targetUsers: targets.targetUsers,
+    targetTopics: targets.topics
+  });
+}
+
 async function publishAnnouncementChange(action, data) {
   try {
     if (typeof supa !== 'undefined' && supa.upsert) {
@@ -1565,51 +1581,18 @@ async function addAnnouncement() {
     var cleanSnippetText = (typeof cleanSnippet === 'function')
       ? cleanSnippet(sanitizedBody, 120)
       : (sanitizedBody || '').replace(/&nbsp;/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+    // A short preview can omit a mention. Let recipients load the complete saved notice.
+    var targeted = hasPortalMentionAddress(title + '\n' + sanitizedBody);
     await publishAnnouncementChange(editId ? 'update' : 'create', {
       id: editId || createdAnnId,
-      title: title,
-      snippet: cleanSnippetText,
+      ...(targeted ? {} : { title: title, snippet: cleanSnippetText }),
       created_at: (typeof newRecord !== 'undefined' && newRecord && newRecord.created_at) ? newRecord.created_at : new Date().toISOString()
     });
 
-    // Real-time WhatsApp-style Google FCM push broadcast to all mobile devices
-    if (!editId) {
-      var fcmDispatcher = (typeof sendPortalPushNotification === 'function')
-        ? sendPortalPushNotification
-        : (typeof window !== 'undefined' && typeof window.sendPortalPushNotification === 'function' ? window.sendPortalPushNotification : null);
-      if (fcmDispatcher) {
-        var mentionRes = (typeof resolveMentionTargets === 'function')
-          ? resolveMentionTargets(sanitizedBody || '')
-          : ((typeof window !== 'undefined' && typeof window.resolveMentionTargets === 'function')
-            ? window.resolveMentionTargets(sanitizedBody || '')
-            : { targetUsers: [], topics: [] });
-
-        fcmDispatcher({
-          type: 'announcement',
-          title: title,
-          body: cleanSnippetText || 'New company announcement posted. Tap to view full details.',
-          tab: 'home',
-          targetId: editId || createdAnnId || '',
-          targetUsers: mentionRes.targetUsers
-        }).catch(function (pushErr) {
-          console.warn('Announcement FCM push error:', pushErr);
-        });
-
-        if (Array.isArray(mentionRes.topics)) {
-          mentionRes.topics.forEach(function (tName) {
-            if (tName && tName !== 'announcements') {
-              fcmDispatcher({
-                type: 'announcement',
-                title: title,
-                body: cleanSnippetText || 'New company announcement posted. Tap to view full details.',
-                tab: 'home',
-                targetTopic: tName,
-                targetId: editId || createdAnnId || ''
-              }).catch(function () {});
-            }
-          });
-        }
-      }
+    if (!editId && createdAnnId) {
+      dispatchAnnouncementNotification(createdAnnId, title, sanitizedBody, cleanSnippetText).catch(function (pushErr) {
+        console.warn('Announcement FCM push error:', pushErr);
+      });
     }
     if (typeof syncAnnouncementNotifications === 'function') {
       syncAnnouncementNotifications(announcements, true);
@@ -2062,99 +2045,10 @@ function formatAnnouncementMentions(text, sanitizedHtml) {
  * Checks if user is mentioned in an announcement
  */
 function isUserMentionedInAnnouncement(text, myName, myEmail, myDept, myRank, mySquad, myPlatoon, mySection) {
-  if (!text || !text.includes('@')) return false;
-  var cleanText = String(text)
-    .replace(/&nbsp;/g, ' ')
-    .replace(/<[^>]+>/g, ' ');
-  var lower = cleanText.toLowerCase();
-
-  // 1. @all
-  if (hasPortalMention(lower, ['all', 'everyone', 'everybody'])) return true;
-
-  // 2. Individual mention by complete display name or email.
-  if (hasPortalMention(cleanText, [myName, myEmail])) return true;
-
-  // 3. Departments: Secretariat, Logistics, Media, HQ, Officers
-  var deptStr = (myDept || (typeof sessionGet === 'function' ? sessionGet('department') : '') || '').toLowerCase().trim();
-  if (deptStr) {
-    if (hasPortalMention(lower, [deptStr])) return true;
-    if (deptStr.indexOf('secretariat') !== -1 && hasPortalMention(lower, ['secretariat'])) return true;
-    if (deptStr.indexOf('logistics') !== -1 && hasPortalMention(lower, ['logistics'])) return true;
-    if (deptStr.indexOf('media') !== -1 && hasPortalMention(lower, ['media'])) return true;
-    if (deptStr.indexOf('hq') !== -1 && hasPortalMention(lower, ['hq'])) return true;
-    if ((deptStr === 'officers' || deptStr === 'officer') && hasPortalMention(lower, ['officer', 'officers'])) return true;
-  }
-  var rankStr = (myRank || (typeof sessionGet === 'function' ? sessionGet('rank') : '') || '');
-  var isOfficerRank = rankStr && ['Officer', 'Lieutenant', 'Captain', 'Honarary Captain', 'Honorary Captain', 'Chaplain', 'Warrant Officer', 'Instructor', 'Staff Sergeant'].indexOf(rankStr) !== -1;
-  if (isOfficerRank && hasPortalMention(lower, ['officer', 'officers'])) return true;
-
-  // 4. Squads: P1, P2, A1, A2, Z1, Z2
-  var squadStr = (mySquad || (typeof sessionGet === 'function' ? sessionGet('squad') : '') || '').toLowerCase().trim();
-  if (squadStr) {
-    if (hasPortalMention(lower, [squadStr])) return true;
-    var normSquad = squadStr.replace(/[^a-z0-9]/g, '');
-    if (normSquad === 'p1' || normSquad === 'papa1' || (squadStr.indexOf('papa') !== -1 && squadStr.indexOf('1') !== -1)) {
-      if (hasPortalMention(lower, ['p1'])) return true;
-    }
-    if (normSquad === 'p2' || normSquad === 'papa2' || (squadStr.indexOf('papa') !== -1 && squadStr.indexOf('2') !== -1)) {
-      if (hasPortalMention(lower, ['p2'])) return true;
-    }
-    if (normSquad === 'a1' || normSquad === 'alpha1' || (squadStr.indexOf('alpha') !== -1 && squadStr.indexOf('1') !== -1)) {
-      if (hasPortalMention(lower, ['a1'])) return true;
-    }
-    if (normSquad === 'a2' || normSquad === 'alpha2' || (squadStr.indexOf('alpha') !== -1 && squadStr.indexOf('2') !== -1)) {
-      if (hasPortalMention(lower, ['a2'])) return true;
-    }
-    if (normSquad === 'z1' || normSquad === 'zulu1' || (squadStr.indexOf('zulu') !== -1 && squadStr.indexOf('1') !== -1)) {
-      if (hasPortalMention(lower, ['z1'])) return true;
-    }
-    if (normSquad === 'z2' || normSquad === 'zulu2' || (squadStr.indexOf('zulu') !== -1 && squadStr.indexOf('2') !== -1)) {
-      if (hasPortalMention(lower, ['z2'])) return true;
-    }
-  }
-
-  // 5. Platoons: Papa, Alpha, Zulu
-  var platoonStr = (myPlatoon || (typeof sessionGet === 'function' ? sessionGet('platoon') : '') || squadStr || '').toLowerCase().trim();
-  if (platoonStr) {
-    if (platoonStr.indexOf('papa') !== -1 && hasPortalMention(lower, ['papa'])) return true;
-    if (platoonStr.indexOf('alpha') !== -1 && hasPortalMention(lower, ['alpha'])) return true;
-    if (platoonStr.indexOf('zulu') !== -1 && hasPortalMention(lower, ['zulu'])) return true;
-  }
-
-  // 6. Section groups: seniors, juniors
-  var secStr = (mySection || (typeof sessionGet === 'function' ? sessionGet('section') : '') || '').toLowerCase().trim();
-  if (secStr.indexOf('senior') !== -1 || isOfficerRank) {
-    if (hasPortalMention(lower, ['senior', 'seniors'])) return true;
-  }
-  if (secStr.indexOf('junior') !== -1 || secStr.indexOf('pre-junior') !== -1) {
-    if (hasPortalMention(lower, ['junior', 'juniors'])) return true;
-  }
-
-  // 7. Creator: @creator
-  var isCreator = (typeof isPortalCreator === 'function')
-    ? isPortalCreator(myName, myEmail)
-    : (/jeshua\s+koh/i.test(myName) || (myEmail && myEmail.toLowerCase().indexOf('jeshuakoh2008@gmail.com') !== -1));
-  if (isCreator && hasPortalMention(lower, ['creator'])) return true;
-
-  // 8. Super Admins: @super admins / @super admin
-  var isSuper = (typeof isSuperAdmin === 'function' && isSuperAdmin())
-    || (typeof window !== 'undefined' && typeof window.isSuperAdmin === 'function' && window.isSuperAdmin());
-  if (!isSuper && typeof sessionGet === 'function') {
-    var sRole = (sessionGet('role') || '').toLowerCase();
-    if (sRole === 'superadmin' || sRole === 'super admin') isSuper = true;
-  }
-  if (isSuper && hasPortalMention(lower, ['super admin', 'super admins', 'superadmin', 'superadmins'])) return true;
-
-  // 9. Admins: @admins / @admin
-  var isAdminUser = isSuper || (typeof isAdmin === 'function' && isAdmin())
-    || (typeof window !== 'undefined' && typeof window.isAdmin === 'function' && window.isAdmin());
-  if (!isAdminUser && typeof sessionGet === 'function') {
-    var aRole = (sessionGet('role') || '').toLowerCase();
-    if (aRole === 'admin' || aRole === 'superadmin') isAdminUser = true;
-  }
-  if (isAdminUser && hasPortalMention(lower, ['admin', 'admins', 'administrator', 'administrators'])) return true;
-
-  return false;
+  return isPortalMentionRecipient(text, 'announcement', {
+    name: myName, email: myEmail, department: myDept, rank: myRank,
+    squad: mySquad, platoon: myPlatoon, section: mySection
+  });
 }
 
 /**

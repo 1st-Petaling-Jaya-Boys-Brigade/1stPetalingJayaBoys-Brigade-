@@ -239,6 +239,7 @@ global.document = {
 
 // ── Load Core Utils & Security Firewall ──
 const utils = require('../js/core/utils.js');
+require('../js/api/fcm.js');
 global.escapeHtml = utils.escapeHtml;
 global.safeUrl = utils.safeUrl;
 global.sanitizeInput = utils.sanitizeInput;
@@ -10942,6 +10943,17 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     );
     console.log('  ✔ Announcement mentions engine verified (departments, admins, squads, platoons, creator, seniors, juniors, all)');
 
+    const member = ['Taylor Lee', 'taylor@example.test', 'Media', 'Corporal', 'A1', 'Alpha', 'Senior'];
+    for (const tag of ['@Officers', '@HQ', '@P1', '@A2', '@Zulu', '@juniors', '@creator', '@Alex Lee']) {
+      assert.equal(annMentionsMod.isUserMentionedInAnnouncement(tag, ...member), false, tag + ' excludes unrelated members');
+    }
+    for (const tag of ['@Taylor Lee', '@Media', '@A1', '@Alpha', '@seniors', '@all']) {
+      assert.equal(annMentionsMod.isUserMentionedInAnnouncement(tag, ...member), true, tag + ' reaches the intended member');
+    }
+    assert.equal(tasksMod.isUserMentionedInComment('@Officers', '', '', ...member.slice(0, 4)), false);
+    assert.equal(tasksMod.isUserMentionedInComment('@Officers', '', '', 'Captain Lee', 'capt@example.test', 'HQ', 'Captain'), true);
+    assert.equal(tasksMod.isUserMentionedInComment('@Media', '', '', 'Lee', 'lee@example.test', 'Multimedia', 'Private'), false);
+
     // 25. Strict 385 Unique DOM IDs Invariant
     const postTestHtml = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
     const allMatches = postTestHtml.match(/\sid=["']([^"']+)["']/g) || [];
@@ -14029,7 +14041,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
 
     // 2. Verify addAnnouncement does NOT send email on creating new announcement
     let titleVal = 'Parade Alert';
-    let bodyHtmlVal = '<p>No email will be sent for this notice.</p>';
+    let bodyHtmlVal = '<p>' + 'Parade details. '.repeat(12) + '<b>@Officers</b></p>';
     const mockPostBtn = {
       innerHTML: '',
       disabled: false,
@@ -14071,7 +14083,16 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     global.RBAC = { hasModulePermission: () => true };
     global.supa.patch = async () => null;
     dispatchedEmails = [];
-    await annMod.addAnnouncement();
+    const originalPush = global.PortalWebPush;
+    const sentAlerts = [];
+    try {
+      global.PortalWebPush = { notify: async (category, topics) => sentAlerts.push({ category, topics }) };
+      await annMod.addAnnouncement();
+      assert.deepStrictEqual(sentAlerts, [{ category: 'announcement', topics: ['dept_officers'] }],
+        'A mention beyond the preview must send one targeted push without a broadcast');
+    } finally {
+      global.PortalWebPush = originalPush;
+    }
     assert.ok(annMod.announcements.some(row => row.title === titleVal));
     assert.strictEqual(dispatchedEmails.length, 0, 'Posting new announcement must dispatch 0 emails');
     console.log('  ✔ addAnnouncement creates new announcement with 0 emails dispatched');

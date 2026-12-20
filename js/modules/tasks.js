@@ -8,7 +8,7 @@
  * Renders in a dedicated Projects & Tasks view under #page-tasks.
  */
 
-/* global supa, escapeHtml, sanitizeHtml, sanitizeText, sessionGet, sessionSet, showToast, showConfirmModal, isNCO, isNcoRank, reGetValue, reSetValue, reClearValue, syncTaskNotifications, verifyAdminSessionSync, executeRichFormat, isAdmin, isSuperAdmin, setDismissedNotifId, renderNotifications, sendPortalPushNotification, cleanSnippet, resolveMentionTargets, getMentionDirectoryMembers, highlightPortalMentions, hasPortalMention */
+/* global supa, escapeHtml, sanitizeHtml, sanitizeText, sessionGet, sessionSet, showToast, showConfirmModal, isNCO, isNcoRank, reGetValue, reSetValue, reClearValue, syncTaskNotifications, verifyAdminSessionSync, executeRichFormat, setDismissedNotifId, renderNotifications, sendPortalPushNotification, cleanSnippet, resolveMentionTargets, getMentionDirectoryMembers, highlightPortalMentions, isPortalMentionRecipient, hasPortalMentionAddress */
 
 // ── Department Configuration ───────────────────────────────────────────────
 var DEPT_CONFIG = {
@@ -6237,8 +6237,8 @@ function queueTaskBriefEdit(el, field, event) {
 
 function dispatchTaskBriefMentions(id, title, text, previousText) {
   if (typeof resolveMentionTargets !== 'function' || typeof sendPortalPushNotification !== 'function' || !text?.includes('@')) return;
-  var previous = resolveMentionTargets(previousText || '');
-  var current = resolveMentionTargets(text);
+  var previous = resolveMentionTargets(previousText || '', undefined, true);
+  var current = resolveMentionTargets(text, undefined, true);
   var session = typeof sessionGet === 'function' ? sessionGet : function() { return ''; };
   var authorKeys = [session('name'), session('email'), session('ic')].flatMap(taskAssigneeTokens);
   var priorKeys = (previous.targetUsers || []).flatMap(taskAssigneeTokens);
@@ -6251,7 +6251,7 @@ function dispatchTaskBriefMentions(id, title, text, previousText) {
   sendPortalPushNotification({
     type: 'mention',
     title: (session('name') || 'A teammate') + ' mentioned you in a task brief',
-    body: (title || 'Task Brief') + ': ' + (typeof cleanSnippet === 'function' ? cleanSnippet(text, 140) : text.slice(0, 140)),
+    body: typeof cleanSnippet === 'function' ? cleanSnippet(text, 140) : text.slice(0, 140),
     targetUsers: users,
     targetTopics: topics,
     tab: 'tasks',
@@ -6287,8 +6287,11 @@ async function flushTaskBriefDraft(draft) {
       else storeTaskBriefDraft(draft);
       broadcastTaskBriefSaved(id);
 
-      if (field === 'description' && result.saved && !task.parent_task_id) {
-        dispatchTaskBriefMentions(id, result.task.title || task.title, value, getTaskBriefBody(base));
+      if ((field === 'description' || field === 'title') && result.saved && !task.parent_task_id) {
+        var briefTitle = result.task.title || task.title;
+        var brief = getTaskBriefBody(result.task.description);
+        dispatchTaskBriefMentions(id, briefTitle, briefTitle + '\n' + brief,
+          field === 'title' ? base + '\n' + brief : briefTitle + '\n' + getTaskBriefBody(base));
       }
     } else {
       draft.problem = 'conflict';
@@ -7633,68 +7636,9 @@ async function deleteTaskComment(taskId, commentId) {
  * @returns {boolean}
  */
 function isUserMentionedInComment(text, authorEmail, authorName, myName, myEmail, myDept, myRank, myPlatoon) {
-  if (!text || !text.includes('@')) return false;
-
-  var cleanText = String(text)
-    .replace(/&nbsp;/g, ' ')
-    .replace(/<[^>]+>/g, ' ');
-  var lower = cleanText.toLowerCase();
-
-  // Rule 1: @all mentions all members (even author)
-  if (hasPortalMention(lower, ['all', 'everyone', 'everybody'])) return true;
-
-  // Rule 2: Individual mention by complete display name or email.
-  if (hasPortalMention(cleanText, [myName, myEmail])) return true;
-
-  // Rule 3: Department group mention (e.g. @Secretariat, @Logistics, @Media, @HQ, @Officers)
-  if (myDept) {
-    var cleanDept = myDept.toLowerCase().trim();
-    if (cleanDept && hasPortalMention(lower, [cleanDept])) return true;
-    if (cleanDept.indexOf('secretariat') !== -1 && hasPortalMention(lower, ['secretariat'])) return true;
-    if (cleanDept.indexOf('logistics') !== -1 && hasPortalMention(lower, ['logistics'])) return true;
-    if (cleanDept.indexOf('media') !== -1 && hasPortalMention(lower, ['media'])) return true;
-    if (cleanDept.indexOf('hq') !== -1 && hasPortalMention(lower, ['hq'])) return true;
-    if ((cleanDept === 'officers' || cleanDept === 'officer') && hasPortalMention(lower, ['officer', 'officers'])) return true;
-  }
-
-  // Rule 4: Platoon group mention (e.g. @Hotel, @Hotel Platoon, @Alpha, @Zulu, @Papa)
-  var platoonStr = myPlatoon || '';
-  if (!platoonStr && typeof sessionGet === 'function') platoonStr = sessionGet('platoon') || '';
-  if (platoonStr) {
-    var cleanPlatoon = platoonStr.toLowerCase().trim();
-    if (cleanPlatoon && hasPortalMention(lower, [cleanPlatoon])) return true;
-    var platoonParts = cleanPlatoon.split(/\s+/).filter(function(p) { return p !== 'platoon' && p.length >= 3; });
-    for (var j = 0; j < platoonParts.length; j++) {
-      if (hasPortalMention(lower, [platoonParts[j]])) return true;
-    }
-  }
-
-  // Rule 5: Rank & NCO mentions
-  if (myRank) {
-    var cleanRank = myRank.toLowerCase().trim();
-    if (cleanRank && hasPortalMention(lower, [cleanRank])) return true;
-    var isNco = ['lance corporal', 'corporal', 'sergeant', 'staff sergeant'].some(function(r) { return cleanRank.indexOf(r) !== -1; });
-    if (isNco && hasPortalMention(lower, ['nco', 'ncos'])) return true;
-  }
-
-  // Rule 6: @Officers mention (matching rank or department)
-  var isOfficerRank = myRank && ['Officer', 'Lieutenant', 'Captain', 'Honarary Captain', 'Honorary Captain', 'Chaplain', 'Warrant Officer', 'Instructor', 'Staff Sergeant'].indexOf(myRank) !== -1;
-  var isOfficerDept = myDept && (myDept.toLowerCase().trim() === 'officers' || myDept.toLowerCase().trim() === 'officer');
-  if ((isOfficerRank || isOfficerDept) && hasPortalMention(lower, ['officer', 'officers'])) return true;
-
-  // Rule 7: Admin & Super Admin mention
-  var isAdminOrSuper = (typeof isAdmin === 'function' && isAdmin()) || (typeof isSuperAdmin === 'function' && isSuperAdmin()) || (typeof window !== 'undefined' && typeof window.isSuperAdmin === 'function' && window.isSuperAdmin());
-  if (!isAdminOrSuper && typeof sessionGet === 'function') {
-    var sRole = (sessionGet('role') || '').toLowerCase();
-    if (sRole === 'admin' || sRole === 'superadmin') isAdminOrSuper = true;
-  }
-  if (isAdminOrSuper && hasPortalMention(lower, ['admin', 'admins', 'superadmin', 'superadmins'])) return true;
-
-  // Rule 9: Creator mention
-  var isCreator = (typeof isPortalCreator === 'function') ? isPortalCreator(myName, myEmail) : (/jeshua\s+koh/i.test(myName) || (myEmail && myEmail.toLowerCase().indexOf('jeshuakoh2008@gmail.com') !== -1));
-  if (isCreator && hasPortalMention(lower, ['creator'])) return true;
-
-  return false;
+  return isPortalMentionRecipient(text, 'task', {
+    name: myName, email: myEmail, department: myDept, rank: myRank, platoon: myPlatoon
+  });
 }
 
 function dispatchTaskCommentNotification(task, comment, previousText) {
@@ -7710,7 +7654,7 @@ function dispatchTaskCommentNotification(task, comment, previousText) {
     return !previousKeys.includes(taskCommentIdentity(key));
   });
   var topics = (resolved.topics || []).filter(function(topic) { return !(previous.topics || []).includes(topic); });
-  var recipients = edited ? mentioned : (comment.assignee_notification || []).concat(mentioned);
+  var recipients = edited || hasPortalMentionAddress(comment.text) ? mentioned : (comment.assignee_notification || []).concat(mentioned);
   var users = Array.from(new Set(recipients.map(taskCommentIdentity).filter(function(key) {
     return key && key !== 'unassigned' && !authorKeys.includes(key);
   })));
@@ -10597,7 +10541,7 @@ async function handleCreateTaskSubmit(e) {
           }
           var dispatchPostCreateAlerts = function() {
             if (localTask.due_date) notifyTaskDueUrgency(localTask);
-            dispatchTaskBriefMentions(saved.id, localTask.title, getTaskBriefBody(localTask.description));
+            dispatchTaskBriefMentions(saved.id, localTask.title, localTask.title + '\n' + getTaskBriefBody(localTask.description));
           };
           if (assigneeName || assigneeIc) {
             publishTaskAssignment(localTask).finally(dispatchPostCreateAlerts);
@@ -10640,7 +10584,7 @@ async function handleCreateTaskSubmit(e) {
           }
           var dispatchRecoveredAlerts = function() {
             if (localTask.due_date) notifyTaskDueUrgency(localTask);
-            dispatchTaskBriefMentions(doubleCheckRow.id, localTask.title, getTaskBriefBody(localTask.description));
+            dispatchTaskBriefMentions(doubleCheckRow.id, localTask.title, localTask.title + '\n' + getTaskBriefBody(localTask.description));
           };
           if (assigneeName || assigneeIc) {
             publishTaskAssignment(localTask).finally(dispatchRecoveredAlerts);

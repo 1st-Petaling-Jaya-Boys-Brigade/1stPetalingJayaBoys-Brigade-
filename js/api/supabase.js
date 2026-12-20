@@ -2776,7 +2776,8 @@ var PortalRealtime = (function() {
       }
     } else if (entity === 'announcements') {
       if (typeof window !== 'undefined') {
-        if (data?.id && data.title && ['create', 'save', 'INSERT', 'insert'].includes(action) &&
+        // Older clients broadcast truncated previews which can omit the intended audience.
+        if (data?.id && data.title && typeof data.body === 'string' && ['create', 'save', 'INSERT', 'insert'].includes(action) &&
             typeof window.syncAnnouncementNotifications === 'function') {
           window.syncAnnouncementNotifications([data], false, true);
         }

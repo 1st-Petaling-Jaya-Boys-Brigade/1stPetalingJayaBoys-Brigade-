@@ -181,6 +181,122 @@ test('a saved comment can report missing or expired push sign-in without sending
   assert.equal(localStorage.getItem('bb_web_push_signin'), null);
 });
 
+function mentionClient() {
+  const messages = [];
+  const context = {
+    ...require('../js/core/utils.js'), module: { exports: {} },
+    PortalWebPush: { notify: async (...args) => { messages.push(args); return true; } },
+    _cachedDepartmentMembers: [{ name: 'Alex Lee', email: 'alex@example.test', ic: 'member-1' }]
+  };
+  runInNewContext(readFileSync(join(__dirname, '../js/api/fcm.js'), 'utf8'), context);
+  Object.assign(context, context.module.exports);
+  const announce = runInNewContext(readFileSync(join(__dirname, '../js/modules/announcements.js'), 'utf8')
+    + '\n;dispatchAnnouncementNotification', context);
+  return { announce, messages, context };
+}
+
+test('announcement delivery scopes the full title and rich body to one audience', async () => {
+  const { announce, messages } = mentionClient();
+  for (const [title, body, expected] of [
+    ['Parade', 'Notice for <b>@Officers</b>', ['dept_officers']],
+    ['@Officers', '@Officers @Media', ['dept_officers', 'dept_media']],
+    ['Parade', '@P1 @Alpha @juniors @super admins', ['group_p1', 'group_alpha', 'group_juniors', 'group_super_admins']],
+    ['Parade', 'Contact info@media.test', ['announcements']],
+    ['Parade', '@Officers @all @Alex Lee', ['announcements']]
+  ]) {
+    await announce(42, title, body, 'Preview');
+    assert.equal(messages.length, 1);
+    const [category, topics, id] = messages.pop();
+    assert.equal(category, 'announcement');
+    assert.deepEqual([...topics], expected);
+    assert.equal(id, '42');
+  }
+  await announce(43, 'Notice', '@Unknown Member', 'Preview');
+  assert.equal(messages.length, 0);
+  await announce(44, 'Notice', '@Alex Lee', 'Preview');
+  assert.equal(messages.length, 1);
+  assert.ok(!messages[0][1].includes('announcements'));
+  assert.deepEqual([...messages[0][3].recipientKeys], ['member-1']);
+});
+
+test('live and restored announcements skip unrelated members before the inbox can chime', () => {
+  const { context } = mentionClient();
+  const html = readFileSync(join(__dirname, '../index.html'), 'utf8');
+  const alerts = [];
+  const profile = { name: 'Taylor Lee', email: 'taylor@example.test', rank: 'Private', department: 'Media' };
+  Object.assign(context, {
+    sessionGet: key => profile[key], _allPortalNotifications: alerts, renderNotifications() {},
+    getDismissedNotifIds: () => [], pushPortalNotification: alert => context._allPortalNotifications.push(alert),
+    persistPortalInboxNotifications() {}
+  });
+  const sync = runInNewContext(html.slice(html.indexOf('function syncAnnouncementNotifications('),
+    html.indexOf('function getPortalNotificationTimestamp(')) + '\n;syncAnnouncementNotifications', context);
+  const notice = { id: 42, title: 'Briefing', body: 'Meeting for @Officers' };
+  sync([notice], false, true);
+  sync([notice, { ...notice, id: 43, body: '@Alex Lee' }], true);
+  assert.equal(alerts.length, 0);
+  profile.rank = 'Captain';
+  sync([notice], false, true);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0].title, /mentioned/);
+  profile.rank = 'Private';
+  sync([notice], true);
+  assert.equal(context._allPortalNotifications.length, 0);
+  sync([{ ...notice, id: 45, body: 'All members welcome' }], false, true);
+  assert.equal(context._allPortalNotifications.length, 1);
+});
+
+test('personal names use complete, unambiguous matches and roles stay distinct', () => {
+  const { context } = mentionClient();
+  const alex = { name: 'Alex', email: 'short@example.test' };
+  const lee = { name: 'Alex Lee', email: 'alex@example.test' };
+  const matches = (text, profile) => context.isPortalMentionRecipient(text, 'task', profile);
+  assert.equal(matches('@Alex Lee', alex), false);
+  assert.equal(matches('@Alex Lee', lee), true);
+  context._cachedDepartmentMembers.push({ ...lee, email: 'another@example.test', ic: 'member-2' });
+  assert.equal(matches('@Alex Lee', lee), false);
+  assert.equal(matches('@alex@example.test', lee), true);
+  assert.equal(matches('@another@example.test', lee), false);
+  context.RBAC = { getUserRole: email => email === alex.email ? 'admin' : 'super_admin' };
+  assert.equal(matches('@admins', alex), true);
+  assert.equal(matches('@super admins', alex), false);
+  assert.equal(matches('@super admins', lee), true);
+  assert.equal(context.isPortalMentionRecipient('@Media', 'forum', { ...lee, department: 'Media' }), false);
+});
+
+test('explicit mentions replace implicit comment and reply recipients, while ordinary replies keep them', async () => {
+  const { context, messages } = mentionClient();
+  const author = { name: 'Post Author', email: 'author@example.test' };
+  Object.assign(context, { crypto, sessionGet: key => author[key] || '' });
+  const tasks = runInNewContext(readFileSync(join(__dirname, '../js/modules/tasks.js'), 'utf8')
+    + '\n;({ dispatchTaskCommentNotification, dispatchTaskBriefMentions });', { ...context });
+  const comment = { id: 'comment', assignee_notification: ['assignee@example.test'] };
+  for (const [text, topics, keys] of [
+    ['Ordinary comment', ['user_assignee_example_test'], ['assignee@example.test']],
+    ['@Officers', ['dept_officers'], []],
+    ['@Alex Lee', ['user_alex_example_test'], ['member-1']]
+  ]) {
+    await tasks.dispatchTaskCommentNotification({ id: 'task' }, { ...comment, text });
+    const push = messages.pop();
+    assert.deepEqual([...push[1]], topics);
+    assert.deepEqual([...push[3].recipientKeys], keys);
+  }
+  tasks.dispatchTaskBriefMentions('task', 'Brief', '@Media and @Officers', '@Media');
+  assert.deepEqual([...messages.pop()[1]], ['dept_officers']);
+
+  const reply = runInNewContext(readFileSync(join(__dirname, '../js/modules/forum.js'), 'utf8')
+    + '\n;forumPosts = [{id: "post", title: "Help", authorEmail: "owner@example.test"}];'
+    + '\nsaveForumPosts = async () => true; submitForumReply;', { ...context });
+  await reply(null, 'post', 'Ordinary reply');
+  assert.deepEqual([...messages.pop()[3].recipientKeys], ['owner@example.test']);
+  await reply(null, 'post', '@Alex Lee');
+  assert.deepEqual([...messages.pop()[3].recipientKeys], ['member-1']);
+  await reply(null, 'post', '@admins');
+  assert.deepEqual([...messages.pop()[1]], ['group_admins']);
+  await reply(null, 'post', '@Officers');
+  assert.equal(messages.length, 0, 'Forum replies do not support department mentions');
+});
+
 test('legacy task assignee names do not need to produce an ASCII push topic', async () => {
   const { push, requests } = await browser();
   await push.authorize('member@example.org', 'example-password', true);
@@ -415,7 +531,7 @@ test('a task comment edit compares against saved mentions and includes a newly m
   assert.equal(pushed.length, 1);
 });
 
-test('task comment Web Push uses saved, redacted previews and excludes the author from group delivery', async () => {
+test('Web Push verifies saved comments, resolves unique audiences and blocks legacy announcement broadcasts', async () => {
   const edge = readFileSync(join(__dirname, '../supabase/functions/portal-web-push/index.ts'), 'utf8')
     .replace(/^import .*;\r?\n/gm, '');
   const actor = { ic: 'author-id', name: 'Comment Author', email: 'actor@example.test', department: 'HQ', rank: 'Captain' };
@@ -459,16 +575,21 @@ test('task comment Web Push uses saved, redacted previews and excludes the autho
         return Response.json([{ email: actor.email, expires_at: new Date(Date.now() + 60000).toISOString() }]);
       }
       if (table === 'rpc_claim_portal_push_limit') return Response.json(true);
-      if (table === 'bb_members') return Response.json(target.searchParams.has('ic') ? [actor] : members);
+      if (table === 'bb_members') return Response.json(target.searchParams.get('ic')?.startsWith('eq.') ? [actor] : members);
+      if (table === 'bb_announcements') return Response.json([{ title: 'Briefing',
+        body: target.searchParams.get('id') === 'eq.public' ? 'For @everyone' : 'For <b>@Officers</b>' }]);
       if (table === 'bb_config') {
         const key = target.searchParams.get('key');
+        if (key === 'eq.bb_admin_roles') return Response.json([{ value: {
+          admins: { 'ic@example.test': ['orders'] }, super_admins: ['email@example.test']
+        } }]);
         return Response.json(key === 'eq.bb_blocked_emails'
           ? [{ value: ['blocked@example.test'] }]
           : key === 'eq.bb_task_comments_task-fixture' ? [{ value: JSON.stringify([store]) }] : []);
       }
       if (table === 'bb_portal_push_devices') {
         const filter = target.searchParams.get('member_ic');
-        return Response.json(members.filter(member => filter.includes('"' + member.ic + '"')).map(member => ({
+        return Response.json(members.filter(member => !filter || filter.includes('"' + member.ic + '"')).map(member => ({
           member_ic: member.ic, endpoint: 'https://web.push.apple.com/' + member.ic
         })));
       }
@@ -501,6 +622,34 @@ test('task comment Web Push uses saved, redacted previews and excludes the autho
   assert.equal(stale.status, 200);
   assert.equal((await stale.json()).sent, 0);
   assert.equal(sent.length, 3);
+
+  members.push(
+    { ic: 'officer', name: 'First Officer', email: 'first@example.test', department: 'Media', rank: 'Lieutenant' },
+    { ic: 'officer-dept', name: 'Another Officer', email: 'second@example.test', department: 'Officers', rank: 'Member' },
+    { ic: 'section', name: 'Section Officer', email: 'third@example.test', section: 'Officer', rank: 'Member' },
+    { ic: 'archived_retired', name: 'Former Officer', email: 'old@example.test', rank: 'Captain' }
+  );
+  members[1].squad = 'Papa 1';
+  members[2].section = 'Junior';
+  members[4].rank = 'Lieutenant';
+  for (const [topics, recipientKeys, expected] of [
+    [['dept_officers'], [], ['officer', 'officer-dept', 'section']],
+    [['dept_officers', 'dept_media'], ['officer'], ['100-222-3333', 'name-id', 'officer', 'officer-dept', 'section']],
+    [['group_p1', 'group_juniors'], [], ['100-222-3333', 'email-id']],
+    [['dept_nco'], [], ['100-222-3333', 'email-id', 'name-id']],
+    [['group_admins'], [], ['100-222-3333', 'email-id']],
+    [['group_super_admins'], [], ['email-id']],
+    [['announcements'], [], []],
+    [['user_first'], ['other@example.test'], ['unrelated-id']],
+    [[], ['missing@example.test'], []]
+  ]) {
+    sent.length = 0;
+    const delivered = await handle(request({ category: 'announcement', topics, recipientKeys }));
+    assert.equal(delivered.status, 200);
+    assert.deepEqual(sent.map(push => push.endpoint.split('/').at(-1)).sort(), expected, topics.join(','));
+  }
+  const company = await handle(request({ category: 'announcement', target: 'public', topics: ['announcements'] }));
+  assert.equal((await company.json()).sent, members.length - 2, 'Company notice reaches all active, unblocked members');
 });
 
 
