@@ -7,7 +7,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // 1.0.138 is the first signed APK with the native Back and exit confirmation fix.
-const DEFAULT_MIN_NATIVE_VERSION_CODE = 1138;
+// 1.0.156 was the last published APK without the Android Google credential picker.
+const DEFAULT_MIN_NATIVE_VERSION_CODE = 1157;
 
 function buildApkVersionManifest(opts) {
   const versionCode = Number(opts.versionCode);

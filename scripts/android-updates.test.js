@@ -81,12 +81,12 @@ test('an APK that already supports Back can still receive web-only updates', () 
   assert.equal(result.updateKind, 'ota-bundle');
 });
 
-test('the release manifest requires the first Back-capable APK and never exceeds its own version', () => {
+test('the release manifest requires native Google sign-in support and never exceeds its own version', () => {
   const digest = 'a'.repeat(64);
   const inputs = { sha256: digest, bundleSha256: digest, sizeBytes: 100, bundleSizeBytes: 50 };
-  const manifest = buildApkVersionManifest({ ...inputs, versionCode: 1139 });
-  assert.equal(manifest.minNativeVersionCode, 1138);
-  assert.equal(manifest.minSupportedVersionCode, 1138);
+  const manifest = buildApkVersionManifest({ ...inputs, versionCode: 1158 });
+  assert.equal(manifest.minNativeVersionCode, 1157);
+  assert.equal(manifest.minSupportedVersionCode, 1157);
   assert.equal(buildApkVersionManifest({ ...inputs, versionCode: 1137 }).minNativeVersionCode, 1137);
   assert.throws(() => buildApkVersionManifest({ ...inputs, versionCode: 1139, minNativeVersionCode: 1140 }),
     /Invalid minNativeVersionCode/);

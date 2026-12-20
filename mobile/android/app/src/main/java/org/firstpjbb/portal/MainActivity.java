@@ -988,6 +988,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         ensureOtaServerPathHealthy();
+        registerPlugin(PortalGooglePlugin.class);
         super.onCreate(savedInstanceState);
         registerPortalBackHandler();
         captureNotificationIntent(getIntent());

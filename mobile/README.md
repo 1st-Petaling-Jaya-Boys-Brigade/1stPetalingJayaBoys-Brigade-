@@ -54,6 +54,18 @@ try {
 
 Keep an encrypted backup of the keystore and its password in the Brigade's secure storage. The local DPAPI password file can be decrypted only by the Windows account that created it on that machine. Keep the same key for updates and increase `versionCode` in `android/app/build.gradle` for each release. Android may prompt members to allow installation from their browser or file manager. Verify the APK on an approved device before sharing it. [Android app signing](https://developer.android.com/studio/publish/app-signing)
 
+## Google sign-in for the Android APK
+
+The APK uses Android Credential Manager for the Google button. The portal sends the resulting ID token and a fresh nonce to `portal-google-auth` for verification. The iPhone Home Screen app and mobile browsers keep their web sign-in flow.
+
+Before releasing the first APK with native Google sign-in, check [Google Auth Platform clients](https://console.cloud.google.com/auth/clients) in the project that owns the portal's **Web application** client ID.
+
+1. Verify an **Android** OAuth client exists for package `org.firstpjbb.portal` with the signing certificate SHA-1 from the release workflow's **Verify APK Signature** step. Create it if missing. For local builds, register the debug certificate separately. [Google signing certificate instructions](https://developers.google.com/android/guides/client-auth)
+2. Keep the **Web application** client ID as the server audience in `GOOGLE_OAUTH_CLIENT_ID` and any `VITE_GOOGLE_OAUTH_CLIENT_ID` override. The Android client identifies the signed APK. The Web client identifies the server.
+3. Install the signed APK on a device with Google Play services. Tap **Login with Google**, cancel and retry, then choose a linked account. Check that the portal stays in the app, offers the member picker for a shared address, and lets you switch accounts after logout. An unlinked account should show the existing retry prompt.
+
+The native picker requires a full APK update. Keep the minimum native version in `scripts/write-apk-version-manifest.js` aligned with the first release containing the plugin.
+
 ## Make the app available in the portal
 
 1. Put the verified `app-release.apk` at a stable HTTPS download URL on a service that enforces the Brigade's member access rules. Share the APK through a private member channel if there is no suitable HTTPS host yet. A public repository release or anyone-with-the-link host allows wider downloads.
