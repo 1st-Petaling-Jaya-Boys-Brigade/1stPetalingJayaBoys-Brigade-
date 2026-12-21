@@ -15,7 +15,12 @@ on:
       - 'scripts/backup-supabase.py'
       - 'scripts/supabase-backup-ca.crt'
       - 'scripts/test-supabase-backup.py'
+      - 'scripts/test-portal-restore.py'
       - 'scripts/install-backup-age.sh'
+      - 'supabase/tests/portal-restore-fixture.sql'
+      - 'supabase/tests/portal-restored-files.cjs'
+      - 'supabase/migrations/061_private_realtime_records.sql'
+      - 'supabase/functions/portal-web-push/index.ts'
 
 permissions:
   contents: read
@@ -35,6 +40,7 @@ jobs:
           persist-credentials: false
       - run: bash scripts/install-backup-age.sh
       - run: python3 scripts/test-supabase-backup.py
+      - run: python3 scripts/test-portal-restore.py
 
   synthetic:
     if: inputs.mode == 'synthetic-backup' && github.ref == 'refs/heads/main' && github.event.repository.private
