@@ -7,6 +7,8 @@
  * and admin order/product management.
  */
 
+/* global displayAvatarUrl, probeLegacyAvatar */
+
 // ── Default Uniform Catalog ────────────────────────────────────────────────
 var DEFAULT_UNIFORM_ITEMS = [
   {
@@ -1301,7 +1303,7 @@ async function populateOrderBar(ic) {
   if (!client || !client.get) return;
 
   try {
-    var data = await client.get('bb_members?or=(ic.eq.' + encodeURIComponent(ic) + ',email.eq.' + encodeURIComponent(ic) + ')&select=name,rank,squad');
+    var data = await client.get('bb_members?or=(ic.eq.' + encodeURIComponent(ic) + ',email.eq.' + encodeURIComponent(ic) + ')&select=name,rank,squad,photo_url');
     if (!data || !data.length) return;
     var m = data[0];
 
@@ -1319,24 +1321,30 @@ async function populateOrderBar(ic) {
 
       // Load profile picture from Supabase Storage / member record
       try {
-        var pfpUrl = (m && m.photo_url)
-          ? ((typeof normalizeAvatarUrl === 'function') ? normalizeAvatarUrl(m.photo_url) : m.photo_url)
+        var img = document.getElementById('order-pfp-img');
+        var ph = document.getElementById('order-pfp-ph');
+        if (!img) return;
+        var pfpUrl = m.photo_url
+          ? displayAvatarUrl(m.photo_url)
           : ((typeof getMemberAvatarUrl === 'function') ? getMemberAvatarUrl(m.name, ic) : null);
-        if (!pfpUrl && typeof client.fileUrl === 'function') {
-          pfpUrl = client.fileUrl('avatars', ic.replace(/[^a-zA-Z0-9@._-]/g, '_') + '.jpg', { private: false });
+        if (!m.photo_url && !pfpUrl && typeof client.fileUrl === 'function' && typeof probeLegacyAvatar === 'function') {
+          var beforeProbe = typeof sessionGet === 'function' ? sessionGet('photo_url') : '';
+          pfpUrl = await probeLegacyAvatar(client.fileUrl('avatars', ic.replace(/[^a-zA-Z0-9@._-]/g, '_') + '.jpg',
+            { private: false, canonical: true }));
+          if (typeof sessionGet === 'function' &&
+              ((sessionGet('ic') || sessionGet('email')) !== ic || sessionGet('photo_url') !== beforeProbe)) return;
         }
+        img.onerror = function() {
+          img.style.display = 'none';
+          if (ph) ph.style.display = 'flex';
+        };
         if (pfpUrl) {
-          var testImg = new Image();
-          testImg.onload = function () {
-            var img = document.getElementById('order-pfp-img');
-            var ph = document.getElementById('order-pfp-ph');
-            if (img) {
-              img.src = pfpUrl;
-              img.style.display = 'block';
-            }
-            if (ph) ph.style.display = 'none';
-          };
-          testImg.src = pfpUrl.includes('?') ? pfpUrl : (pfpUrl + '?t=' + Date.now());
+          if (img.src !== pfpUrl) img.src = pfpUrl;
+          img.style.display = 'block';
+          if (ph) ph.style.display = 'none';
+        } else {
+          img.removeAttribute('src');
+          img.onerror();
         }
       } catch (ePfp) {}
     }

@@ -1,0 +1,70 @@
+name: Android Storage image verification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-storage-images.yml'
+      - 'js/api/supabase.js'
+      - 'js/core/ui.js'
+      - 'js/core/utils.js'
+      - 'js/modules/announcements.js'
+      - 'js/modules/gallery.js'
+      - 'js/modules/member.js'
+      - 'js/modules/orders.js'
+      - 'scripts/storage-image-browser-fixture.cjs'
+      - 'scripts/verify-android-storage-images.cjs'
+
+permissions:
+  contents: read
+
+jobs:
+  android-storage-images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Build the Android debug app
+        run: |
+          npm ci
+          npm ci --prefix mobile
+          npm run sync:android --prefix mobile
+          bash mobile/android/gradlew -p mobile/android :app:assembleDebug
+      - name: Verify images inside the Android WebView
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo chmod a+rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdkmanager 'system-images;android-35;google_apis;x86_64'
+          avd_path="$ANDROID_AVD_HOME/portal_storage.avd"
+          avdmanager create avd --name portal_storage --path "$avd_path" --package 'system-images;android-35;google_apis;x86_64' --force <<< no
+          test -f "$avd_path/config.ini"
+          printf '%s\n' 'avd.ini.encoding=UTF-8' "path=$avd_path" 'target=android-35' > "$ANDROID_AVD_HOME/portal_storage.ini"
+          emulator -list-avds | grep -Fx portal_storage
+          emulator -avd portal_storage -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/portal-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'status=$?; if (( status != 0 )); then tail -100 "$RUNNER_TEMP/portal-emulator.log"; fi; kill "$emulator_pid" 2>/dev/null || true' EXIT
+          for _ in {1..90}; do
+            kill -0 "$emulator_pid"
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          node scripts/verify-android-storage-images.cjs

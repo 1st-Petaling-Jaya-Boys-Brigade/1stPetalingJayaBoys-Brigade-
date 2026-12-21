@@ -259,7 +259,7 @@ function updateAnnouncementInfographicPreview() {
     return;
   }
   var thumb = wrap.querySelector('.ann-infographic-preview-thumb');
-  if (thumb) thumb.src = _stagedAnnouncementImage.url;
+  if (thumb) loadAnnouncementImage(thumb, _stagedAnnouncementImage.url);
   var nameEl = wrap.querySelector('.ann-infographic-preview-name');
   if (nameEl) nameEl.textContent = _stagedAnnouncementImage.filename || 'Infographic';
   var sizeEl = wrap.querySelector('.ann-infographic-preview-size');
@@ -374,50 +374,44 @@ async function syncAnnouncementAllowedReactionsConfig(annId, allowedList) {
   } catch (_) {}
 }
 
-async function handleAnnouncementImageError(imgEl, optUrl) {
-  if (!imgEl || imgEl._hasRetried) return;
-  imgEl._hasRetried = true;
-  var targetUrl = optUrl || imgEl.getAttribute('data-original-url') || imgEl.src;
-  if (!targetUrl) return;
-
-  if (targetUrl.includes('/storage/v1/object/')) {
-    var sm = targetUrl.match(/\/storage\/v1\/object\/(?:sign|public|authenticated)\/([^/]+)\/([^?#]+)/i);
-    if (sm) {
-      var sBucket = sm[1];
-      var sPath = decodeURIComponent(sm[2]);
-      var client = (typeof supa !== 'undefined' ? supa : (typeof window !== 'undefined' ? window.supa : null));
-      var base = (client && (client.SUPA_URL || client.baseUrl)) || (typeof window !== 'undefined' && window.SUPA_URL) || '';
-
-      // 1. Try permanent public storage endpoint
-      if (base) {
-        var pubUrl = base + '/storage/v1/object/public/' + sBucket + '/' + sPath;
-        if (imgEl.src !== pubUrl) {
-          imgEl.src = pubUrl;
-          return;
-        }
-      }
-
-      // 2. Try re-signing with Supabase client
-      if (client && typeof client.createSignedUrl === 'function') {
-        try {
-          var res = await client.createSignedUrl(sBucket, sPath, 86400 * 7);
-          if (res && res.signedUrl && imgEl.src !== res.signedUrl) {
-            imgEl.src = res.signedUrl;
-            return;
-          }
-        } catch (_) {}
-      }
-    }
-  }
-
+function handleAnnouncementImageError(imgEl) {
   // Graceful fallback notice if media file is genuinely missing
   imgEl.style.display = 'none';
-  if (imgEl.parentElement && imgEl.parentElement.classList.contains('ann-infographic-container')) {
+  if (imgEl.parentElement?.classList.contains('ann-infographic-container') &&
+      !imgEl.parentElement.querySelector('.ann-infographic-unavailable')) {
     var placeholder = document.createElement('div');
+    placeholder.className = 'ann-infographic-unavailable';
     placeholder.style.cssText = 'padding:14px;background:var(--surface-tint);border-radius:8px;font-size:12px;color:var(--text-muted);text-align:center;display:flex;align-items:center;justify-content:center;gap:6px;';
     placeholder.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg><span>Attachment preview unavailable</span>';
     imgEl.parentElement.appendChild(placeholder);
   }
+}
+
+function announcementImageFromBody(body, includeInlineImage) {
+  var marker = (body || '').match(/data-infographic-url=["']([^"']+)["']/i)
+    || (body || '').match(/<img[^>]+class=["'][^"']*ann-embedded-infographic[^"']*["'][^>]*src=["']([^"']+)["']/i)
+    || (includeInlineImage && (body || '').match(/<img[^>]+src=["']([^"']+)["']/i));
+  // Legacy announcements store the reference inside an HTML attribute.
+  return marker ? marker[1].replace(/&(?:amp|#x2f);/gi, entity => entity.toLowerCase() === '&amp;' ? '&' : '/') : '';
+}
+
+function loadAnnouncementImage(img, rawUrl) {
+  var url = typeof safeUrl === 'function' ? safeUrl(rawUrl, '') : rawUrl;
+  img.setAttribute('data-original-url', rawUrl || '');
+  img.onerror = null;
+  img.removeAttribute('src');
+  img.style.display = '';
+  var reference = window.parseStorageMediaReference?.(url);
+  var fallback = function() { handleAnnouncementImageError(img); };
+  if (reference) {
+    if (reference.bucket !== 'gallery' && reference.mode !== 'public') { fallback(); return; }
+    return window.loadStorageMedia(img, reference, fallback, function() {
+      return img.getAttribute('data-original-url') === rawUrl;
+    });
+  }
+  if (!url) { fallback(); return; }
+  img.onerror = fallback;
+  img.src = url;
 }
 
 function clearAnnouncementInfographic() {
@@ -649,27 +643,8 @@ async function loadAnnouncements(isSilent) {
 
           // Resilient 3-tier infographic recovery: column -> bb_config map -> embedded body marker
           var cfgImg = (annImageMap && r.id && annImageMap[r.id]) ? annImageMap[r.id] : null;
-          var bodyMatch = (r.body || '').match(/data-infographic-url=["']([^"']+)["']/i) || (r.body || '').match(/<img[^>]+(?:class=["'][^"']*ann-embedded-infographic[^"']*["'])[^>]*src=["']([^"']+)["']/i);
-          var resolvedImg = r.image_url || cfgImg || (bodyMatch ? (bodyMatch[1] || bodyMatch[2]) : null);
-          if (resolvedImg) {
-            // Live signed URL refresh if image is stored in Supabase storage
-            if (resolvedImg.includes('/storage/v1/object/')) {
-              var sm = resolvedImg.match(/\/storage\/v1\/object\/(?:sign|public|authenticated)\/([^/]+)\/([^?#]+)/i);
-              if (sm) {
-                var sBucket = sm[1];
-                var sPath = decodeURIComponent(sm[2]);
-                try {
-                  if (typeof supa.createSignedUrl === 'function') {
-                    var sRes = await supa.createSignedUrl(sBucket, sPath, 86400 * 7);
-                    if (sRes && sRes.signedUrl) {
-                      resolvedImg = sRes.signedUrl;
-                    }
-                  }
-                } catch (_) {}
-              }
-            }
-            r.image_url = resolvedImg;
-          }
+          var resolvedImg = r.image_url || cfgImg || announcementImageFromBody(r.body);
+          if (resolvedImg) r.image_url = resolvedImg;
           if (!_announcementDeletes.has(r.id || r)) nextAnnouncements.push(r);
         }
         if (version !== _announcementLoadVersion) return;
@@ -760,7 +735,7 @@ function renderAnnouncements() {
     var realIdx = entry.realIdx;
     var isPinned = Boolean(a.is_pinned ?? a.pinned);
     var sanitizedBody = sanitizeAnnouncementHtml(a.body || '');
-    var formattedBody = formatAnnouncementMentions(sanitizedBody, true);
+    var formattedBody = formatAnnouncementMentions(sanitizedBody.replace(/<img\b[^>]*(?:ann-embedded-infographic|data-infographic-url)[^>]*>/gi, ''), true);
     var reactions = a.reactions || {};
 
     // Build reaction buttons
@@ -819,18 +794,12 @@ function renderAnnouncements() {
 
     // Prominent large infographic banner ( / Infographics)
     var infographicHtml = '';
-    var imgUrl = a.image_url || '';
-    if (!imgUrl && sanitizedBody) {
-      var imgMatch = sanitizedBody.match(/data-infographic-url=["']([^"']+)["']/i) || sanitizedBody.match(/<img[^>]+src=["']([^"']+)["']/i);
-      if (imgMatch && imgMatch[1]) {
-        imgUrl = imgMatch[1];
-      }
-    }
+    var imgUrl = a.image_url || announcementImageFromBody(sanitizedBody, true);
     if (imgUrl) {
       var safeImgUrl = (typeof safeUrl === 'function') ? safeUrl(imgUrl, '') : imgUrl;
       if (safeImgUrl) {
         infographicHtml = '<div class="ann-infographic-container" data-ann-img-idx="' + realIdx + '" title="Click to enlarge infographic">'
-          + '<img class="ann-infographic-img" src="' + safeImgUrl + '" alt="' + safeTitle + '" loading="lazy" data-original-url="' + safeImgUrl + '" onerror="handleAnnouncementImageError(this)" />'
+          + '<img class="ann-infographic-img" alt="' + safeTitle + '" loading="lazy" data-original-url="' + escapeHtml(safeImgUrl) + '" />'
           + '<div class="ann-infographic-zoom-overlay">'
           + '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>'
           + '<span>Click to enlarge</span>'
@@ -873,12 +842,14 @@ function renderAnnouncements() {
 
   // Click listener for full large infographic zoom lightbox
   list.querySelectorAll('[data-ann-img-idx]').forEach(function(wrap) {
+    var infographic = wrap.querySelector('.ann-infographic-img');
+    if (infographic) loadAnnouncementImage(infographic, infographic.getAttribute('data-original-url'));
     wrap.addEventListener('click', function() {
       var idx = parseInt(wrap.getAttribute('data-ann-img-idx'), 10);
       var item = announcements[idx];
       if (item && item.id) dismissAnnouncementNotif(item.id);
       var imgEl = wrap.querySelector('.ann-infographic-img');
-      var url = (item && item.image_url) || (imgEl ? imgEl.src : '');
+      var url = (item && item.image_url) || (imgEl ? imgEl.getAttribute('data-original-url') : '');
       var title = (item && item.title) || '';
       if (typeof openAnnouncementZoomModal === 'function') {
         openAnnouncementZoomModal(url, title);
@@ -1245,11 +1216,7 @@ function openEditAnnouncement(idxOrId) {
   }
 
   if (ti && typeof ti.scrollIntoView === 'function') ti.scrollIntoView({ behavior: 'smooth' });
-  var existingImg = a.image_url;
-  if (!existingImg && a.body) {
-    var editMatch = a.body.match(/data-infographic-url=["']([^"']+)["']/i) || a.body.match(/<img[^>]+(?:class=["'][^"']*ann-embedded-infographic[^"']*["'])[^>]*src=["']([^"']+)["']/i);
-    if (editMatch) existingImg = editMatch[1] || editMatch[2];
-  }
+  var existingImg = a.image_url || announcementImageFromBody(a.body);
   if (existingImg) {
     a.image_url = existingImg;
     _stagedAnnouncementImage = {
@@ -1471,7 +1438,7 @@ async function addAnnouncement() {
     sanitizedBody = sanitizedBody.replace(/<img[^>]*class=["'][^"']*ann-embedded-infographic[^"']*["'][^>]*>/gi, '');
     if (infographicUrl) {
       var safeInfographic = escapeHtml(infographicUrl);
-      var markerTag = '<img src="' + safeInfographic + '" class="ann-embedded-infographic" style="display:none;" data-infographic-url="' + safeInfographic + '" alt="Announcement Infographic" />';
+      var markerTag = '<img class="ann-embedded-infographic" style="display:none;" data-infographic-url="' + safeInfographic + '" alt="Announcement Infographic" />';
       sanitizedBody += markerTag;
     }
 
@@ -2254,7 +2221,7 @@ if (typeof window !== 'undefined') {
   window.handleAnnouncementImageUrlInput  = handleAnnouncementImageUrlInput;
   window.updateAnnouncementInfographicPreview = updateAnnouncementInfographicPreview;
   window.clearAnnouncementInfographic     = clearAnnouncementInfographic;
-  window.handleAnnouncementImageError     = handleAnnouncementImageError;
+  window.loadAnnouncementImage           = loadAnnouncementImage;
   window.getAnnouncementMentionCandidates = getAnnouncementMentionCandidates;
   window.formatAnnouncementMentions       = formatAnnouncementMentions;
   window.isUserMentionedInAnnouncement    = isUserMentionedInAnnouncement;
@@ -2307,7 +2274,7 @@ if (typeof module !== 'undefined' && module.exports) {
     handleAnnouncementImageUrlInput: handleAnnouncementImageUrlInput,
     updateAnnouncementInfographicPreview: updateAnnouncementInfographicPreview,
     clearAnnouncementInfographic: clearAnnouncementInfographic,
-    handleAnnouncementImageError: handleAnnouncementImageError,
+    loadAnnouncementImage: loadAnnouncementImage,
     getAnnouncementMentionCandidates: getAnnouncementMentionCandidates,
     formatAnnouncementMentions: formatAnnouncementMentions,
     isUserMentionedInAnnouncement: isUserMentionedInAnnouncement,
