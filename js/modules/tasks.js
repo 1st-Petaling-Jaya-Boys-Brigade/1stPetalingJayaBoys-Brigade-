@@ -4714,8 +4714,10 @@ async function fetchAllRemoteTasks(andRerender, options) {
       try { if (typeof localStorage !== 'undefined') localStorage.setItem('bb_cached_tasks', JSON.stringify(_allLoadedTasks)); } catch (_) {}
       if (!_taskBriefServiceEnabled) hydrateLegacySubtasksFromChecklists();
 
-      // Batch prefetch of task details (attachments, subtasks, links, comments)
-      fetchAllRemoteTaskDetails().catch(function() {});
+      // Legacy subtasks still need the detail prefetch for notification reconciliation.
+      if (!options?.skipDetailPrefetch || !_taskBriefServiceEnabled) {
+        fetchAllRemoteTaskDetails().catch(function() {});
+      }
 
       if (andRerender && typeof document !== 'undefined') {
         refreshCurrentTasksView();
