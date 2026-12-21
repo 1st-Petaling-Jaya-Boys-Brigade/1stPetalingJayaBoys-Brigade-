@@ -1,0 +1,118 @@
+name: Encrypted Supabase backup
+
+on:
+  schedule:
+    - cron: '27 18 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [backup, synthetic-backup, alert-drill]
+        default: backup
+  pull_request:
+    paths:
+      - '.github/workflows/supabase-backup.yml'
+      - 'scripts/backup-supabase.py'
+      - 'scripts/test-supabase-backup.py'
+      - 'scripts/install-backup-age.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-backup-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash scripts/install-backup-age.sh
+      - run: python3 scripts/test-supabase-backup.py
+
+  synthetic:
+    if: inputs.mode == 'synthetic-backup' && github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash scripts/install-backup-age.sh
+      - run: python3 scripts/test-supabase-backup.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKUP_GITHUB_REPO: ${{ github.repository }}
+          BACKUP_LIVE_SMOKE: 'true'
+
+  backup:
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private &&
+      (inputs.mode == 'alert-drill' || inputs.mode == 'backup' ||
+      (github.event_name == 'schedule' && vars.SUPABASE_BACKUP_ENABLED == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - name: Simulate a failed backup
+        if: inputs.mode == 'alert-drill'
+        run: exit 1
+      - if: inputs.mode != 'alert-drill'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install age
+        if: inputs.mode != 'alert-drill'
+        run: bash scripts/install-backup-age.sh
+      - name: Encrypt, upload, and verify backups
+        if: inputs.mode != 'alert-drill'
+        env:
+          BACKUP_POSTGRES_IMAGE: postgres:17-bookworm
+          PGHOST: ${{ secrets.BACKUP_PGHOST }}
+          PGPORT: ${{ vars.BACKUP_PGPORT }}
+          PGUSER: ${{ secrets.BACKUP_PGUSER }}
+          PGPASSWORD: ${{ secrets.BACKUP_PGPASSWORD }}
+          PGDATABASE: ${{ vars.BACKUP_PGDATABASE }}
+          SOURCE_S3_ENDPOINT: ${{ vars.SOURCE_S3_ENDPOINT }}
+          SOURCE_S3_REGION: ${{ vars.SOURCE_S3_REGION }}
+          SOURCE_S3_ACCESS_KEY_ID: ${{ secrets.SOURCE_S3_ACCESS_KEY_ID }}
+          SOURCE_S3_SECRET_ACCESS_KEY: ${{ secrets.SOURCE_S3_SECRET_ACCESS_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          BACKUP_GITHUB_REPO: ${{ github.repository }}
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+        run: python3 scripts/backup-supabase.py
+
+  alert:
+    if: always() && (needs.backup.result == 'failure' || needs.backup.result == 'cancelled')
+    needs: backup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ALERT_ASSIGNEE: ${{ vars.BACKUP_ALERT_ASSIGNEE }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - name: File a backup failure alert
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" == alert-drill ]]; then
+            title='Backup alert drill'
+          else
+            title='Encrypted backup failed'
+          fi
+          args=()
+          if [[ -n "$ALERT_ASSIGNEE" ]]; then args+=(--assignee "$ALERT_ASSIGNEE"); fi
+          gh issue create --title "$title" --body "The backup job did not finish successfully. Review the [workflow run]($RUN_URL)." "${args[@]}"
