@@ -1863,9 +1863,14 @@ var PortalRealtime = (function() {
     } catch (_) {}
   }
 
-  // 3. Smart Adaptive Delta Poller (5s interval, backoff on error, paused when hidden or WebSocket active)
+  // 3. Adaptive delta polling with a slower background cadence.
   var _deltaSyncBackoff = 5000;
   var _deltaSyncInFlight = false;
+
+  function deltaSyncInterval() {
+    if (typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) return 120000;
+    return _channelJoined ? 60000 : 25000;
+  }
 
   async function checkDeltaSync() {
     if (_deltaSyncInFlight || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
@@ -1878,10 +1883,6 @@ var PortalRealtime = (function() {
     if (isLeaderFn && !isLeaderFn() && typeof BroadcastChannel !== 'undefined') {
       scheduleNextDeltaSync(120000);
       return;
-    }
-    // If tab is hidden, poll with 15s cadence so background alerts arrive promptly without skipping
-    if (typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) {
-      _deltaSyncBackoff = 15000;
     }
     if (isCircuitBreakerOpen()) {
       scheduleNextDeltaSync(60000);
@@ -1941,17 +1942,20 @@ var PortalRealtime = (function() {
         }
       }
 
-      var commentRows = await client.get('bb_config?key=like.bb_task_comments_*&select=key,updated_at&order=updated_at.desc&limit=10', { cache: false });
-      if (Array.isArray(commentRows)) {
-        commentRows.forEach(function(cr) {
-          if (!cr?.key) return;
-          var cts = cr.updated_at || '';
-          if (_lastEntityTimestamps[cr.key] && _lastEntityTimestamps[cr.key] !== cts) {
-            var cTid = cr.key.replace('bb_task_comments_', '');
-            triggerEntityUpdate('comments', 'update', { taskId: cTid }, true);
-          }
-          _lastEntityTimestamps[cr.key] = cts;
-        });
+      var syncTaskChanges = hasTasksAccessForBackgroundSync();
+      if (syncTaskChanges) {
+        var commentRows = await client.get('bb_config?key=like.bb_task_comments_*&select=key,updated_at&order=updated_at.desc&limit=10', { cache: false });
+        if (Array.isArray(commentRows)) {
+          commentRows.forEach(function(cr) {
+            if (!cr?.key) return;
+            var cts = cr.updated_at || '';
+            if (_lastEntityTimestamps[cr.key] && _lastEntityTimestamps[cr.key] !== cts) {
+              var cTid = cr.key.replace('bb_task_comments_', '');
+              triggerEntityUpdate('comments', 'update', { taskId: cTid }, true);
+            }
+            _lastEntityTimestamps[cr.key] = cts;
+          });
+        }
       }
 
       var annRows = await client.get('bb_announcements?select=id,created_at' + ',title,body,date&order=created_at.desc&limit=1', { cache: false });
@@ -1963,13 +1967,15 @@ var PortalRealtime = (function() {
         _lastEntityTimestamps['bb_announcements_latest'] = annKey;
       }
 
-      var taskRows = await client.get('bb_tasks?select=id,status,title&order=id.asc', { cache: false });
-      if (Array.isArray(taskRows)) {
-        var taskFp = taskRows.map(function(t) { return t.id + ':' + (t.status || ''); }).join('|');
-        if (_lastEntityTimestamps['bb_tasks_fingerprint'] && _lastEntityTimestamps['bb_tasks_fingerprint'] !== taskFp) {
-          triggerEntityUpdate('tasks', 'update', null, true);
+      if (syncTaskChanges) {
+        var taskRows = await client.get('bb_tasks?select=id,status&order=id.asc', { cache: false });
+        if (Array.isArray(taskRows)) {
+          var taskFp = taskRows.map(function(t) { return t.id + ':' + (t.status || ''); }).join('|');
+          if (_lastEntityTimestamps['bb_tasks_fingerprint'] && _lastEntityTimestamps['bb_tasks_fingerprint'] !== taskFp) {
+            triggerEntityUpdate('tasks', 'update', null, true);
+          }
+          _lastEntityTimestamps['bb_tasks_fingerprint'] = taskFp;
         }
-        _lastEntityTimestamps['bb_tasks_fingerprint'] = taskFp;
       }
 
       var memberRows = null;
@@ -1993,8 +1999,10 @@ var PortalRealtime = (function() {
       var activeTid = (typeof window !== 'undefined' && window._activeDetailTaskId)
         ? window._activeDetailTaskId
         : ((typeof global !== 'undefined' && global._activeDetailTaskId) ? global._activeDetailTaskId : null);
-      if (activeTid && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
-        if (typeof window !== 'undefined' && !window.refreshVisibleTaskBrief && typeof window.fetchRemoteTaskComments === 'function') {
+      // The task dialog owns its own row and section polling.
+      if (activeTid && (typeof window === 'undefined' || typeof window.refreshVisibleTaskBrief !== 'function') &&
+          (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
+        if (typeof window !== 'undefined' && typeof window.fetchRemoteTaskComments === 'function') {
           window.fetchRemoteTaskComments(activeTid).then(function() {
             if (typeof window.renderTaskComments === 'function') {
               window.renderTaskComments(activeTid);
@@ -2015,11 +2023,10 @@ var PortalRealtime = (function() {
           }
         }
       }
-      var isWsActive = _ws && _ws.readyState === WebSocket.OPEN;
-      _deltaSyncBackoff = isWsActive ? 60000 : 25000;
+      _deltaSyncBackoff = deltaSyncInterval();
     } catch (_) {
       // Back off on error to prevent database saturation
-      _deltaSyncBackoff = Math.min(120000, _deltaSyncBackoff * 2);
+      _deltaSyncBackoff = Math.min(120000, Math.max(deltaSyncInterval(), _deltaSyncBackoff * 2));
     } finally {
       _deltaSyncInFlight = false;
       _lastDeltaSyncFinishedAt = Date.now();
@@ -2046,8 +2053,7 @@ var PortalRealtime = (function() {
 
   function startDeltaSync() {
     if (_deltaSyncTimer) clearTimeout(_deltaSyncTimer);
-    var isWsActive = _ws && _ws.readyState === WebSocket.OPEN;
-    _deltaSyncBackoff = isWsActive ? 60000 : 25000;
+    _deltaSyncBackoff = deltaSyncInterval();
     scheduleNextDeltaSync(_deltaSyncBackoff);
   }
 
@@ -2748,14 +2754,19 @@ var PortalRealtime = (function() {
         // Prevent non-NCO/non-department members from hammering Postgres on every NCO task event
         if (!hasTasksAccessForBackgroundSync()) return;
         // Coalesce back-to-back broadcast + postgres_changes events within 1.5s
-        if (shouldCoalesceRemoteRefetch('tasks:' + (tid || 'all'), 1500)) return;
+        if (shouldCoalesceRemoteRefetch(entity + ':' + (tid || 'all'), 1500)) return;
 
         var fetchTasksP = (entity === 'tasks' && typeof window.fetchAllRemoteTasks === 'function')
           ? window.fetchAllRemoteTasks(true)
           : Promise.resolve();
-        var fetchCommentsP = (tid && typeof window.fetchRemoteTaskComments === 'function')
-          ? window.fetchRemoteTaskComments(tid)
-          : ((entity === 'comments' && typeof window.fetchAllRemoteTaskComments === 'function') ? window.fetchAllRemoteTaskComments(true) : Promise.resolve());
+        var fetchCommentsP = Promise.resolve();
+        if (entity === 'comments') {
+          if (tid && typeof window.fetchRemoteTaskComments === 'function') {
+            fetchCommentsP = window.fetchRemoteTaskComments(tid);
+          } else if (!tid && typeof window.fetchAllRemoteTaskComments === 'function') {
+            fetchCommentsP = window.fetchAllRemoteTaskComments(true);
+          }
+        }
 
         Promise.all([fetchTasksP, fetchCommentsP]).then(function(results) {
           var tList = results[0] || (window._allLoadedTasks || []);
@@ -3062,9 +3073,6 @@ var PortalRealtime = (function() {
       }
     }
 
-    if (typeof window !== 'undefined' && typeof window.syncAllPortalNotifications === 'function') {
-      window.syncAllPortalNotifications();
-    }
   }
 
   return {
