@@ -71,7 +71,10 @@ module.exports = async function verifyStorageImages(send, receiveRequests) {
           thumb.loading = 'eager';
           document.querySelector('#gallery-grid [data-lightbox-idx="0"]').click();
           const announcement = picture();
-          loadAnnouncementImage(announcement, expired);
+          const legacyBody = '<img data-infographic-url="' + escapeHtml(expired + '&download=') + '">';
+          const storedAnnouncement = announcementImageFromBody(legacyBody);
+          if (storedAnnouncement !== expired + '&download=') throw new Error('Legacy image marker lost its URL');
+          loadAnnouncementImage(announcement, storedAnnouncement);
           const missing = picture();
           const missingUrl = base + 'public/gallery/missing.png';
           loadAnnouncementImage(missing, missingUrl);
