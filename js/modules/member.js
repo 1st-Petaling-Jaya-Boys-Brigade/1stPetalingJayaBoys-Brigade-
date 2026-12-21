@@ -5646,22 +5646,6 @@ async function renderDashboard() {
 
       var applyAvatarPhoto = function(url) {
         var normUrl = (typeof normalizeAvatarUrl === 'function') ? normalizeAvatarUrl(url) : url;
-        var img = document.getElementById('m-pfp-img');
-        var ph  = document.getElementById('m-pfp-ph');
-        if (img) { img.src = normUrl; img.style.display = 'block'; }
-        if (ph)  ph.style.display = 'none';
-        var sImg = document.getElementById('sidebar-user-avatar-img');
-        var sPh  = document.getElementById('sidebar-user-avatar-ph');
-        if (sImg) { sImg.src = normUrl; sImg.style.display = 'block'; }
-        if (sPh)  sPh.style.display = 'none';
-        var nImg = document.getElementById('nav-avatar-img');
-        var nPh  = document.getElementById('nav-avatar-placeholder');
-        if (nImg) { nImg.src = normUrl; nImg.style.display = 'block'; }
-        if (nPh)  nPh.style.display = 'none';
-        var setImg = document.getElementById('settings-pfp-img');
-        var setPh  = document.getElementById('settings-pfp-ph');
-        if (setImg) { setImg.src = normUrl; setImg.style.display = 'block'; }
-        if (setPh)  setPh.style.display = 'none';
         if (typeof sessionSet === 'function') sessionSet('photo_url', normUrl, { localOnly: true });
         if (typeof localStorage !== 'undefined') {
           try {
@@ -6385,26 +6369,6 @@ async function refreshLoggedInUserProfile() {
             }
           } catch (_) {}
         }
-        var mImg = document.getElementById('m-pfp-img');
-        var mPh  = document.getElementById('m-pfp-ph');
-        if (mImg && mImg.src !== normPhoto) { mImg.src = normPhoto; mImg.style.display = 'block'; }
-        if (mPh)  mPh.style.display = 'none';
-        var sImg = document.getElementById('sidebar-user-avatar-img');
-        var sPh  = document.getElementById('sidebar-user-avatar-ph');
-        if (sImg && sImg.src !== normPhoto) { sImg.src = normPhoto; sImg.style.display = 'block'; }
-        if (sPh)  sPh.style.display = 'none';
-        var nImg = document.getElementById('nav-avatar-img');
-        var nPh  = document.getElementById('nav-avatar-placeholder');
-        if (nImg && nImg.src !== normPhoto) { nImg.src = normPhoto; nImg.style.display = 'block'; }
-        if (nPh)  nPh.style.display = 'none';
-        var setImg = document.getElementById('settings-pfp-img');
-        var setPh  = document.getElementById('settings-pfp-ph');
-        if (setImg && setImg.src !== normPhoto) { setImg.src = normPhoto; setImg.style.display = 'block'; }
-        if (setPh)  setPh.style.display = 'none';
-        var ordImg = document.getElementById('order-pfp-img');
-        var ordPh  = document.getElementById('order-pfp-ph');
-        if (ordImg && ordImg.src !== normPhoto) { ordImg.src = normPhoto; ordImg.style.display = 'block'; }
-        if (ordPh)  ordPh.style.display = 'none';
         if (typeof setRemovePfpButtonVisible === 'function') setRemovePfpButtonVisible(true);
         if (typeof renderMemberAvatar === 'function') renderMemberAvatar(m.name, m.email);
         if (typeof window !== 'undefined' && typeof window.updateNavUserHeader === 'function') window.updateNavUserHeader();

@@ -2561,7 +2561,9 @@ async function getJson(url) {
     console.log('  ✔ Task brief network batching, hidden/resumed polling and live save events verified');
 
     const fixturePhoto = fs.readFileSync(path.resolve('assets/logo.png')).toString('base64');
+    await sendCmd('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await require('./storage-image-browser-fixture.cjs')(sendCmd, handler => { fulfillGalleryFixture = handler; });
+    await sendCmd('Emulation.clearDeviceMetricsOverride');
 
     // Serve known proportions and a real VP8 clip without fetching member media.
     const portraitVideo = 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAHlEU2bdLlNu4tTq4QVSalmU6yBbk27i1OrhBZUrmtTrIGTTbuLU6uEH0O2dVOsgdRNu4xTq4QcU7trU6yCAdPsrgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBEiYRDGLwpTYCGQ2hyb21lV0GGQ2hyb21lFlSua7yuuteBAXPFh+pSGR7z+7GDgQFV7oEBhoVWX1ZQOOCdsIEwuoFgU8CBAVWwkFWxgQFVuYECVbqBDVW7gQEfQ7Z1AQAAAAAAAPPngQCg+KHFgQAAALADAJ0BKjAAYAAABwiFhYiZhIgBJBATrVAfwBA22iMGgQIECBAfAP7/p3k//8nu/8nu/8nu//ye7/87BsS7XgAAdaGupqzugQGlpxADAJ0BKjAAYAAABwiFhYiZhIgBJBAAMyG6e8NAgQIEBID+/7qDAKC5oZeBADwA8QEAABAJIADAAMLBf6AARLgAAHWhmqaY7oEBpZPxAQAAEAkgAMAAwsF/oABEuAAA+4EAoLmhl4EAmADxAQAAEAkgAMAAwsF/oABEuAAAdaGappjugQGlk/EBAAAQCSAAwADCwX+gAES4AAD7gTwcU7trjbuLs4EAt4b3gQHxgdQ=';

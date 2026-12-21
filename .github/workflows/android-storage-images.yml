@@ -10,6 +10,7 @@ on:
       - 'js/modules/announcements.js'
       - 'js/modules/gallery.js'
       - 'js/modules/member.js'
+      - 'js/modules/orders.js'
       - 'scripts/storage-image-browser-fixture.cjs'
       - 'scripts/verify-android-storage-images.cjs'
 

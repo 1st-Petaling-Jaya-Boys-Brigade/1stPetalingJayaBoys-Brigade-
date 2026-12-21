@@ -433,7 +433,7 @@ async function uploadSingleMediaFile(file) {
   var client = getSupa();
   if (client && typeof client.uploadFile === 'function') {
     await client.uploadFile('gallery', fname, blob);
-    // Create signed URL for private gallery bucket
+    // Persist the object reference so each viewer can request a fresh signature.
     var url = client.fileUrl('gallery', fname, { private: true, canonical: true });
 
     // Advisory notification if file is large (>25MB)

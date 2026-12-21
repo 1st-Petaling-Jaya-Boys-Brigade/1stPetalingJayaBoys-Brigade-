@@ -81,6 +81,8 @@ module.exports = async function verifyStorageImages(send, receiveRequests) {
           loadAnnouncementImage(denied, base + 'authenticated/gallery/denied.png');
           const avatar = picture();
           avatar.src = base + 'sign/avatars/avatar.png?token=outdated';
+          const missingAvatar = base + 'public/avatars/legacy-missing.png';
+          const avatarProbes = Promise.all([probeLegacyAvatar(missingAvatar), probeLegacyAvatar(missingAvatar)]);
           const foreign = picture();
           await loadAnnouncementImage(foreign, base + 'authenticated/receipts/not-an-announcement.png');
           for (let turn = 0; turn < 80; turn++) {
@@ -92,8 +94,11 @@ module.exports = async function verifyStorageImages(send, receiveRequests) {
               const deniedAgain = picture();
               await loadAnnouncementImage(missingAgain, missingUrl);
               await loadAnnouncementImage(deniedAgain, base + 'authenticated/gallery/denied.png');
+              const missingAvatars = await avatarProbes;
               return { blockedOtherBucket: !foreign.hasAttribute('src'), cachedMissing: !missingAgain.hasAttribute('src'),
-                cachedDenial: !deniedAgain.hasAttribute('src'), avatarSigned: avatar.src.includes('token=renewed') };
+                cachedDenial: !deniedAgain.hasAttribute('src'), avatarSigned: avatar.src.includes('token=renewed'),
+                cachedMissingAvatar: missingAvatars.every(value => !value) && !displayAvatarUrl(missingAvatar) &&
+                  !await probeLegacyAvatar(missingAvatar) };
             }
             await new Promise(resolve => setTimeout(resolve, 50));
           }
@@ -115,6 +120,7 @@ module.exports = async function verifyStorageImages(send, receiveRequests) {
     const result = check.result.value;
     assert.equal(result.cachedMissing, true, JSON.stringify(result));
     assert.equal(result.cachedDenial, true);
+    assert.equal(result.cachedMissingAvatar, true);
     assert.equal(result.blockedOtherBucket, true);
     assert.equal(result.avatarSigned, true);
     const route = '/storage/v1/object/sign/';
@@ -124,7 +130,8 @@ module.exports = async function verifyStorageImages(send, receiveRequests) {
       route + 'gallery/nested/100%25%20ready%20%231.png'
     ]);
     assert.equal(requests.filter(path => path.endsWith('/missing.png')).length, 1);
-    assert.ok(!requests.some(path => path.startsWith('/storage/v1/object/public/') && !/\/(missing|valid)\.png$/.test(path)));
+    assert.equal(requests.filter(path => path.endsWith('/legacy-missing.png')).length, 1);
+    assert.ok(!requests.some(path => path.startsWith('/storage/v1/object/public/') && !/\/(missing|valid|legacy-missing)\.png$/.test(path)));
     assert.ok(!requests.some(path => path.endsWith('/denied.png')));
     assert.ok(requests.some(path => path.endsWith('/nested/100%25%20ready%20%231.png')));
     console.log('  ✔ Storage fixtures verified valid, missing, expired and denied gallery, avatar and announcement images');
