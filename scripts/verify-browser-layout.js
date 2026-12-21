@@ -1255,7 +1255,7 @@ async function getJson(url) {
         switchTabNav('settings', true);
         const settingsVersionEl = document.getElementById('settings-app-version-status');
         const settingsPageEl = document.getElementById('page-settings');
-        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261221a'));
+        const hasSettingsCard = Boolean(settingsVersionEl && settingsVersionEl.textContent.includes('20261221b'));
         const settingsHasDefaultTab = Boolean(
           document.getElementById('settings-select-default-tab') ||
           (settingsPageEl && /Default Starting Tab/i.test(settingsPageEl.textContent || ''))
@@ -1270,7 +1270,7 @@ async function getJson(url) {
           available: true,
           mandatory: true,
           currentPortalVersion: '20261128a',
-          remotePortalVersion: '20261221a'
+          remotePortalVersion: '20261221b'
         });
         const card = dlg ? dlg.querySelector('.portal-update-card') : null;
         const rect = card ? card.getBoundingClientRect() : null;
@@ -1301,7 +1301,7 @@ async function getJson(url) {
     });
     assert.deepStrictEqual(updaterReview.result.value, {
       cleanStart: true,
-      portalVersion: '20261221a',
+      portalVersion: '20261221b',
       hasSettingsCard: true,
       settingsHasDefaultTab: false,
       onboardingHasDefaultTab: false,
@@ -2560,71 +2560,8 @@ async function getJson(url) {
     }, 'Concurrent brief refreshes share two reads, hidden polling pauses, and live edits still arrive');
     console.log('  ✔ Task brief network batching, hidden/resumed polling and live save events verified');
 
-    // Exercise the gallery lightbox with a fresh signature and real image bytes.
     const fixturePhoto = fs.readFileSync(path.resolve('assets/logo.png')).toString('base64');
-    let signatureRequests = 0;
-    fulfillGalleryFixture = params => {
-      const refreshed = new URL(params.request.url).searchParams.get('token') === 'refreshed';
-      if (refreshed) signatureRequests++;
-      sendCmd('Fetch.fulfillRequest', {
-        requestId: params.requestId, responseCode: refreshed ? 200 : 403,
-        responseHeaders: [{ name: 'Content-Type', value: 'image/png' }],
-        body: refreshed ? fixturePhoto : ''
-      }).catch(() => {});
-    };
-    await sendCmd('Fetch.enable', { patterns: [{ urlPattern: '*://*.supabase.co/storage/v1/object/sign/gallery/restore-fixture.png*' }] });
-    try {
-      const check = await sendCmd('Runtime.evaluate', {
-        expression: `(async () => {
-          const originalSigner = supa.createSignedUrl;
-          const storedGallery = galleryImages.slice();
-          const originalOrigin = SUPA_URL;
-          const origin = 'https://fixture.supabase.co';
-          let signed = 0;
-          let currentSignature = origin + '/storage/v1/object/sign/gallery/restore-fixture.png?token=cached';
-          try {
-            SUPA_URL = origin;
-            galleryImages.splice(0, galleryImages.length, {
-              id: 'repair-photo', url: origin + '/storage/v1/object/sign/gallery/restore-fixture.png?token=expired', type: 'image'
-            });
-            supa.createSignedUrl = async (bucket, storagePath, _ttl, options) => {
-              if (bucket === 'gallery' && storagePath === 'restore-fixture.png' && options?.retryUrl === currentSignature) {
-                signed++;
-                currentSignature = origin + '/storage/v1/object/sign/gallery/restore-fixture.png?token=refreshed';
-              }
-              return { signedUrl: currentSignature };
-            };
-            filterGallery('photos');
-            const thumbnail = document.querySelector('#gallery-grid img');
-            thumbnail.loading = 'eager';
-            document.querySelector('#gallery-grid [data-lightbox-idx="0"]').click();
-            for (let attempt = 0; attempt < 40; attempt++) {
-              const preview = document.querySelector('.gallery-lb-img');
-              if (preview?.naturalWidth > 0 && thumbnail.naturalWidth > 0) {
-                return { loaded: true, signed, thumbnail: thumbnail.src.endsWith('token=refreshed') };
-              }
-              await new Promise(resolve => setTimeout(resolve, 50));
-            }
-            return { loaded: false, signed };
-          } finally {
-            closeGalleryLightbox();
-            SUPA_URL = originalOrigin;
-            supa.createSignedUrl = originalSigner;
-            galleryImages.splice(0, galleryImages.length, ...storedGallery);
-            filterGallery('all');
-          }
-        })()`,
-        awaitPromise: true,
-        returnByValue: true
-      });
-      assert.ok(check.result.value, JSON.stringify(check.exceptionDetails));
-      assert.deepStrictEqual(check.result.value, { loaded: true, signed: 1, thumbnail: true });
-      assert.ok(signatureRequests > 0, 'The refreshed image was fetched and decoded');
-      console.log('  ✔ Gallery grid and lightbox recover an expired photo and decode the refreshed image');
-    } finally {
-      await sendCmd('Fetch.disable');
-      fulfillGalleryFixture = undefined;
-    }
+    await require('./storage-image-browser-fixture.cjs')(sendCmd, handler => { fulfillGalleryFixture = handler; });
 
     // Serve known proportions and a real VP8 clip without fetching member media.
     const portraitVideo = 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAHlEU2bdLlNu4tTq4QVSalmU6yBbk27i1OrhBZUrmtTrIGTTbuLU6uEH0O2dVOsgdRNu4xTq4QcU7trU6yCAdPsrgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBEiYRDGLwpTYCGQ2hyb21lV0GGQ2hyb21lFlSua7yuuteBAXPFh+pSGR7z+7GDgQFV7oEBhoVWX1ZQOOCdsIEwuoFgU8CBAVWwkFWxgQFVuYECVbqBDVW7gQEfQ7Z1AQAAAAAAAPPngQCg+KHFgQAAALADAJ0BKjAAYAAABwiFhYiZhIgBJBATrVAfwBA22iMGgQIECBAfAP7/p3k//8nu/8nu/8nu//ye7/87BsS7XgAAdaGupqzugQGlpxADAJ0BKjAAYAAABwiFhYiZhIgBJBAAMyG6e8NAgQIEBID+/7qDAKC5oZeBADwA8QEAABAJIADAAMLBf6AARLgAAHWhmqaY7oEBpZPxAQAAEAkgAMAAwsF/oABEuAAA+4EAoLmhl4EAmADxAQAAEAkgAMAAwsF/oABEuAAAdaGappjugQGlk/EBAAAQCSAAwADCwX+gAES4AAD7gTwcU7trjbuLs4EAt4b3gQHxgdQ=';

@@ -9,6 +9,119 @@
 const _configLocks = Object.create(null);
 const PRIVATE_STORAGE_BUCKETS = ['avatars', 'gallery', 'story_highlights', 'highlights', 'receipts', 'waivers', 'resources'];
 const _signedUrlCache = new Map();
+const _mediaFailures = new Map();
+const _mediaSignaturesInFlight = new Map();
+
+function storageProjectUrl() {
+  return typeof SUPA_URL !== 'undefined' ? SUPA_URL : (typeof window !== 'undefined' ? window.SUPA_URL : '');
+}
+
+function storageObjectPath(path) {
+  if (typeof path !== 'string') return '';
+  const parts = path.split('/');
+  if (parts.some(part => !part || part === '.' || part === '..' || /[\\\x00-\x1f]/.test(part))) return '';
+  return parts.map(part => encodeURIComponent(part).replace(/%40/g, '@')).join('/');
+}
+
+function parseStorageMediaReference(value, buckets) {
+  try {
+    const url = new URL(value);
+    if (url.origin !== new URL(storageProjectUrl()).origin || url.username || url.password) return null;
+    const match = url.pathname.match(/^\/storage\/v1\/(?:object|render\/image)\/(?:(public|authenticated|sign)\/)?([^/]+)\/(.*)$/);
+    if (!match || (buckets && !buckets.includes(match[2]))) return null;
+    let path = '';
+    try {
+      const parts = match[3].split('/').map(decodeURIComponent);
+      if (!parts.some(part => part.includes('/'))) path = parts.join('/');
+    } catch (_) {}
+    const mode = storageObjectPath(path) ? (match[1] || 'authenticated') : 'invalid';
+    const bucket = match[2];
+    const key = mode === 'public' ? 'public:' + url.href : bucket + '/' + path;
+    return { url: url.href, bucket, path, mode, key };
+  } catch (_) {
+    return null;
+  }
+}
+
+function storageSignatureExpired(url) {
+  try {
+    const token = new URL(url).searchParams.get('token');
+    if (!token) return true;
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const expiry = JSON.parse(atob(payload)).exp;
+    return Number.isFinite(expiry) && expiry * 1000 <= Date.now();
+  } catch (_) {
+    return false;
+  }
+}
+
+function storageMediaIsUnavailable(reference) {
+  return (_mediaFailures.get(reference.key) || 0) > Date.now();
+}
+
+function cachedStorageMediaUrl(reference) {
+  const cached = reference.mode !== 'public' && _signedUrlCache.get(reference.key);
+  return cached && cached.expiresAt > Date.now() ? cached.signedUrl : '';
+}
+
+function markStorageMediaUnavailable(reference) {
+  if (_mediaFailures.size >= 512) _mediaFailures.delete(_mediaFailures.keys().next().value);
+  _mediaFailures.set(reference.key, Date.now() + (reference.mode === 'public' ? 300000 : 60000));
+}
+
+function refreshStorageMedia(reference, rejectedUrl) {
+  if (reference.mode === 'public' || reference.mode === 'invalid' || storageMediaIsUnavailable(reference)) return Promise.resolve('');
+  if (_mediaSignaturesInFlight.has(reference.key)) return _mediaSignaturesInFlight.get(reference.key);
+  const client = getSupaClient();
+  const request = Promise.resolve().then(async () => {
+    const result = await client?.createSignedUrl?.(reference.bucket, reference.path, 3600, { retryUrl: rejectedUrl });
+    const signed = parseStorageMediaReference(result?.signedUrl, [reference.bucket]);
+    return signed?.mode === 'sign' && signed.path === reference.path && signed.url !== rejectedUrl &&
+      !storageSignatureExpired(signed.url) ? signed.url : '';
+  }).catch(() => '').then(url => {
+    if (!url) markStorageMediaUnavailable(reference);
+    return url;
+  }).finally(() => _mediaSignaturesInFlight.delete(reference.key));
+  _mediaSignaturesInFlight.set(reference.key, request);
+  return request;
+}
+
+function loadStorageMedia(element, reference, fallback, isCurrent, onSource) {
+  const current = () => element.isConnected && (!isCurrent || isCurrent());
+  let refreshed = false;
+  function finish() {
+    if (!current()) return;
+    markStorageMediaUnavailable(reference);
+    element.onerror = null;
+    fallback();
+  }
+  function use(url) {
+    if (!current()) return;
+    if (!url) { finish(); return; }
+    element.src = url;
+    if (onSource) onSource();
+  }
+  function refresh(rejectedUrl) {
+    refreshed = true;
+    element.onerror = null;
+    return refreshStorageMedia(reference, rejectedUrl).then(url => {
+      if (!current()) return;
+      element.onerror = finish;
+      use(url);
+    });
+  }
+  if (storageMediaIsUnavailable(reference)) { fallback(); return; }
+  if (reference.mode === 'invalid') { finish(); return; }
+  element.onerror = () => {
+    if (!current()) return;
+    if (refreshed || reference.mode === 'public') { finish(); return; }
+    refresh(element.src);
+  };
+  if (reference.mode === 'authenticated' || (reference.mode === 'sign' && storageSignatureExpired(reference.url))) {
+    return refresh(reference.mode === 'sign' ? reference.url : undefined);
+  }
+  use(reference.url);
+}
 
 /**
  * Cached snapshots tracking known version/timestamp/state of config keys
@@ -1017,8 +1130,10 @@ const supa = {
    */
   fileUrl(bucket, filePath, options) {
     options = options || {};
+    const encodedPath = storageObjectPath(filePath);
+    if (!encodedPath) return '';
     const cacheKey = bucket + '/' + filePath;
-    if (_signedUrlCache.has(cacheKey)) {
+    if (!options.canonical && _signedUrlCache.has(cacheKey)) {
       const entry = _signedUrlCache.get(cacheKey);
       if (entry && entry.expiresAt > Date.now()) {
         return entry.signedUrl;
@@ -1036,9 +1151,9 @@ const supa = {
           : '';
 
     if (isPrivate) {
-      return baseUrl + '/storage/v1/object/authenticated/' + bucket + '/' + filePath;
+      return baseUrl + '/storage/v1/object/authenticated/' + encodeURIComponent(bucket) + '/' + encodedPath;
     }
-    return baseUrl + '/storage/v1/object/public/' + bucket + '/' + filePath;
+    return baseUrl + '/storage/v1/object/public/' + encodeURIComponent(bucket) + '/' + encodedPath;
   },
 
   /**
@@ -1051,6 +1166,8 @@ const supa = {
    */
   async createSignedUrl(bucket, filePath, expiresIn, options) {
     expiresIn = expiresIn || 3600;
+    const encodedPath = storageObjectPath(filePath);
+    if (!encodedPath) return { signedUrl: null, error: new Error('Invalid Storage object path.') };
     const cacheKey = bucket + '/' + filePath;
     const cached = _signedUrlCache.get(cacheKey);
     if (cached && cached.signedUrl === options?.retryUrl) {
@@ -1072,7 +1189,7 @@ const supa = {
           ? window.SUPA_KEY
           : '';
 
-    const url = baseUrl + '/storage/v1/object/sign/' + bucket + '/' + filePath;
+    const url = baseUrl + '/storage/v1/object/sign/' + encodeURIComponent(bucket) + '/' + encodedPath;
 
     try {
       const res = await throttledFetch(url, {
@@ -1183,7 +1300,7 @@ const supa = {
       console.warn('createSignedUrls batch error:', err.message);
       return filePaths.map(p => ({
         path: p,
-        signedUrl: baseUrl + '/storage/v1/object/authenticated/' + bucket + '/' + p,
+        signedUrl: null,
         error: err
       }));
     }
@@ -1199,6 +1316,7 @@ const supa = {
 
   clearSignedUrlCache() {
     _signedUrlCache.clear();
+    _mediaFailures.clear();
   },
   /**
    * Supabase Storage: Delete a file from a bucket
@@ -3115,6 +3233,12 @@ if (typeof window !== 'undefined') {
   window.isCircuitBreakerOpen = isCircuitBreakerOpen;
   window.resetCircuitBreaker = resetCircuitBreaker;
   window.tripCircuitBreaker = tripCircuitBreaker;
+  window.parseStorageMediaReference = parseStorageMediaReference;
+  window.storageMediaIsUnavailable = storageMediaIsUnavailable;
+  window.cachedStorageMediaUrl = cachedStorageMediaUrl;
+  window.markStorageMediaUnavailable = markStorageMediaUnavailable;
+  window.refreshStorageMedia = refreshStorageMedia;
+  window.loadStorageMedia = loadStorageMedia;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
@@ -3142,6 +3266,8 @@ if (typeof module !== 'undefined' && module.exports) {
     PRIVATE_STORAGE_BUCKETS,
     createSignedUrl: supa.createSignedUrl,
     createSignedUrls: supa.createSignedUrls,
+    parseStorageMediaReference,
+    loadStorageMedia,
     resolveMediaUrl: supa.resolveMediaUrl,
     clearSignedUrlCache: supa.clearSignedUrlCache,
     isCircuitBreakerOpen,

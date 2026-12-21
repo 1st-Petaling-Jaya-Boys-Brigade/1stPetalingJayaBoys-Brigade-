@@ -1099,7 +1099,7 @@
       modal.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;background:rgba(0,0,0,0.85);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;animation:fadeIn 0.2s ease-out;';
       modal.innerHTML = '<div class="ann-zoom-card" style="position:relative;max-width:92vw;max-height:88vh;display:flex;flex-direction:column;align-items:center;">'
         + '<button type="button" class="ann-zoom-close-btn" style="position:absolute;top:-40px;right:0;background:rgba(255,255,255,0.15);border:none;color:#fff;width:32px;height:32px;border-radius:50%;cursor:pointer;font-size:18px;display:flex;align-items:center;justify-content:center;transition:background 0.15s;" title="Close (Esc)">&times;</button>'
-        + '<img class="ann-zoom-img" src="" alt="Announcement Infographic" style="max-width:92vw;max-height:82vh;object-fit:contain;border-radius:10px;box-shadow:0 20px 40px rgba(0,0,0,0.6);" />'
+        + '<img class="ann-zoom-img" alt="Announcement Infographic" style="max-width:92vw;max-height:82vh;object-fit:contain;border-radius:10px;box-shadow:0 20px 40px rgba(0,0,0,0.6);" />'
         + '<div class="ann-zoom-caption" style="margin-top:12px;color:rgba(255,255,255,0.9);font-size:14px;font-weight:600;text-align:center;font-family:var(--font-headline);max-width:85vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div>'
         + '</div>';
       document.body.appendChild(modal);
@@ -1113,16 +1113,8 @@
 
     var img = modal.querySelector('.ann-zoom-img');
     if (img) {
-      img._hasRetried = false;
-      img.style.display = 'block';
-      img.setAttribute('data-original-url', imageUrl);
-      img.onerror = function() {
-        var errFn = (typeof window !== 'undefined' && typeof window.handleAnnouncementImageError === 'function')
-          ? window.handleAnnouncementImageError
-          : (typeof global !== 'undefined' && typeof global.handleAnnouncementImageError === 'function' ? global.handleAnnouncementImageError : null);
-        if (errFn) errFn(img, imageUrl);
-      };
-      img.src = imageUrl;
+      if (typeof window.loadAnnouncementImage === 'function') window.loadAnnouncementImage(img, imageUrl);
+      else img.src = imageUrl;
     }
     var cap = modal.querySelector('.ann-zoom-caption');
     if (cap) cap.textContent = title || 'Announcement Infographic';

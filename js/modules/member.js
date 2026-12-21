@@ -5366,6 +5366,25 @@ function handlePfpRingClick() {
   }
 }
 
+const legacyAvatarProbes = new Map();
+
+function probeLegacyAvatar(url) {
+  const reference = window.parseStorageMediaReference?.(url, ['avatars']);
+  if (!reference || reference.mode !== 'public' || window.storageMediaIsUnavailable(reference)) return Promise.resolve('');
+  if (legacyAvatarProbes.has(reference.key)) return legacyAvatarProbes.get(reference.key);
+  const request = new Promise(resolve => {
+    const image = new Image();
+    image.onload = () => resolve(url);
+    image.onerror = () => {
+      window.markStorageMediaUnavailable(reference);
+      resolve('');
+    };
+    image.src = url;
+  }).finally(() => legacyAvatarProbes.delete(reference.key));
+  legacyAvatarProbes.set(reference.key, request);
+  return request;
+}
+
 function setRemovePfpButtonVisible(visible) {
   if (typeof document === 'undefined') return;
   var isVis = (typeof visible === 'boolean') ? visible : hasActiveCustomPhoto();
@@ -5610,7 +5629,7 @@ async function renderDashboard() {
     renderMemberAvatar(m.name, displayEmail);
     setRemovePfpButtonVisible();
 
-    // Load profile avatar: Authoritative remote profile picture from Supabase bb_members, session, sync map, or storage
+    // Load profile avatar from its saved reference before looking for an older unlinked file.
     try {
       var cleanFileEmail = (m.email || id).replace(/[^a-zA-Z0-9@._-]/g, '_') + '.jpg';
       var cleanFileIc = (m.ic || id).replace(/[^a-zA-Z0-9@._-]/g, '_') + '.jpg';
@@ -5716,50 +5735,19 @@ async function renderDashboard() {
       if (photoCandidate) {
         applyAvatarPhoto(photoCandidate);
       } else {
-        var fallbackStorageUrl = (typeof client.fileUrl === 'function')
-          ? client.fileUrl('avatars', cleanFileEmail, { private: false }) + '?t=' + Date.now()
-          : '';
-        var fallbackStorageUrlIc = (typeof client.fileUrl === 'function' && cleanFileIc !== cleanFileEmail)
-          ? client.fileUrl('avatars', cleanFileIc, { private: false }) + '?t=' + Date.now()
-          : '';
-        if (fallbackStorageUrl) {
-          var unlinkedImg = new Image();
-          unlinkedImg.onload = function() {
+        var candidates = Array.from(new Set([cleanFileEmail, cleanFileIc]));
+        void (async function() {
+          for (var filename of candidates) {
+            var legacyUrl = client.fileUrl?.('avatars', filename, { private: false, canonical: true });
+            var found = await probeLegacyAvatar(legacyUrl);
             if ((sessionGet('ic') || sessionGet('email')) !== id) return;
-            applyAvatarPhoto(fallbackStorageUrl);
-          };
-          unlinkedImg.onerror = function() {
-            if ((sessionGet('ic') || sessionGet('email')) !== id) return;
-            if (fallbackStorageUrlIc) {
-              var retryIc = new Image();
-              retryIc.onload = function() {
-                if ((sessionGet('ic') || sessionGet('email')) !== id) return;
-                applyAvatarPhoto(fallbackStorageUrlIc);
-              };
-              retryIc.onerror = function() {
-                if ((sessionGet('ic') || sessionGet('email')) !== id) return;
-                applyNoPhoto();
-              };
-              retryIc.src = fallbackStorageUrlIc;
-            } else {
-              applyNoPhoto();
+            if (found) {
+              applyAvatarPhoto(found);
+              return;
             }
-          };
-          unlinkedImg.src = fallbackStorageUrl;
-        } else if (fallbackStorageUrlIc) {
-          var unlinkedIc = new Image();
-          unlinkedIc.onload = function() {
-            if ((sessionGet('ic') || sessionGet('email')) !== id) return;
-            applyAvatarPhoto(fallbackStorageUrlIc);
-          };
-          unlinkedIc.onerror = function() {
-            if ((sessionGet('ic') || sessionGet('email')) !== id) return;
-            applyNoPhoto();
-          };
-          unlinkedIc.src = fallbackStorageUrlIc;
-        } else {
+          }
           applyNoPhoto();
-        }
+        })().catch(function() {});
       }
     } catch (e) {}
 
@@ -6216,7 +6204,7 @@ async function uploadPfp(input) {
     }
 
     var publicUrl = (typeof client.fileUrl === 'function')
-      ? client.fileUrl('avatars', cleanFileName, { private: false })
+      ? client.fileUrl('avatars', cleanFileName, { private: false, canonical: true })
       : '';
     var pfpUrl = (publicUrl ? publicUrl + '?t=' + Date.now() : '');
     if (!pfpUrl) {

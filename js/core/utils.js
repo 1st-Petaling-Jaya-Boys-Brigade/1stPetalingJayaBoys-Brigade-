@@ -1559,27 +1559,52 @@ var _memberPfpsMap = (function() {
 
 /**
  * Normalizes Supabase Storage avatar URLs so they can be reliably rendered in HTML <img> tags.
- * Converts authenticated endpoint URLs into public object URLs since the avatars bucket is public.
  * @param {string} url - Target photo URL
  * @param {string} [fallbackFileName] - Optional file name inside avatars bucket
- * @returns {string} Normalized public URL or empty string
+ * @returns {string} Avatar reference or empty string
  */
 function normalizeAvatarUrl(url, fallbackFileName) {
   if (!url) {
     if (fallbackFileName) {
       var client = (typeof supa !== 'undefined') ? supa : (typeof getSupabaseClient === 'function' ? getSupabaseClient() : null);
       if (client && typeof client.fileUrl === 'function') {
-        return client.fileUrl('avatars', fallbackFileName, { private: false });
+        return client.fileUrl('avatars', fallbackFileName, { private: false, canonical: true });
       }
     }
     return '';
   }
-  var clean = String(url).trim();
-  // Automatically convert private/authenticated avatar URLs to public URLs since avatars bucket is public
-  if (clean.includes('/storage/v1/object/authenticated/avatars/')) {
-    clean = clean.replace('/storage/v1/object/authenticated/avatars/', '/storage/v1/object/public/avatars/');
-  }
-  return clean;
+  return String(url).trim();
+}
+
+function displayAvatarUrl(raw) {
+  var url = normalizeAvatarUrl(raw);
+  var reference = window.parseStorageMediaReference?.(url, ['avatars']);
+  if (!reference) return url;
+  if (reference.mode === 'invalid' || window.storageMediaIsUnavailable(reference)) return '';
+  return window.cachedStorageMediaUrl(reference) || url;
+}
+
+if (typeof document !== 'undefined' && document.addEventListener) {
+  var avatarRefreshAttempts = new WeakMap();
+  document.addEventListener('error', function(event) {
+    var img = event.target;
+    if (img?.tagName !== 'IMG') return;
+    var failed = img.src;
+    var reference = window.parseStorageMediaReference?.(failed, ['avatars']);
+    if (!reference) return;
+    if (reference.mode === 'public' || reference.mode === 'invalid' || avatarRefreshAttempts.get(img) === reference.key) {
+      window.markStorageMediaUnavailable(reference);
+      return;
+    }
+    if (window.storageMediaIsUnavailable(reference)) return;
+    avatarRefreshAttempts.set(img, reference.key);
+    event.stopImmediatePropagation();
+    window.refreshStorageMedia(reference, reference.mode === 'sign' ? failed : undefined).then(function(url) {
+      if (!img.isConnected || img.src !== failed) return;
+      if (url) img.src = url;
+      else img.dispatchEvent(new Event('error'));
+    });
+  }, true);
 }
 
 async function loadMemberProfilePictures() {
@@ -1709,21 +1734,21 @@ function getMemberAvatarUrl(name, ic) {
 
   if (isCurrent && sessGetFn) {
     var sPhoto = sessGetFn('photo_url');
-    if (sPhoto) return normalizeAvatarUrl(sPhoto);
+    if (sPhoto) return displayAvatarUrl(sPhoto);
     if (sPhoto === '') return null;
     var cleanFn = (currentEmail || currentIc || currentName).replace(/[^a-zA-Z0-9@._-]/g, '_') + '.jpg';
     var cachedPfp = sessGetFn('pfp_cache_' + cleanFn);
-    if (cachedPfp) return normalizeAvatarUrl(cachedPfp);
+    if (cachedPfp) return displayAvatarUrl(cachedPfp);
   }
 
   // Check centralized sync map for other members or fallback
   var pfpMap = (typeof _memberPfpsMap !== 'undefined') ? _memberPfpsMap : ((typeof window !== 'undefined' && window._memberPfpsMap) ? window._memberPfpsMap : null);
   if (pfpMap) {
     if (cleanId && pfpMap[cleanId.toLowerCase()]) {
-      return normalizeAvatarUrl(pfpMap[cleanId.toLowerCase()]);
+      return displayAvatarUrl(pfpMap[cleanId.toLowerCase()]);
     }
     if (cleanNm && pfpMap[cleanNm.toLowerCase()]) {
-      return normalizeAvatarUrl(pfpMap[cleanNm.toLowerCase()]);
+      return displayAvatarUrl(pfpMap[cleanNm.toLowerCase()]);
     }
   }
 
@@ -1732,11 +1757,11 @@ function getMemberAvatarUrl(name, ic) {
   if (resolved) {
     if (!cleanNm && resolved.name) cleanNm = resolved.name;
     if (!cleanId && (resolved.email || resolved.ic)) cleanId = resolved.email || resolved.ic;
-    if (resolved.photo_url) return normalizeAvatarUrl(resolved.photo_url);
+    if (resolved.photo_url) return displayAvatarUrl(resolved.photo_url);
     if (pfpMap) {
-      if (resolved.ic && pfpMap[resolved.ic.toLowerCase()]) return normalizeAvatarUrl(pfpMap[resolved.ic.toLowerCase()]);
-      if (resolved.email && pfpMap[resolved.email.toLowerCase()]) return normalizeAvatarUrl(pfpMap[resolved.email.toLowerCase()]);
-      if (resolved.name && pfpMap[resolved.name.trim().toLowerCase()]) return normalizeAvatarUrl(pfpMap[resolved.name.trim().toLowerCase()]);
+      if (resolved.ic && pfpMap[resolved.ic.toLowerCase()]) return displayAvatarUrl(pfpMap[resolved.ic.toLowerCase()]);
+      if (resolved.email && pfpMap[resolved.email.toLowerCase()]) return displayAvatarUrl(pfpMap[resolved.email.toLowerCase()]);
+      if (resolved.name && pfpMap[resolved.name.trim().toLowerCase()]) return displayAvatarUrl(pfpMap[resolved.name.trim().toLowerCase()]);
     }
   }
 
@@ -1752,7 +1777,7 @@ function getMemberAvatarUrl(name, ic) {
       }
       for (var i = 0; i < keys.length; i++) {
         var cached = localStorage.getItem('bb_pfp_' + keys[i]);
-        if (cached) return normalizeAvatarUrl(cached);
+        if (cached) return displayAvatarUrl(cached);
       }
     } catch (_) {}
   }

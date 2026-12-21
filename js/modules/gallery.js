@@ -93,47 +93,13 @@ function galleryMediaSource(url) {
 }
 
 function galleryStorageObject(rawUrl) {
-  var url = parseGalleryUrl(rawUrl);
-  var configured = parseGalleryUrl(typeof SUPA_URL !== 'undefined' ? SUPA_URL : '');
-  if (!url || !configured || url.origin !== configured.origin) return null;
-  var object = url.pathname.match(/^\/storage\/v1\/(?:object|render\/image)\/(sign|public|authenticated)\/gallery\/(.+)$/);
-  return object ? { mode: object[1], path: object[2] } : null;
-}
-
-var pendingGallerySignatures = new Map();
-
-function signGalleryObject(path, retryUrl) {
-  var client = getSupa();
-  if (!client || typeof client.createSignedUrl !== 'function') return Promise.resolve('');
-  var requestKey = retryUrl ? path + '\n' + retryUrl : path;
-  if (pendingGallerySignatures.has(requestKey)) return pendingGallerySignatures.get(requestKey);
-  var request = Promise.resolve().then(function() {
-    return client.createSignedUrl('gallery', path, 3600, { retryUrl: retryUrl });
-  }).then(function(result) {
-    var signed = result?.signedUrl;
-    var object = galleryStorageObject(signed);
-    return object?.mode === 'sign' && object.path === path ? signed : '';
-  }).catch(function() {
-    return '';
-  }).finally(function() { pendingGallerySignatures.delete(requestKey); });
-  pendingGallerySignatures.set(requestKey, request);
-  return request;
-}
-
-function isExpiredGallerySignature(url) {
-  try {
-    var token = new URL(url).searchParams.get('token');
-    var body = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    var expiry = JSON.parse(atob(body)).exp;
-    return Number.isFinite(expiry) && expiry * 1000 <= Date.now();
-  } catch (_) {
-    return false;
-  }
+  return typeof window !== 'undefined' ? window.parseStorageMediaReference?.(rawUrl, ['gallery']) || null : null;
 }
 
 function loadGalleryMedia(image, rawUrl, initialUrl, failed, isCurrent, onSource) {
   initialUrl = parseGalleryUrl(initialUrl) ? initialUrl : '';
   var storage = galleryStorageObject(rawUrl);
+  if (storage) return window.loadStorageMedia(image, storage, failed, isCurrent, onSource);
   var source = parseGalleryUrl(rawUrl);
   var drive = source && galleryMediaSource(source);
   var triedFallback = false;
@@ -150,12 +116,7 @@ function loadGalleryMedia(image, rawUrl, initialUrl, failed, isCurrent, onSource
     if (!canApply()) return;
     if (triedFallback) { finish(); return; }
     triedFallback = true;
-    if (storage) {
-      var failedUrl = image.src;
-      signGalleryObject(storage.path, galleryStorageObject(failedUrl)?.mode === 'sign' ? failedUrl : undefined).then(function(url) {
-        load(url === failedUrl ? '' : url);
-      });
-    } else if (drive?.provider === 'drive') {
+    if (drive?.provider === 'drive') {
       var preview = new URL('https://drive.google.com/thumbnail');
       preview.searchParams.set('id', drive.id);
       preview.searchParams.set('sz', 'w1600');
@@ -164,13 +125,7 @@ function loadGalleryMedia(image, rawUrl, initialUrl, failed, isCurrent, onSource
       load(preview.href);
     } else finish();
   };
-  if (storage && storage.mode !== 'public') {
-    signGalleryObject(storage.path).then(function(url) {
-      load(url || (storage.mode === 'sign' && !isExpiredGallerySignature(initialUrl) ? initialUrl : ''));
-    });
-  } else {
-    load(initialUrl);
-  }
+  load(initialUrl);
 }
 
 function configureGalleryThumbs(container, items) {
@@ -479,10 +434,7 @@ async function uploadSingleMediaFile(file) {
   if (client && typeof client.uploadFile === 'function') {
     await client.uploadFile('gallery', fname, blob);
     // Create signed URL for private gallery bucket
-    var signedRes = (typeof client.createSignedUrl === 'function')
-      ? await client.createSignedUrl('gallery', fname, 86400)
-      : null;
-    var url = (signedRes && signedRes.signedUrl) ? signedRes.signedUrl : client.fileUrl('gallery', fname);
+    var url = client.fileUrl('gallery', fname, { private: true, canonical: true });
 
     // Advisory notification if file is large (>25MB)
     if (file.size > 25 * 1024 * 1024 && typeof showToast === 'function') {
@@ -1583,7 +1535,7 @@ async function saveStoryHighlights(newList) {
  */
 function storyCoverSource(rawUrl) {
   var storage = galleryStorageObject(rawUrl);
-  if (storage && storage.mode !== 'public') {
+  if (storage) {
     return 'src="assets/logo.png" data-story-cover="' + escapeHtml(rawUrl) + '"';
   }
   var source = (typeof safeUrl === 'function') ? safeUrl(rawUrl, 'assets/logo.png') : rawUrl;
@@ -1596,7 +1548,7 @@ function loadStoryCover(image, rawUrl, isCurrent) {
     image.onerror = null;
     image.src = 'assets/logo.png';
   };
-  if (object && object.mode !== 'public') {
+  if (object) {
     loadGalleryMedia(image, rawUrl, rawUrl, fallback, isCurrent);
   } else {
     image.onerror = fallback;
@@ -1926,7 +1878,7 @@ function updateStorySlideView() {
         videoEl.volume = _isStoryMuted ? 0 : 1;
         videoEl.onclick = toggleStoryPause;
         var storageVideo = galleryStorageObject(rawUrl);
-        if (storageVideo && storageVideo.mode !== 'public') {
+        if (storageVideo) {
           videoEl.removeAttribute('src');
           loadGalleryMedia(videoEl, rawUrl, safeMediaUrl, function() {
             videoEl.onerror = null;
@@ -1960,7 +1912,7 @@ function updateStorySlideView() {
           nextStorySlide();
         };
 
-        if (!storageVideo || storageVideo.mode === 'public') videoEl.onerror = null;
+        if (!storageVideo) videoEl.onerror = null;
 
         function playStoryVideo() {
           if (typeof videoEl.play !== 'function') return;
@@ -1973,7 +1925,7 @@ function updateStorySlideView() {
             videoEl.play()?.catch(function() {});
           });
         }
-        if (!storageVideo || storageVideo.mode === 'public') playStoryVideo();
+        if (!storageVideo) playStoryVideo();
       }
       _startStoryProgressTick();
     }
@@ -1995,7 +1947,7 @@ function updateStorySlideView() {
       imgEl.style.display = 'block';
       var storagePhoto = galleryStorageObject(rawUrl);
       imgEl.onerror = null;
-      if (storagePhoto && storagePhoto.mode !== 'public') {
+      if (storagePhoto) {
         imgEl.removeAttribute('src');
         loadGalleryMedia(imgEl, rawUrl, safeMediaUrl, function() {
           imgEl.onerror = null;

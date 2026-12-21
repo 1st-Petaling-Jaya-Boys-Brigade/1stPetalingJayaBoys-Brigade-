@@ -1,0 +1,60 @@
+name: Android Storage image verification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-storage-images.yml'
+      - 'js/api/supabase.js'
+      - 'js/core/ui.js'
+      - 'js/core/utils.js'
+      - 'js/modules/announcements.js'
+      - 'js/modules/gallery.js'
+      - 'js/modules/member.js'
+      - 'scripts/storage-image-browser-fixture.cjs'
+      - 'scripts/verify-android-storage-images.cjs'
+
+permissions:
+  contents: read
+
+jobs:
+  android-storage-images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Build the Android debug app
+        run: |
+          npm ci
+          npm ci --prefix mobile
+          npm run sync:android --prefix mobile
+          bash mobile/android/gradlew -p mobile/android :app:assembleDebug
+      - name: Verify images inside the Android WebView
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo chmod a+rw /dev/kvm
+          sdkmanager 'system-images;android-35;google_apis;x86_64'
+          printf 'no\n' | avdmanager create avd --name portal_storage --package 'system-images;android-35;google_apis;x86_64' --force
+          emulator -avd portal_storage -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/portal-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 180 adb wait-for-device
+          for _ in {1..90}; do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          node scripts/verify-android-storage-images.cjs
