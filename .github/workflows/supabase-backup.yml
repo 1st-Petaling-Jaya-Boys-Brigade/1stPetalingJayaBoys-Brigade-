@@ -13,6 +13,7 @@ on:
     paths:
       - '.github/workflows/supabase-backup.yml'
       - 'scripts/backup-supabase.py'
+      - 'scripts/supabase-backup-ca.crt'
       - 'scripts/test-supabase-backup.py'
       - 'scripts/install-backup-age.sh'
 

@@ -27,8 +27,26 @@ def run(stage, args, env=None, stdin=None, stdout=subprocess.PIPE):
     try:
         return subprocess.run(args, env=env, stdin=stdin, stdout=stdout,
                               stderr=subprocess.PIPE, check=True, timeout=600).stdout
-    except (OSError, subprocess.SubprocessError) as exc:
+    except subprocess.CalledProcessError as exc:
         # Command output can contain credentials, object names or private data.
+        error = (exc.stderr or b"").lower()
+        for pattern, reason in (
+            (b"certificate verify failed", "TLS certificate verification"),
+            (b"does not match host name", "TLS hostname verification"),
+            (b"password authentication failed", "database authentication"),
+            (b"tenant or user not found", "database pooler tenant or role"),
+            (b"permission denied", "insufficient privileges"),
+            (b"could not translate host name", "database DNS lookup"),
+            (b"connection timed out", "connection timeout"),
+            (b"invalidaccesskeyid", "unrecognized S3 access key"),
+            (b"signaturedoesnotmatch", "S3 signature verification"),
+            (b"accessdenied", "S3 access denied"),
+            (b"preconditionfailed", "S3 object changed"),
+        ):
+            if pattern in error:
+                raise RuntimeError(f"{stage} failed ({reason})") from exc
+        raise RuntimeError(stage + " failed") from exc
+    except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError(stage + " failed") from exc
 
 
@@ -72,13 +90,19 @@ def configuration():
     pg_keys = ("PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD")
     pg_env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
     pg_env.update({key: required(key) for key in pg_keys})
-    pg_env.update(PGSSLMODE="verify-full", PGSSLROOTCERT="system", PGCONNECT_TIMEOUT="15")
+    ca = Path(__file__).with_name("supabase-backup-ca.crt").resolve()
+    if not ca.is_file():
+        raise RuntimeError("Missing Supabase database CA certificate")
     image = os.environ.get("BACKUP_POSTGRES_IMAGE")
+    container_ca = "/etc/supabase-backup-ca.crt"
+    pg_env.update(PGSSLMODE="verify-full", PGSSLROOTCERT=container_ca if image else str(ca),
+                  PGCONNECT_TIMEOUT="15")
 
     def postgres(stage, program, *args, stdin=None, stdout=subprocess.PIPE):
         cmd = [program, *args]
         if image:
             cmd = ["docker", "run", "--rm", "-i",
+                   "--mount", f"type=bind,src={ca},dst={container_ca},readonly",
                    *[item for k in pg_env if k.startswith("PG") for item in ("--env", k)],
                    image, *cmd]
         return run(stage, cmd, pg_env, stdin, stdout)
