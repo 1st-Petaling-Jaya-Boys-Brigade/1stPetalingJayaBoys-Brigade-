@@ -55,7 +55,8 @@ jobs:
   backup:
     if: >-
       github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private &&
-      (inputs.mode == 'alert-drill' || (inputs.mode != 'synthetic-backup' && vars.SUPABASE_BACKUP_ENABLED == 'true'))
+      (inputs.mode == 'alert-drill' || inputs.mode == 'backup' ||
+      (github.event_name == 'schedule' && vars.SUPABASE_BACKUP_ENABLED == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:

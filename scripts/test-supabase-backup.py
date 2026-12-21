@@ -42,8 +42,11 @@ class BackupTest(unittest.TestCase):
                 self.fail("Synthetic PostgreSQL did not start")
 
             def pg(stage, program, *args, stdin=None, stdout=subprocess.PIPE):
-                return backup.run(stage, ["docker", "exec", "-i", name, program, "-U", "postgres", *args],
-                                  stdin=stdin, stdout=stdout)
+                result = subprocess.run(["docker", "exec", "-i", name, program, "-U", "postgres", *args],
+                                        stdin=stdin, stdout=stdout, stderr=subprocess.PIPE, timeout=120)
+                if result.returncode:
+                    self.fail(stage + ": " + result.stderr.decode(errors="replace"))
+                return result.stdout
 
             pg("Synthetic schema", "psql", "-X", "-v", "ON_ERROR_STOP=1", "-c", """
                 CREATE SCHEMA bb_order_security;
@@ -91,7 +94,7 @@ class BackupTest(unittest.TestCase):
                                    check=True)
                 with (root / "database.dump").open("rb") as source:
                     pg("Restore synthetic database", "pg_restore", "--exit-on-error", "--no-owner",
-                       "--dbname", "smoke_restore", stdin=source)
+                       "--clean", "--if-exists", "--dbname", "smoke_restore", stdin=source)
                 self.assertEqual(pg("Verify restored database", "psql", "-XAt", "-d", "smoke_restore",
                                     "-c", "SELECT id FROM public.bb_orders").strip(), b"42")
                 with tarfile.open(root / "objects.tar") as archive:
