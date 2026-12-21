@@ -5,16 +5,43 @@ const { resolve } = require('node:path');
 module.exports = async function verifyStorageImages(send, receiveRequests) {
   const image = readFileSync(resolve(__dirname, '../assets/logo.png')).toString('base64');
   const requests = [];
+  const signatures = [];
   receiveRequests(params => {
-    const url = new URL(params.request.url);
-    requests.push(url.pathname);
-    const token = url.searchParams.get('token');
-    const valid = token === 'renewed' || url.pathname.endsWith('/valid.png');
+    const { method, url: requestUrl } = params.request;
+    const url = new URL(requestUrl);
+    const headers = [
+      { name: 'Access-Control-Allow-Origin', value: '*' },
+      { name: 'Access-Control-Allow-Methods', value: 'GET, POST, OPTIONS' },
+      { name: 'Access-Control-Allow-Headers', value: 'apikey, authorization, content-type' }
+    ];
+    let responseCode = 400;
+    let mime = 'application/json';
+    let body = Buffer.from('{"message":"Storage fixture rejected request"}').toString('base64');
+    if (method === 'OPTIONS') {
+      responseCode = 204;
+      body = '';
+    } else if (method === 'POST') {
+      signatures.push(url.pathname);
+      const key = decodeURIComponent(url.pathname.replace('/storage/v1/object/sign/', ''));
+      if (['gallery/nested/100% ready #1.png', 'avatars/avatar.png'].includes(key)) {
+        responseCode = 200;
+        body = Buffer.from(JSON.stringify({ signedURL: '/object/sign/' + key + '?token=renewed' })).toString('base64');
+      } else {
+        responseCode = 403;
+      }
+    } else {
+      requests.push(url.pathname);
+      if (url.searchParams.get('token') === 'renewed' || url.pathname.endsWith('/valid.png')) {
+        responseCode = 200;
+        mime = 'image/png';
+        body = image;
+      }
+    }
     send('Fetch.fulfillRequest', {
       requestId: params.requestId,
-      responseCode: valid ? 200 : 400,
-      responseHeaders: [{ name: 'Content-Type', value: valid ? 'image/png' : 'application/json' }],
-      body: valid ? image : Buffer.from('{"message":"Storage fixture rejected request"}').toString('base64')
+      responseCode,
+      responseHeaders: headers.concat({ name: 'Content-Type', value: mime }),
+      body
     }).catch(() => {});
   });
   await send('Fetch.enable', { patterns: [{ urlPattern: 'https://image-recovery-fixture.supabase.co/storage/v1/*' }] });
@@ -23,10 +50,8 @@ module.exports = async function verifyStorageImages(send, receiveRequests) {
       expression: `(async () => {
         const source = 'https://image-recovery-fixture.supabase.co';
         const savedOrigin = SUPA_URL;
-        const signer = supa.createSignedUrl;
         const savedGallery = galleryImages.slice();
         const savedFilter = _currentGalleryFilter;
-        const calls = [];
         const base = source + '/storage/v1/object/';
         const token = 'fixture.' + btoa(JSON.stringify({exp: 1})) + '.fixture';
         const host = document.createElement('div');
@@ -38,13 +63,6 @@ module.exports = async function verifyStorageImages(send, receiveRequests) {
         }
         try {
           SUPA_URL = source;
-          supa.createSignedUrl = async (bucket, path) => {
-            calls.push(bucket + '/' + path);
-            if (path === 'denied.png') return { signedUrl: null };
-            if (path !== 'nested/100% ready #1.png' && path !== 'avatar.png') return { signedUrl: null };
-            const encoded = path.split('/').map(encodeURIComponent).join('/');
-            return { signedUrl: base + 'sign/' + bucket + '/' + encoded + '?token=renewed' };
-          };
           const key = 'nested/100%25%20ready%20%231.png';
           const expired = base + 'sign/gallery/' + key + '?token=' + token;
           galleryImages.splice(0, galleryImages.length, {id:'image-recovery',url:expired,type:'image'});
@@ -74,18 +92,18 @@ module.exports = async function verifyStorageImages(send, receiveRequests) {
               const deniedAgain = picture();
               await loadAnnouncementImage(missingAgain, missingUrl);
               await loadAnnouncementImage(deniedAgain, base + 'authenticated/gallery/denied.png');
-              return { calls, blockedOtherBucket: !foreign.hasAttribute('src'), cachedMissing: !missingAgain.hasAttribute('src'),
+              return { blockedOtherBucket: !foreign.hasAttribute('src'), cachedMissing: !missingAgain.hasAttribute('src'),
                 cachedDenial: !deniedAgain.hasAttribute('src'), avatarSigned: avatar.src.includes('token=renewed') };
             }
             await new Promise(resolve => setTimeout(resolve, 50));
           }
-          return { calls, widths: [thumb.naturalWidth, announcement.naturalWidth, avatar.naturalWidth, valid.naturalWidth],
+          return { widths: [thumb.naturalWidth, announcement.naturalWidth, avatar.naturalWidth, valid.naturalWidth],
             missing: missing.style.display, denied: denied.style.display };
         } finally {
           host.remove();
           closeGalleryLightbox();
           SUPA_URL = savedOrigin;
-          supa.createSignedUrl = signer;
+          supa.clearSignedUrlCache();
           galleryImages.splice(0, galleryImages.length, ...savedGallery);
           filterGallery(savedFilter);
         }
@@ -99,9 +117,12 @@ module.exports = async function verifyStorageImages(send, receiveRequests) {
     assert.equal(result.cachedDenial, true);
     assert.equal(result.blockedOtherBucket, true);
     assert.equal(result.avatarSigned, true);
-    assert.equal(result.calls.filter(value => value === 'gallery/denied.png').length, 1);
-    assert.equal(result.calls.filter(value => value === 'avatars/avatar.png').length, 1);
-    assert.ok(result.calls.every(value => ['gallery/denied.png','avatars/avatar.png','gallery/nested/100% ready #1.png'].includes(value)));
+    const route = '/storage/v1/object/sign/';
+    assert.deepEqual(signatures.sort(), [
+      route + 'avatars/avatar.png',
+      route + 'gallery/denied.png',
+      route + 'gallery/nested/100%25%20ready%20%231.png'
+    ]);
     assert.equal(requests.filter(path => path.endsWith('/missing.png')).length, 1);
     assert.ok(!requests.some(path => path.startsWith('/storage/v1/object/public/') && !/\/(missing|valid)\.png$/.test(path)));
     assert.ok(!requests.some(path => path.endsWith('/denied.png')));

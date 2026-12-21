@@ -1214,6 +1214,18 @@ const supa = {
         fullUrl = baseUrl + '/storage/v1/' + signedPath.replace(/^\/+/, '');
       }
 
+      // Storage may return a signed route with the object name still unescaped.
+      const route = fullUrl.slice(baseUrl.length).match(
+        /^(\/storage\/v1\/(?:object|render\/image)\/sign\/)([^/]+)\/(.+)\?(token=[^#]+)$/
+      );
+      const returnedBucket = route && decodeURIComponent(route[2]);
+      const returnedPath = route && route[3];
+      if (!fullUrl.startsWith(baseUrl + '/') || returnedBucket !== bucket ||
+          ![encodedPath, decodeURI(encodedPath), filePath.replace(/\?/g, '%3F')].includes(returnedPath)) {
+        throw new Error('Storage returned an unexpected signed object.');
+      }
+      fullUrl = baseUrl + route[1] + encodeURIComponent(bucket) + '/' + encodedPath + '?' + route[4];
+
       _signedUrlCache.set(cacheKey, {
         signedUrl: fullUrl,
         lifetime: expiresIn,

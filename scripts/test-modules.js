@@ -5541,6 +5541,8 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
 
     // 4. Signed URLs and private bucket resolution
     const origFetch = global.fetch;
+    const origStorageUrl = global.SUPA_URL;
+    global.SUPA_URL = 'https://image-recovery-fixture.supabase.co';
     let signCalls = 0;
     global.fetch = async (url) => {
       if (url.includes('/storage/v1/object/sign/avatars/test_avatar.jpg')) {
@@ -5570,6 +5572,7 @@ console.log('  ✔ HTML Sanitizer properly strips dangerous script/event tags');
     assert.ok(unauthPrivate.includes('/storage/v1/object/authenticated/receipts/order_receipt.jpg'), 'Private bucket resolves to authenticated path');
 
     global.fetch = origFetch;
+    global.SUPA_URL = origStorageUrl;
     console.log('  ✔ Supabase signed URL generation, in-memory caching, and private bucket isolation verified');
 
     // 5. Database migration file integrity check

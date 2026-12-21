@@ -43,11 +43,12 @@ jobs:
         run: |
           set -euo pipefail
           sudo chmod a+rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager 'system-images;android-35;google_apis;x86_64'
-          printf 'no\n' | avdmanager create avd --name portal_storage --package 'system-images;android-35;google_apis;x86_64' --force
+          avdmanager create avd --name portal_storage --package 'system-images;android-35;google_apis;x86_64' --force <<< no
           emulator -avd portal_storage -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/portal-emulator.log" 2>&1 &
           emulator_pid=$!
-          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          trap 'status=$?; if (( status != 0 )); then tail -100 "$RUNNER_TEMP/portal-emulator.log"; fi; kill "$emulator_pid" 2>/dev/null || true' EXIT
           timeout 180 adb wait-for-device
           for _ in {1..90}; do
             if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then break; fi

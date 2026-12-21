@@ -5736,11 +5736,12 @@ async function renderDashboard() {
         applyAvatarPhoto(photoCandidate);
       } else {
         var candidates = Array.from(new Set([cleanFileEmail, cleanFileIc]));
+        var photoBeforeProbe = sessionGet('photo_url');
         void (async function() {
           for (var filename of candidates) {
             var legacyUrl = client.fileUrl?.('avatars', filename, { private: false, canonical: true });
             var found = await probeLegacyAvatar(legacyUrl);
-            if ((sessionGet('ic') || sessionGet('email')) !== id) return;
+            if ((sessionGet('ic') || sessionGet('email')) !== id || sessionGet('photo_url') !== photoBeforeProbe) return;
             if (found) {
               applyAvatarPhoto(found);
               return;
