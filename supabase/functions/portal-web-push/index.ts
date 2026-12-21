@@ -355,7 +355,7 @@ async function issueSession(input: Record<string, unknown>, request: Request) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const expiresAt = new Date(Date.now() + (input.remember === false ? dayMs / 2 : 30 * dayMs)).toISOString();
   await db('bb_portal_push_sessions', 'POST', { token_hash: await hash(token), email, member_ic: account.ic, expires_at: expiresAt });
-  return { token, expiresAt };
+  return { token, expiresAt, memberIc: account.ic };
 }
 
 function webPushEndpoint(value: unknown) {
