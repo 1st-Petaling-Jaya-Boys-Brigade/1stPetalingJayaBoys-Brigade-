@@ -1,4 +1,5 @@
 CREATE SCHEMA storage;
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
 CREATE TABLE storage.buckets (id text PRIMARY KEY, public boolean NOT NULL);
 CREATE TABLE storage.objects (bucket_id text REFERENCES storage.buckets, name text, PRIMARY KEY (bucket_id, name));
 GRANT USAGE ON SCHEMA storage TO anon, authenticated;

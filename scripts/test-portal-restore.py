@@ -234,7 +234,7 @@ def main():
                 header = json.dumps(headers)
                 actual = sql(target_db, f"""
                     SET ROLE anon; SET request.headers = '{header}';
-                    SELECT coalesce(json_agg(order_number ORDER BY order_number), '[]') FROM bb_orders;
+                    SELECT coalesce(json_agg(order_number ORDER BY order_number), '[]') FROM public.bb_orders;
                 """)
                 assert json.loads(actual.splitlines()[-1]) == records
             files = root / "restored"
