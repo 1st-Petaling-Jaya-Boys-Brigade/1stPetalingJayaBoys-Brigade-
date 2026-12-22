@@ -5216,13 +5216,7 @@ body.tasks-list-viewport-lock .tasks-board-list-view:not([style*="display: none"
 
 .my-tasks-row {
   cursor: pointer;
-  transition: background 0.15s;
-}
-
-@media (hover: hover) {
-  .my-tasks-row:hover {
-    background: var(--bg-card-hover);
-  }
+  transition: background-color 0.15s ease;
 }
 
 .my-tasks-checkbox {
@@ -9501,8 +9495,9 @@ dialog.portal-update-dialog::backdrop {
 }
 
 @media (hover: hover) {
-  .project-row:hover {
-    background-color: var(--bg-card-hover);
+  .project-row:hover,
+  .my-tasks-row:hover {
+    background-color: var(--surface-tint-hover);
   }
 }
 
@@ -18055,13 +18050,6 @@ body.light-theme .tb-mention-pill,
 [data-theme='light'] .project-row,
 [data-theme='light'] .my-tasks-row {
   border-bottom: 1px solid #cbd5e1;
-}
-
-@media (hover: hover) {
-  [data-theme='light'] .project-row:hover,
-  [data-theme='light'] .my-tasks-row:hover {
-    background-color: #f8fafc;
-  }
 }
 
 [data-theme='light'] .project-row-name {
